@@ -1,0 +1,65 @@
+name: Verify published release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag to verify
+        required: true
+        type: string
+
+# Verify artifacts built from the private repository.
+# Never compile public source or write/overwrite Release assets.
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify release checksums and executable version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          RELEASE_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir artifacts
+          gh release download "${RELEASE_TAG}" --repo "${RELEASE_REPO}" \
+            --pattern 'VasmaX_linux_amd64' --pattern 'VasmaX_linux_amd64.sha256' \
+            --pattern 'VasmaX_linux_arm64' --pattern 'VasmaX_linux_arm64.sha256' \
+            --dir artifacts
+          cd artifacts
+          sha256sum --check VasmaX_linux_amd64.sha256
+          sha256sum --check VasmaX_linux_arm64.sha256
+          chmod 0755 VasmaX_linux_amd64
+          [[ "$(./VasmaX_linux_amd64 --version)" == "VasmaX ${RELEASE_TAG}" ]]
+      - name: Verify patched core and corresponding source checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          RELEASE_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir core-artifacts
+          cd core-artifacts
+          for core in xray sbox; do
+            for arch in amd64 arm64; do
+              asset="VasmaX2_flow_${core}_linux_${arch}"
+              gh release download "$RELEASE_TAG" --repo "$RELEASE_REPO" \
+                --pattern "$asset" --pattern "$asset.sha256" \
+                --pattern "$asset.source.tar.gz" --pattern "$asset.provenance.txt"
+              {
+                sha256sum "$asset"
+                sha256sum "$asset.source.tar.gz"
+              } > "$asset.actual"
+              cmp "$asset.sha256" "$asset.actual"
+              grep -Eq '^dependencies_patch_sha256=[0-9a-f]{64}$' "$asset.provenance.txt"
+            done
+          done

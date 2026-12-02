@@ -1,0 +1,15 @@
+.vasmax-legacy-entry {
+    position: fixed;
+    z-index: 1000;
+    inset: auto 1rem max(1rem, env(safe-area-inset-bottom)) auto;
+    border: 1px solid #d4d4d8;
+    border-radius: .45rem;
+    padding: .55rem .8rem;
+    background: #fff;
+    color: #17252d;
+    font: 600 .875rem/1.35 system-ui, sans-serif;
+}
+.vasmax-legacy-entry:focus-visible {
+    outline: 3px solid #168171;
+    outline-offset: 2px;
+}

@@ -1,0 +1,621 @@
+diff --git a/app/dispatcher/default.go b/app/dispatcher/default.go
+index cae9735..85d38c5 100644
+--- a/app/dispatcher/default.go
++++ b/app/dispatcher/default.go
+@@ -22,6 +22,7 @@ import (
+ 	"github.com/xtls/xray-core/features/stats"
+ 	"github.com/xtls/xray-core/transport"
+ 	"github.com/xtls/xray-core/transport/pipe"
++	"vasmax/flowcore"
+ )
+ 
+ var errSniffingTimeout = errors.New("timeout on sniffing")
+@@ -98,6 +99,7 @@ type DefaultDispatcher struct {
+ 	policy policy.Manager
+ 	stats  stats.Manager
+ 	fdns   dns.FakeDNSEngine
++	flow   *flowcore.Engine
+ }
+ 
+ func init() {
+@@ -117,6 +119,11 @@ func init() {
+ 
+ // Init initializes DefaultDispatcher.
+ func (d *DefaultDispatcher) Init(config *Config, om outbound.Manager, router routing.Router, pm policy.Manager, sm stats.Manager) error {
++	engine, err := flowcore.FromEnvironment("xray")
++	if err != nil {
++		return errors.New("failed to initialize VasmaX flow control").Base(err)
++	}
++	d.flow = engine
+ 	d.ohm = om
+ 	d.router = router
+ 	d.policy = pm
+@@ -265,6 +272,11 @@ func (d *DefaultDispatcher) shouldOverride(ctx context.Context, result SniffResu
+ 
+ // Dispatch implements routing.Dispatcher.
+ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destination) (*transport.Link, error) {
++	inbound, _, err := d.dispatch(ctx, destination, nil)
++	return inbound, err
++}
++
++func (d *DefaultDispatcher) dispatch(ctx context.Context, destination net.Destination, onAbort func()) (*transport.Link, <-chan struct{}, error) {
+ 	if !destination.IsValid() {
+ 		panic("Dispatcher: Invalid destination.")
+ 	}
+@@ -284,10 +296,19 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
+ 
+ 	sniffingRequest := content.SniffingRequest
+ 	inbound, outbound := d.getLink(ctx)
++	completed, finish, flowContext, err := d.manageLink(ctx, destination, inbound, outbound, onAbort)
++	if err != nil {
++		return nil, nil, err
++	}
++	ctx = flowContext
+ 	if !sniffingRequest.Enabled {
+-		go d.routedDispatch(ctx, outbound, destination)
++		go func() {
++			defer finish()
++			d.routedDispatch(ctx, outbound, destination)
++		}()
+ 	} else {
+ 		go func() {
++			defer finish()
+ 			cReader := &cachedReader{
+ 				reader: outbound.Reader.(*pipe.Reader),
+ 			}
+@@ -317,7 +338,7 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
+ 			d.routedDispatch(ctx, outbound, destination)
+ 		}()
+ 	}
+-	return inbound, nil
++	return inbound, completed, nil
+ }
+ 
+ // DispatchLink implements routing.Dispatcher.
+@@ -325,6 +346,9 @@ func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.De
+ 	if !destination.IsValid() {
+ 		return errors.New("Dispatcher: Invalid destination.")
+ 	}
++	if d.UsesManagedFlow(ctx) {
++		return d.dispatchManagedLink(ctx, destination, outbound)
++	}
+ 	outbounds := session.OutboundsFromContext(ctx)
+ 	if len(outbounds) == 0 {
+ 		outbounds = []*session.Outbound{{}}
+diff --git a/common/mux/client.go b/common/mux/client.go
+index ab729ef..033fa27 100644
+--- a/common/mux/client.go
++++ b/common/mux/client.go
+@@ -320,9 +320,12 @@ func (m *ClientWorker) Dispatch(ctx context.Context, link *transport.Link) bool
+ 		return false
+ 	}
+ 	go fetchInput(ctx, s, m.link.Writer)
+-	if _, ok := link.Reader.(*pipe.Reader); !ok {
++	if _, ok := link.Reader.(*pipe.Reader); !ok || session.ManagedFlowFromContext(ctx) {
+ 		select {
+ 		case <-ctx.Done():
++			if session.ManagedFlowFromContext(ctx) {
++				s.Close(false)
++			}
+ 		case <-s.done.Wait():
+ 		}
+ 	}
+diff --git a/common/mux/server.go b/common/mux/server.go
+index 8dd48a1..5f16b4e 100644
+--- a/common/mux/server.go
++++ b/common/mux/server.go
+@@ -2,6 +2,7 @@ package mux
+ 
+ import (
+ 	"context"
++	goerrors "errors"
+ 	"io"
+ 	"time"
+ 
+@@ -84,6 +85,15 @@ func (s *Server) Close() error {
+ 	return nil
+ }
+ 
++func usesManagedFlow(ctx context.Context, d routing.Dispatcher) bool {
++	managed, ok := d.(interface{ UsesManagedFlow(context.Context) bool })
++	return ok && managed.UsesManagedFlow(ctx)
++}
++
++func (s *Server) UsesManagedFlow(ctx context.Context) bool {
++	return usesManagedFlow(ctx, s.dispatcher)
++}
++
+ type ServerWorker struct {
+ 	dispatcher     routing.Dispatcher
+ 	link           *transport.Link
+@@ -162,6 +172,12 @@ func (w *ServerWorker) handleStatusKeepAlive(meta *FrameMetadata, reader *buf.Bu
+ 	return nil
+ }
+ 
++func (w *ServerWorker) rejectManagedSession(meta *FrameMetadata) error {
++	writer := NewResponseWriter(meta.SessionID, w.link.Writer, protocol.TransferTypeStream)
++	writer.hasError = true
++	return writer.Close()
++}
++
+ func (w *ServerWorker) handleStatusNew(ctx context.Context, meta *FrameMetadata, reader *buf.BufferedReader) error {
+ 	ctx = session.SubContextFromMuxInbound(ctx)
+ 	if meta.Inbound != nil && meta.Inbound.Source.IsValid() && meta.Inbound.Local.IsValid() {
+@@ -192,21 +208,33 @@ func (w *ServerWorker) handleStatusNew(ctx context.Context, meta *FrameMetadata,
+ 		}
+ 	}
+ 
++	if meta.Target.Network == net.Network_UDP {
++		ctx = session.ContextWithVariableUDPTarget(ctx)
++	}
++
+ 	if meta.GlobalID != [8]byte{} { // MUST ignore empty Global ID
++		key := xudpKey{globalID: meta.GlobalID}
++		if usesManagedFlow(ctx, w.dispatcher) {
++			key.managed = true
++			if inbound := session.InboundFromContext(ctx); inbound != nil && inbound.User != nil {
++				key.authLabel = inbound.User.Email
++			}
++		}
+ 		mb, err := NewPacketReader(reader, &meta.Target).ReadMultiBuffer()
+ 		if err != nil {
+ 			return err
+ 		}
+ 		XUDPManager.Lock()
+-		x := XUDPManager.Map[meta.GlobalID]
++		x := XUDPManager.Map[key]
+ 		if x == nil {
+-			x = &XUDP{GlobalID: meta.GlobalID}
+-			XUDPManager.Map[meta.GlobalID] = x
++			x = &XUDP{}
++			XUDPManager.Map[key] = x
+ 			XUDPManager.Unlock()
+ 		} else {
+ 			if x.Status == Initializing { // nearly impossible
+ 				XUDPManager.Unlock()
+ 				errors.LogWarningInner(ctx, errors.New("conflict"), "XUDP hit ", meta.GlobalID)
++				buf.ReleaseMulti(mb)
+ 				// It's not a good idea to return an err here, so just let client wait.
+ 				// Client will receive an End frame after sending a Keep frame.
+ 				return nil
+@@ -227,17 +255,27 @@ func (w *ServerWorker) handleStatusNew(ctx context.Context, meta *FrameMetadata,
+ 			errors.LogInfoInner(ctx, err, "XUDP hit ", meta.GlobalID)
+ 		}
+ 		if mb != nil {
+-			ctx = session.ContextWithTimeoutOnly(ctx, true)
+-			// Actually, it won't return an error in Xray-core's implementations.
++			if !key.managed {
++				ctx = session.ContextWithTimeoutOnly(ctx, true)
++			}
+ 			link, err := w.dispatcher.Dispatch(ctx, meta.Target)
+ 			if err != nil {
++				buf.ReleaseMulti(mb)
+ 				XUDPManager.Lock()
+-				delete(XUDPManager.Map, x.GlobalID)
++				delete(XUDPManager.Map, key)
+ 				XUDPManager.Unlock()
+-				err = errors.New("XUDP new ", meta.GlobalID).Base(errors.New("failed to dispatch request to ", meta.Target).Base(err))
+-				return err // it will break the whole Mux connection
++				if goerrors.Is(err, session.ErrManagedFlowAdmission) {
++					return w.rejectManagedSession(meta)
++				}
++				return errors.New("XUDP new ", meta.GlobalID).Base(errors.New("failed to dispatch request to ", meta.Target).Base(err))
++			}
++			if err := link.Writer.WriteMultiBuffer(mb); err != nil && key.managed {
++				common.Interrupt(link.Reader)
++				XUDPManager.Lock()
++				delete(XUDPManager.Map, key)
++				XUDPManager.Unlock()
++				return w.rejectManagedSession(meta)
+ 			}
+-			link.Writer.WriteMultiBuffer(mb) // it's meaningless to test a new pipe
+ 			x.Mux = &Session{
+ 				input:  link.Reader,
+ 				output: link.Writer,
+@@ -252,7 +290,9 @@ func (w *ServerWorker) handleStatusNew(ctx context.Context, meta *FrameMetadata,
+ 			transferType: protocol.TransferTypePacket,
+ 			XUDP:         x,
+ 		}
++		XUDPManager.Lock()
+ 		x.Status = Active
++		XUDPManager.Unlock()
+ 		if !w.sessionManager.Add(x.Mux) {
+ 			x.Mux.Close(false)
+ 			return errors.New("failed to add new session")
+@@ -264,7 +304,12 @@ func (w *ServerWorker) handleStatusNew(ctx context.Context, meta *FrameMetadata,
+ 	link, err := w.dispatcher.Dispatch(ctx, meta.Target)
+ 	if err != nil {
+ 		if meta.Option.Has(OptionData) {
+-			buf.Copy(NewStreamReader(reader), buf.Discard)
++			if drainErr := buf.Copy(NewStreamReader(reader), buf.Discard); drainErr != nil {
++				return drainErr
++			}
++		}
++		if goerrors.Is(err, session.ErrManagedFlowAdmission) {
++			return w.rejectManagedSession(meta)
+ 		}
+ 		return errors.New("failed to dispatch request.").Base(err)
+ 	}
+diff --git a/common/mux/session.go b/common/mux/session.go
+index 53bc535..d2f4cb0 100644
+--- a/common/mux/session.go
++++ b/common/mux/session.go
+@@ -217,11 +217,16 @@ const (
+ 	Expiring     = 2
+ )
+ 
++type xudpKey struct {
++	globalID  [8]byte
++	managed   bool
++	authLabel string
++}
++
+ type XUDP struct {
+-	GlobalID [8]byte
+-	Status   uint64
+-	Expire   time.Time
+-	Mux      *Session
++	Status uint64
++	Expire time.Time
++	Mux    *Session
+ }
+ 
+ func (x *XUDP) Interrupt() {
+@@ -231,11 +236,11 @@ func (x *XUDP) Interrupt() {
+ 
+ var XUDPManager struct {
+ 	sync.Mutex
+-	Map map[[8]byte]*XUDP
++	Map map[xudpKey]*XUDP
+ }
+ 
+ func init() {
+-	XUDPManager.Map = make(map[[8]byte]*XUDP)
++	XUDPManager.Map = make(map[xudpKey]*XUDP)
+ 	go func() {
+ 		for {
+ 			time.Sleep(time.Minute)
+@@ -245,7 +250,7 @@ func init() {
+ 				if x.Status == Expiring && now.After(x.Expire) {
+ 					x.Interrupt()
+ 					delete(XUDPManager.Map, id)
+-					errors.LogDebug(context.Background(), "XUDP del ", id)
++					errors.LogDebug(context.Background(), "XUDP del ", id.globalID)
+ 				}
+ 			}
+ 			XUDPManager.Unlock()
+diff --git a/proxy/proxy.go b/proxy/proxy.go
+index 6008437..3e7903b 100644
+--- a/proxy/proxy.go
++++ b/proxy/proxy.go
+@@ -737,7 +737,7 @@ func CopyRawConnIfExist(ctx context.Context, readerConn net.Conn, writerConn net
+ 	readerConn, readCounter, _ := UnwrapRawConn(readerConn)
+ 	writerConn, _, writeCounter := UnwrapRawConn(writerConn)
+ 	reader := buf.NewReader(readerConn)
+-	if runtime.GOOS != "linux" && runtime.GOOS != "android" {
++	if session.ManagedFlowFromContext(ctx) || (runtime.GOOS != "linux" && runtime.GOOS != "android") {
+ 		return readV(ctx, reader, writer, timer, readCounter)
+ 	}
+ 	tc, ok := writerConn.(*net.TCPConn)
+diff --git a/proxy/vless/inbound/inbound.go b/proxy/vless/inbound/inbound.go
+index 5692874..59ba2b1 100644
+--- a/proxy/vless/inbound/inbound.go
++++ b/proxy/vless/inbound/inbound.go
+@@ -614,6 +614,9 @@ func (h *Handler) Process(ctx context.Context, network net.Network, connection s
+ 	bufferWriter.SetFlushNext()
+ 
+ 	if request.Command == protocol.RequestCommandRvs {
++		if d, ok := dispatch.(interface{ UsesManagedFlow(context.Context) bool }); ok && d.UsesManagedFlow(ctx) {
++			return errors.New("VLESS reverse is unavailable with VasmaX flow control")
++		}
+ 		r, err := h.GetReverse(account)
+ 		if err != nil {
+ 			return err
+diff --git a/transport/internet/udp/dispatcher.go b/transport/internet/udp/dispatcher.go
+index 963ce66..3b16878 100644
+--- a/transport/internet/udp/dispatcher.go
++++ b/transport/internet/udp/dispatcher.go
+@@ -12,6 +12,7 @@ import (
+ 	"github.com/xtls/xray-core/common/errors"
+ 	"github.com/xtls/xray-core/common/net"
+ 	"github.com/xtls/xray-core/common/protocol/udp"
++	"github.com/xtls/xray-core/common/session"
+ 	"github.com/xtls/xray-core/common/signal"
+ 	"github.com/xtls/xray-core/common/signal/done"
+ 	"github.com/xtls/xray-core/features/routing"
+@@ -88,7 +89,7 @@ func (v *Dispatcher) getInboundRay(ctx context.Context, dest net.Destination) (*
+ 
+ 	ctx, cancel := context.WithCancel(ctx)
+ 
+-	link, err := v.dispatcher.Dispatch(ctx, dest)
++	link, err := v.dispatcher.Dispatch(session.ContextWithVariableUDPTarget(ctx), dest)
+ 	if err != nil {
+ 		cancel()
+ 		return nil, errors.New("failed to dispatch request to ", dest).Base(err)
+@@ -111,6 +112,7 @@ func (v *Dispatcher) Dispatch(ctx context.Context, destination net.Destination,
+ 
+ 	conn, err := v.getInboundRay(ctx, destination)
+ 	if err != nil {
++		payload.Release()
+ 		errors.LogInfoInner(ctx, err, "failed to get inbound")
+ 		return
+ 	}
+diff --git a/app/dispatcher/vasmax_flow.go b/app/dispatcher/vasmax_flow.go
+new file mode 100644
+index 0000000..75b182a
+--- /dev/null
++++ b/app/dispatcher/vasmax_flow.go
+@@ -0,0 +1,237 @@
++package dispatcher
++
++import (
++	"context"
++	"fmt"
++	"sync"
++
++	"github.com/xtls/xray-core/common"
++	"github.com/xtls/xray-core/common/buf"
++	"github.com/xtls/xray-core/common/net"
++	"github.com/xtls/xray-core/common/session"
++	"github.com/xtls/xray-core/transport"
++	"vasmax/flowcore"
++)
++
++const managedWriteLimit = 64 << 10
++
++// UsesManagedFlow identifies the authenticated forward inbounds provisioned by VasmaX.
++// Internal Xray service traffic and unmanaged inbounds do not use this data plane.
++func (d *DefaultDispatcher) UsesManagedFlow(ctx context.Context) bool {
++	if d.flow == nil || session.ManagedFlowFromContext(ctx) {
++		return false
++	}
++	inbound := session.InboundFromContext(ctx)
++	if inbound == nil {
++		return false
++	}
++	switch inbound.Name {
++	case "vless", "vmess", "trojan":
++		return true
++	default:
++		return false
++	}
++}
++
++func flowDestination(address net.Address) (domain, ip string) {
++	switch {
++	case address == nil:
++		return "", ""
++	case address.Family().IsDomain():
++		return address.Domain(), ""
++	case address.Family().IsIP():
++		return "", address.IP().String()
++	default:
++		return "", ""
++	}
++}
++
++func (d *DefaultDispatcher) manageLink(
++	ctx context.Context,
++	destination net.Destination,
++	inbound, outbound *transport.Link,
++	onAbort func(),
++) (<-chan struct{}, func(), context.Context, error) {
++	if !d.UsesManagedFlow(ctx) {
++		return nil, func() {}, ctx, nil
++	}
++	dispatchCtx, cancelDispatch := context.WithCancel(ctx)
++	uplinkReader, downlinkReader := outbound.Reader, inbound.Reader
++	var abortOnce sync.Once
++	abort := func() {
++		abortOnce.Do(func() {
++			cancelDispatch()
++			// The paired readers are the exact logical link endpoints, including
++			// for a stream on a shared Mux connection.
++			common.Interrupt(downlinkReader)
++			common.Interrupt(uplinkReader)
++			if onAbort != nil {
++				onAbort()
++			}
++		})
++	}
++
++	user := session.InboundFromContext(ctx).User
++	label := ""
++	if user != nil {
++		label = user.Email
++	}
++	network := ""
++	switch destination.Network {
++	case net.Network_TCP:
++		network = "tcp"
++	case net.Network_UDP:
++		network = "udp"
++	}
++
++	// The destination here is taken from the authenticated request, before
++	// sniffing, FakeDNS, routing overrides, or DNS resolution change it.
++	domain, ip := flowDestination(destination.Address)
++	variableUDP := network == "udp" && session.VariableUDPTargetFromContext(ctx)
++	if variableUDP {
++		domain, ip = "", ""
++	}
++	flow, err := d.flow.Open(dispatchCtx, label, network, domain, ip, abort)
++	if err != nil {
++		abort()
++		return nil, nil, ctx, fmt.Errorf("%w: %w", session.ErrManagedFlowAdmission, err)
++	}
++
++	inbound.Writer = &managedPipeWriter{
++		Writer: inbound.Writer, flow: flow, upload: true,
++		udp: network == "udp", variableUDP: variableUDP, abort: abort,
++	}
++	downlinkWriter := &managedPipeWriter{
++		Writer: outbound.Writer, flow: flow,
++		udp: network == "udp", abort: abort,
++	}
++	outbound.Writer = downlinkWriter
++	stopAbort := context.AfterFunc(flow.Context(), abort)
++	completed := make(chan struct{})
++	finish := func() {
++		stopAbort()
++		common.Interrupt(outbound.Reader)
++		common.Interrupt(uplinkReader)
++		common.Close(downlinkWriter)
++		flow.Close()
++		cancelDispatch()
++		close(completed)
++	}
++	return completed, finish, session.ContextWithManagedFlow(flow.Context()), nil
++}
++
++// Xray's synchronous inbounds normally pass their codec link directly to the
++// outbound. Use normal Xray pipes here so accepted payload lengths are known
++// for both directions before the codec or outbound performs its own writes.
++func (d *DefaultDispatcher) dispatchManagedLink(ctx context.Context, destination net.Destination, client *transport.Link) error {
++	ctx, cancel := context.WithCancel(ctx)
++	defer cancel()
++	link, routedDone, err := d.dispatch(ctx, destination, cancel)
++	if err != nil {
++		return err
++	}
++	defer common.Interrupt(link.Reader)
++
++	uplinkDone := make(chan error, 1)
++	downlinkDone := make(chan error, 1)
++	go func(out chan<- error) {
++		err := buf.Copy(client.Reader, link.Writer)
++		common.Close(link.Writer)
++		out <- err
++	}(uplinkDone)
++	go func(out chan<- error) {
++		err := buf.Copy(link.Reader, client.Writer)
++		if err == nil {
++			err = common.Close(client.Writer)
++		}
++		out <- err
++	}(downlinkDone)
++
++	// Closing the outbound may leave already accepted response bytes in the
++	// downlink pipe. Let the client writer drain them before returning.
++	for downlinkDone != nil || routedDone != nil {
++		select {
++		case err := <-uplinkDone:
++			if err != nil {
++				return err
++			}
++			uplinkDone = nil
++		case err := <-downlinkDone:
++			if err != nil {
++				return err
++			}
++			downlinkDone = nil
++		case <-routedDone:
++			routedDone = nil
++		case <-ctx.Done():
++			return ctx.Err()
++		}
++	}
++	return nil
++}
++
++type managedPipeWriter struct {
++	buf.Writer
++	flow        *flowcore.Flow
++	upload      bool
++	udp         bool
++	variableUDP bool
++	abort       func()
++}
++
++func (w *managedPipeWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
++	defer func() { buf.ReleaseMulti(mb) }()
++	for len(mb) != 0 {
++		var batch buf.MultiBuffer
++		var domain, ip string
++		if w.udp {
++			var packet *buf.Buffer
++			mb, packet = buf.SplitFirst(mb)
++			batch = buf.MultiBuffer{packet}
++			if w.variableUDP && packet != nil && packet.UDP != nil && packet.UDP.Network == net.Network_UDP {
++				domain, ip = flowDestination(packet.UDP.Address)
++			}
++		} else if mb[0].Len() > managedWriteLimit {
++			part := buf.NewWithSize(managedWriteLimit)
++			copy(part.Extend(managedWriteLimit), mb[0].BytesTo(managedWriteLimit))
++			mb[0].Advance(managedWriteLimit)
++			batch = buf.MultiBuffer{part}
++		} else {
++			mb, batch = buf.SplitSize(mb, managedWriteLimit)
++		}
++		if batch.IsEmpty() {
++			buf.ReleaseMulti(batch)
++			continue
++		}
++
++		size := int(batch.Len())
++		send := func() (int, error) {
++			// WriteMultiBuffer on a normal pipe takes ownership on both success
++			// and failure, and accepts either the full batch or none of it.
++			payload := batch
++			batch = nil
++			if err := w.Writer.WriteMultiBuffer(payload); err != nil {
++				return 0, err
++			}
++			return size, nil
++		}
++		ctx := w.flow.Context()
++		var err error
++		if w.variableUDP {
++			_, err = w.flow.TransferTo(ctx, w.upload, size, domain, ip, send)
++		} else {
++			_, err = w.flow.Transfer(ctx, w.upload, size, send)
++		}
++		buf.ReleaseMulti(batch)
++		if err != nil {
++			if ctx.Err() == nil {
++				w.abort()
++			}
++			return err
++		}
++	}
++	return nil
++}
++
++func (w *managedPipeWriter) Close() error { return common.Close(w.Writer) }
++func (w *managedPipeWriter) Interrupt()   { common.Interrupt(w.Writer) }
+diff --git a/common/session/vasmax_flow.go b/common/session/vasmax_flow.go
+new file mode 100644
+index 0000000..ce177b3
+--- /dev/null
++++ b/common/session/vasmax_flow.go
+@@ -0,0 +1,30 @@
++package session
++
++import (
++	"context"
++	"errors"
++)
++
++type managedFlowKey struct{}
++type variableUDPTargetKey struct{}
++
++// ErrManagedFlowAdmission marks a rejected logical stream on a shared transport.
++var ErrManagedFlowAdmission = errors.New("VasmaX flow admission rejected")
++
++func ContextWithManagedFlow(ctx context.Context) context.Context {
++	return context.WithValue(ctx, managedFlowKey{}, true)
++}
++
++func ManagedFlowFromContext(ctx context.Context) bool {
++	managed, _ := ctx.Value(managedFlowKey{}).(bool)
++	return managed
++}
++
++func ContextWithVariableUDPTarget(ctx context.Context) context.Context {
++	return context.WithValue(ctx, variableUDPTargetKey{}, true)
++}
++
++func VariableUDPTargetFromContext(ctx context.Context) bool {
++	variable, _ := ctx.Value(variableUDPTargetKey{}).(bool)
++	return variable
++}

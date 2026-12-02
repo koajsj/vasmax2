@@ -1,0 +1,95 @@
+<?php
+
+namespace App\Http\Controllers\V2\Admin\Server;
+
+use App\Models\Server;
+use App\Models\VasmaXNodeCredential;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+final class VasmaXCredentialController
+{
+    public function show(Request $request, string $serverId): JsonResponse
+    {
+        $this->requireSecureRequest($request);
+
+        return $this->metadata(VasmaXNodeCredential::query()->findOrFail($serverId));
+    }
+
+    public function provision(Request $request, string $serverId): JsonResponse
+    {
+        $this->requireSecureRequest($request);
+        $body = $request->getContent();
+        abort_unless($request->isJson() && strlen($body) <= 1024, 422, 'Invalid credential payload');
+        $payload = json_decode($body, false, 4);
+        $secret = $payload->key ?? null;
+        abort_unless(is_object($payload) && count(get_object_vars($payload)) === 1
+            && is_string($secret) && preg_match('/\A[0-9a-f]{64}\z/', $secret), 422,
+            'Provide key as 64 lowercase hexadecimal characters');
+
+        $credential = DB::transaction(function () use ($serverId, $secret): VasmaXNodeCredential {
+            $server = Server::query()->lockForUpdate()->findOrFail($serverId, ['id']);
+            $credential = VasmaXNodeCredential::query()->lockForUpdate()->find($server->id) ?? new VasmaXNodeCredential();
+            $credential->server_id = $server->id;
+            $credential->key_id = Str::uuid()->toString();
+            $credential->secret = $secret;
+            $credential->revoked_at = null;
+            $credential->last_seen_at = null;
+            $credential->capabilities = null;
+            $credential->save();
+            DB::table('v2_vasmax_node_nonces')->where('server_id', $server->id)->delete();
+            DB::table('v2_vasmax_node_apply_state')->where('server_id', $server->id)->delete();
+            DB::table('v2_vasmax_node_account_apply')->where('server_id', $server->id)
+                ->update(['status' => 'pending', 'applied_at' => null]);
+            DB::table('v2_vasmax_node_device_apply')->where('server_id', $server->id)->update([
+                'status' => 'pending', 'applied_at' => null, 'error_code' => null,
+            ]);
+
+            return $credential;
+        }, 3);
+
+        return $this->metadata($credential);
+    }
+
+    public function revoke(Request $request, string $serverId): JsonResponse
+    {
+        $this->requireSecureRequest($request);
+        $credential = DB::transaction(function () use ($serverId): VasmaXNodeCredential {
+            $server = Server::query()->lockForUpdate()->findOrFail($serverId, ['id']);
+            $credential = VasmaXNodeCredential::query()->lockForUpdate()->findOrFail($server->id);
+            $credential->secret = null;
+            $credential->revoked_at ??= now()->timestamp;
+            $credential->save();
+            DB::table('v2_vasmax_node_nonces')->where('server_id', $server->id)->delete();
+            DB::table('v2_vasmax_node_apply_state')->where('server_id', $server->id)->delete();
+            DB::table('v2_vasmax_node_account_apply')->where('server_id', $server->id)
+                ->update(['status' => 'pending', 'applied_at' => null]);
+            DB::table('v2_vasmax_node_device_apply')->where('server_id', $server->id)->update([
+                'status' => 'pending', 'applied_at' => null, 'error_code' => null,
+            ]);
+
+            return $credential;
+        }, 3);
+
+        return $this->metadata($credential);
+    }
+
+    private function requireSecureRequest(Request $request): void
+    {
+        abort_unless($request->isSecure(), 400, 'HTTPS required');
+        abort_if(str_contains($request->getRequestUri(), '?'), 400, 'Query parameters are not accepted');
+    }
+
+    private function metadata(VasmaXNodeCredential $credential): JsonResponse
+    {
+        return new JsonResponse(['data' => [
+            'server_id' => (int) $credential->server_id,
+            'key_id' => $credential->key_id,
+            'revoked_at' => $credential->revoked_at,
+            'last_seen_at' => $credential->last_seen_at,
+            'capabilities' => $credential->capabilities ?? [],
+        ]], 200, ['Cache-Control' => 'no-store']);
+    }
+}

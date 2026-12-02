@@ -1,0 +1,325 @@
+package nodeheartbeat
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/sirupsen/logrus"
+	"vasmax/internal/flowcontrol"
+	"vasmax/internal/security"
+)
+
+type flowState struct {
+	Version   int64 `json:"version"`
+	ExpiresAt int64 `json:"expires_at"`
+	Accounts  []struct {
+		UserID        int64  `json:"user_id"`
+		CredentialTag string `json:"credential_tag"`
+		GrantBytes    int64  `json:"grant_bytes"`
+		Devices       []struct {
+			DeviceID      string `json:"device_id"`
+			CredentialTag string `json:"credential_tag"`
+		} `json:"devices"`
+	} `json:"accounts"`
+}
+
+// flowPolicy validates the signed response against the exact request nonce.
+func (c *Client) flowPolicy(ctx context.Context, core, journalID string) ([]byte, flowState, error) {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, flowState{}, err
+	}
+	nonceHex := hex.EncodeToString(nonce[:])
+	body, err := json.Marshal(map[string]string{"core": core, "journal_id": journalID})
+	if err != nil {
+		return nil, flowState{}, err
+	}
+	req, err := c.newRequest(ctx, "flow-state", body, time.Now(), nonceHex)
+	if err != nil {
+		return nil, flowState{}, err
+	}
+	res, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, flowState{}, errors.New("flow policy request failed")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, flowState{}, fmt.Errorf("flow policy returned HTTP %d", res.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, responseLimit+1))
+	if err != nil || len(data) > responseLimit {
+		return nil, flowState{}, errors.New("invalid flow policy response")
+	}
+	digest := sha256.Sum256(data)
+	canonical := strings.Join([]string{"vasmax-flow-state-v1", c.keyID, nonceHex, hex.EncodeToString(digest[:])}, "\n")
+	mac := hmac.New(sha256.New, c.key[:])
+	mac.Write([]byte(canonical))
+	signature, err := hex.DecodeString(res.Header.Get("X-VasmaX-Response-Signature"))
+	if err != nil || !hmac.Equal(signature, mac.Sum(nil)) {
+		return nil, flowState{}, errors.New("invalid flow policy response signature")
+	}
+	var envelope struct {
+		Data     json.RawMessage `json:"data"`
+		IssuedAt int64           `json:"issued_at"`
+	}
+	var state flowState
+	if json.Unmarshal(data, &envelope) != nil || json.Unmarshal(envelope.Data, &state) != nil || state.Version <= 0 || envelope.IssuedAt < time.Now().Unix()-3 || envelope.IssuedAt > time.Now().Unix()+3 || state.Accounts == nil || state.ExpiresAt <= time.Now().Unix() {
+		return nil, flowState{}, errors.New("invalid flow policy")
+	}
+	return envelope.Data, state, nil
+}
+
+func (c *Client) flowApply(ctx context.Context, core, journal string, version int64, status string, pending int64) error {
+	payload := map[string]any{"core": core, "journal_id": journal, "version": version, "status": status}
+	if status == "applied" {
+		payload["pending_closures"] = pending
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = c.post(ctx, "flow-apply", body)
+	return err
+}
+
+func (c *Client) relayJournal(ctx context.Context, core string, engine *flowcontrol.Client, health flowcontrol.Health) (bool, error) {
+	page, err := engine.Journal(ctx, 0)
+	if err != nil {
+		return false, err
+	}
+	if page.JournalID != health.JournalID {
+		return false, errors.New("flow journal identity changed")
+	}
+	if len(page.Items) == 0 {
+		return false, nil
+	}
+	previous := page.Acknowledged
+	for _, event := range page.Items {
+		if event.Sequence != previous+1 {
+			return false, errors.New("noncontiguous flow journal")
+		}
+		previous = event.Sequence
+	}
+	body, err := json.Marshal(map[string]any{"version": 1, "core": core, "journal_id": page.JournalID, "events": page.Items})
+	if err != nil || len(body) > 131072 {
+		return false, errors.New("flow journal batch too large")
+	}
+	data, err := c.post(ctx, "flow/journal", body)
+	if err != nil {
+		return false, err
+	}
+	var result struct {
+		Data struct {
+			JournalID   string `json:"journal_id"`
+			AckSequence int64  `json:"ack_sequence"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(data, &result) != nil || result.Data.JournalID != page.JournalID || result.Data.AckSequence != previous {
+		return false, errors.New("flow journal panel acknowledgement mismatch")
+	}
+	return len(page.Items) == 128, engine.Ack(ctx, previous)
+}
+
+func (c *Client) RunFlowCore(ctx context.Context, logger *logrus.Logger, core string, engine *flowcontrol.Client, gate *flowcontrol.Gate) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		health, err := engine.Health(ctx)
+		if err == nil {
+			// Reserved but unreported bytes remain charged against the
+			// panel's grant budget. A bounded relay round does not prevent a
+			// fresh revocation or renewal of that already reserved grant.
+			for i := 0; i < 4; i++ {
+				more, relayErr := c.relayJournal(ctx, core, engine, health)
+				if relayErr != nil {
+					if ctx.Err() == nil {
+						logger.WithError(relayErr).WithField("core", core).Warn("flow journal synchronization pending")
+					}
+					break
+				}
+				if !more {
+					break
+				}
+			}
+		}
+		if err == nil {
+			var raw []byte
+			var state flowState
+			raw, state, err = c.flowPolicy(ctx, core, health.JournalID)
+			if err == nil {
+				var version, pending int64
+				version, pending, err = engine.Apply(ctx, raw)
+				if err == nil && version != state.Version {
+					err = errors.New("flow core applied unexpected policy")
+				}
+				status := "applied"
+				if err != nil {
+					status = "failed"
+				}
+				if reportErr := c.flowApply(ctx, core, health.JournalID, state.Version, status, pending); err == nil {
+					err = reportErr
+				}
+				if err == nil {
+					identities := make([]flowcontrol.Identity, 0)
+					for _, account := range state.Accounts {
+						if account.GrantBytes == 0 {
+							continue
+						}
+						identities = append(identities, flowcontrol.Identity{UserID: account.UserID, CredentialTag: account.CredentialTag})
+						for _, device := range account.Devices {
+							identities = append(identities, flowcontrol.Identity{UserID: account.UserID, DeviceID: device.DeviceID, CredentialTag: device.CredentialTag})
+						}
+					}
+					gate.Applied(core, state.ExpiresAt, identities, pending)
+				}
+				if pending > 0 {
+					logger.WithField("core", core).Debug("flow policy is closing revoked sessions")
+				}
+			}
+		}
+		if err != nil && ctx.Err() == nil {
+			gate.Invalidate(core)
+			logger.WithError(err).WithField("core", core).Warn("flow core synchronization pending")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// RunFlowConnections aggregates all selected cores in one panel inventory.
+func (c *Client) RunFlowConnections(ctx context.Context, logger *logrus.Logger, engines []*flowcontrol.Client, receiptPath string) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	var receipt *connectionReceipt
+	if data, err := os.ReadFile(receiptPath); err == nil && len(data) <= 4096 {
+		var saved connectionReceipt
+		if json.Unmarshal(data, &saved) == nil {
+			receipt = &saved
+		}
+	}
+	for ctx.Err() == nil {
+		rows := make([]flowcontrol.Connection, 0)
+		available := len(engines) > 0
+		for _, engine := range engines {
+			if _, err := engine.Health(ctx); err != nil {
+				available = false
+				break
+			}
+			current, err := engine.Connections(ctx)
+			if err != nil {
+				available = false
+				break
+			}
+			rows = append(rows, current...)
+		}
+		if !available || len(rows) > 4096 {
+			available = false
+			rows = []flowcontrol.Connection{}
+		}
+		body, err := json.Marshal(struct {
+			Available   bool                     `json:"available"`
+			Source      string                   `json:"source"`
+			Count       int                      `json:"count"`
+			Connections []flowcontrol.Connection `json:"connections"`
+			Receipt     *connectionReceipt       `json:"receipt,omitempty"`
+		}{available, "flowcore", len(rows), rows, receipt})
+		var response struct {
+			Data struct {
+				Command *connectionCommand `json:"command"`
+			} `json:"data"`
+		}
+		if err == nil {
+			var data []byte
+			data, err = c.post(ctx, "connections", body)
+			if err == nil {
+				err = json.Unmarshal(data, &response)
+			}
+		}
+		if err == nil {
+			if receipt != nil {
+				if removeErr := os.Remove(receiptPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+					err = removeErr
+				} else {
+					receipt = nil
+				}
+			}
+			if err == nil && response.Data.Command != nil {
+				receipt = executeFlowDisconnect(ctx, engines, *response.Data.Command)
+				if writeErr := security.AtomicWriteJSON(receiptPath, receipt, 0600); writeErr != nil {
+					logger.WithError(writeErr).Warn("无法持久化断连回执")
+				}
+			}
+		}
+		if err != nil && ctx.Err() == nil {
+			logger.WithError(err).Debug("flow connection synchronization pending")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+func executeFlowDisconnect(ctx context.Context, engines []*flowcontrol.Client, command connectionCommand) *connectionReceipt {
+	result := &connectionReceipt{ID: command.ID, Status: "failed"}
+	if !keyIDPattern.MatchString(command.ID) || command.UserID <= 0 || command.TTLSeconds < 20 || command.TTLSeconds > 25 {
+		return result
+	}
+	switch command.Scope {
+	case "connection":
+		if !keyIDPattern.MatchString(command.ConnectionID) {
+			return result
+		}
+	case "device":
+		if !devicePattern.MatchString(command.DeviceID) {
+			return result
+		}
+	case "account":
+	default:
+		return result
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(command.TTLSeconds)*time.Second)
+	defer cancel()
+	remaining := 0
+	for _, engine := range engines {
+		if _, err := engine.Health(ctx); err != nil {
+			result.Confirmed = 0
+			return result
+		}
+		item, err := engine.Close(ctx, flowcontrol.CloseRequest{Scope: command.Scope, ConnectionID: command.ConnectionID, UserID: command.UserID, DeviceID: command.DeviceID})
+		if err != nil || item.Matched < 0 || item.Confirmed < 0 || item.Confirmed > item.Matched || item.Remaining < 0 {
+			result.Confirmed = 0
+			return result
+		}
+		result.Matched += item.Matched
+		result.Confirmed += item.Confirmed
+		remaining += item.Remaining
+	}
+	result.Remaining = &remaining
+	switch {
+	case result.Matched == 0 && remaining == 0:
+		result.Status = "no_match"
+	case result.Matched > 0 && result.Confirmed == result.Matched && remaining == 0:
+		result.Status = "observed_absent"
+	case result.Matched > 0:
+		result.Status = "partial"
+	default:
+		result.Status = "failed"
+		result.Remaining = nil
+	}
+	return result
+}

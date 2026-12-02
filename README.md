@@ -1,0 +1,31 @@
+# VasmaX2
+
+VasmaX2 将 VasmaX Linux 节点和 Xboard-Plus 面板放在同一个仓库。Laravel 管理账号、设备、订阅和节点策略。Go 节点同步凭证并转交策略。受控代理核心执行精确断连、限速、配额和连接级计量。
+
+| 路径 | 内容 |
+| --- | --- |
+| `cmd/`、`internal/`、`pkg/` | VasmaX Go 节点、协议、同步与 systemd 安装 |
+| `panel/` | Laravel 后端、React/TypeScript/Shadcn 管理中心、Vue/TypeScript/Naive UI 个人中心 |
+| `flowcore/`、`cores/` | 代理流控制、预写日志、核心版本锁和补丁 |
+| `deploy/`、`scripts/`、`.github/workflows/` | 部署说明、核心制品脚本及手动构建工作流 |
+| `docs/`、`panel/docs/` | 迁移来源、节点说明、原面板文档及前两轮交付记录 |
+
+## Web 管理中心和个人中心
+
+管理员从 `/{secure_path}/vasmax` 创建账号、设置或生成初始密码、重置用户密码、管理设备及其凭证、分配协议和节点、设置配额和速率，以及查询在线连接、域名统计和节点回执。单连接、设备和账号断连分别验证归属和范围。需要禁止重连时，封禁或停用账号，或撤销设备凭证。离线、部分执行、过期和无回执都有独立状态。
+
+原管理路径在部署经校验的兼容资源后继续服务旧后台，否则进入 React 管理中心。原订单、支付、套餐、插件和系统配置 API 仍保留。旧后台专属页面需要另行提供对应资源。 [旧管理端恢复记录](docs/UPSTREAMS.md) · [接入方式](deploy/README.md#接入旧管理端)
+
+用户从 `/account` 登录、修改 Web 密码、管理设备、查看流量，以及复制或扫描订阅链接。新普通账号可仅使用用户名，原有邮箱账号继续兼容。公开注册入口拒绝请求。Web 登录密码、代理凭证与订阅令牌分别管理。
+
+## 数据来源
+
+托管 Xray 的 VLESS、VMess、Trojan 和托管 sing-box 的 Hysteria2、TUIC、AnyTLS、SOCKS、Naive 走受控代理路径。支持设备身份证明的协议由面板单独标记。注册设备、已观测在线设备与连接、未覆盖节点分开显示。连接计量记录代理转发写入端实际接受的字节。可确认归属目标的域名计入相应域名，其余归入 UNKNOWN。域名审计不读取 HTTPS 内容。 [流量控制协议](flowcore/README.md) · [面板流量台账](panel/docs/vasmax-flow-journal.md)
+
+## 安装和维护
+
+使用 [部署说明](deploy/README.md) 安装面板及 Linux 节点。面板从本地 `panel/` 上下文打包，PHP 与前端依赖分别锁定在 `composer.lock` 和 `package-lock.json`。Web 容器使用非 root 用户，数据库与 Redis 通过私网连接。节点继续由 systemd 管理。受控模式每个逻辑节点使用一个已锁定的核心。已有站点升级时先完成旧节点凭证和流量台账交接，再启用严格模式。
+
+[VERSION](VERSION) 标识产品版本，现有节点 `--version` 接口保持可用，面板另记录源码修订，Web 资源由同一修订的 Vite manifest 标识。仓库工作流默认等待手动触发。二进制、镜像和 Release 需单独授权生成与发布。
+
+[组件许可证](LICENSES.md) · [上游与依赖记录](docs/UPSTREAMS.md) · [原面板文档](panel/README.md) · [前两轮交付记录](panel/docs/vasmax/delivery.md)

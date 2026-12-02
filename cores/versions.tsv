@@ -1,0 +1,3 @@
+core	tag	commit	repository	toolchain	license
+xray	v26.11.9	676eaf66f8f05d4d558ee7a74b4736623d3feeb9	https://github.com/XTLS/Xray-core.git	1.27	MPL-2.0
+sbox	v1.14.7	36c518d82febfc36a2ce65ab5557ab14948e9afa	https://github.com/SagerNet/sing-box.git	1.26	GPL-3.0-or-later

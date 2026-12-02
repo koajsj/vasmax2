@@ -1,0 +1,3570 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Button } from "./components/ui/button";
+import "./admin.css";
+
+declare global {
+    interface Window {
+        VASMAX_ADMIN_PATH: string;
+        VASMAX_LEGACY_ADMIN?: string;
+    }
+}
+type RecordValue = Record<string, any>;
+type Section =
+    | "overview"
+    | "users"
+    | "traffic"
+    | "online"
+    | "nodes"
+    | "devices"
+    | "security"
+    | "subscriptions"
+    | "audit"
+    | "operations"
+    | "settings";
+const prefix = `/api/v2/${encodeURIComponent(window.VASMAX_ADMIN_PATH)}`;
+const sessionKey = "vasmax.admin.authorization";
+// The existing published admin stores its bearer in a JSON envelope under this key.
+try {
+    const saved = JSON.parse(
+        localStorage.getItem("XBOARD_ACCESS_TOKEN") || "null",
+    );
+    if (
+        !sessionStorage.getItem(sessionKey) &&
+        typeof saved?.value === "string" &&
+        (saved.expire == null || saved.expire > Date.now())
+    ) {
+        sessionStorage.setItem(sessionKey, saved.value);
+    }
+} catch {
+    /* Continue with the standalone login. */
+}
+const labels: Record<Section, string> = {
+    overview: "系统总览",
+    users: "用户管理",
+    traffic: "流量分析",
+    online: "在线监控",
+    nodes: "节点管理",
+    devices: "设备管理",
+    subscriptions: "订阅管理",
+    security: "安全管理",
+    audit: "访问审计",
+    operations: "操作日志",
+    settings: "审计设置",
+};
+const number = (v: unknown) =>
+    v == null ? "—" : Number(v).toLocaleString("zh-CN");
+const bytes = (v: unknown) => {
+    if (v == null) return "—";
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "—";
+    if (n < 1024) return `${n} B`;
+    const units = ["KiB", "MiB", "GiB", "TiB", "PiB"];
+    let value = n / 1024;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+        value /= 1024;
+        unit++;
+    }
+    return `${value.toFixed(2)} ${units[unit]}`;
+};
+const date = (v: unknown) =>
+    v ? new Date(Number(v) * 1000).toLocaleString("zh-CN") : "—";
+const randomPassword = () => {
+    const groups = [
+        "ABCDEFGHJKLMNPQRSTUVWXYZ",
+        "abcdefghijkmnopqrstuvwxyz",
+        "23456789",
+        "!@#$%&*+-_",
+    ];
+    const all = groups.join("");
+    const sample = (alphabet: string) => {
+        const limit = Math.floor(256 / alphabet.length) * alphabet.length;
+        const buffer = new Uint8Array(1);
+        do {
+            crypto.getRandomValues(buffer);
+        } while (buffer[0] >= limit);
+        return alphabet[buffer[0] % alphabet.length];
+    };
+    return (
+        groups.map(sample).join("") +
+        Array.from({ length: 20 }, () => sample(all)).join("")
+    );
+};
+async function request(
+    path: string,
+    init: RequestInit = {},
+    auth = true,
+): Promise<any> {
+    const token = sessionStorage.getItem(sessionKey);
+    const response = await fetch(path, {
+        ...init,
+        headers: {
+            Accept: "application/json",
+            ...(init.body ? { "Content-Type": "application/json" } : {}),
+            ...(auth && token ? { Authorization: token } : {}),
+            ...init.headers,
+        },
+        cache: "no-store",
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok)
+        throw new Error(payload.message || `请求失败 (${response.status})`);
+    return payload.data;
+}
+const send = (
+    url: string,
+    body: object,
+    method = "POST",
+    headers: HeadersInit = {},
+) => request(url, { method, body: JSON.stringify(body), headers });
+
+type SecurityCard = {
+    card: Record<string, Record<number, string>>;
+    cols: string[];
+    rows: number[];
+};
+
+function AdminSecurityCard() {
+    const endpoint = `${prefix}/security-card`;
+    const [status, setStatus] = useState<{
+        enabled: boolean;
+        required: boolean;
+    } | null>(null);
+    const [card, setCard] = useState<SecurityCard | null>(null);
+    const [message, setMessage] = useState("");
+    const [error, setError] = useState("");
+    const [busy, setBusy] = useState(false);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        void request(`${endpoint}/status`, { signal: controller.signal })
+            .then(setStatus)
+            .catch((e: Error) => {
+                if (!controller.signal.aborted) setError(e.message);
+            });
+        return () => controller.abort();
+    }, [endpoint]);
+
+    async function change(action: "generate" | "view" | "disable") {
+        if (
+            action === "generate" &&
+            status?.enabled &&
+            !window.confirm("生成新密保卡后，当前密保卡将立即失效。继续？")
+        )
+            return;
+        if (
+            action === "disable" &&
+            !window.confirm(
+                status?.required
+                    ? "系统要求管理员使用密保卡。停用后请在退出前生成新卡。继续？"
+                    : "停用当前密保卡？",
+            )
+        )
+            return;
+
+        setBusy(true);
+        setError("");
+        setMessage("");
+        setCard(null);
+        try {
+            if (action === "view") {
+                setCard(await request(`${endpoint}/view`));
+            } else {
+                const response = await send(`${endpoint}/${action}`, {});
+                if (action === "generate") setCard(response);
+                setMessage(
+                    action === "generate"
+                        ? "密保卡已生成，请妥善保存。"
+                        : "密保卡已停用。",
+                );
+                setStatus(await request(`${endpoint}/status`));
+            }
+        } catch (e) {
+            setError((e as Error).message);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    return (
+        <section className="panel">
+            <div className="panel-head">
+                <div>
+                    <h2>管理员密保卡</h2>
+                    <p>
+                        {status
+                            ? status.enabled
+                                ? "已启用"
+                                : "未启用"
+                            : "状态暂不可用"}
+                    </p>
+                </div>
+                <div className="toolbar">
+                    <Button
+                        variant="outline"
+                        disabled={busy || !status}
+                        onClick={() => void change("generate")}
+                    >
+                        {status?.enabled ? "重新生成" : "生成密保卡"}
+                    </Button>
+                    <Button
+                        variant="outline"
+                        disabled={busy || !status?.enabled}
+                        onClick={() =>
+                            card ? setCard(null) : void change("view")
+                        }
+                    >
+                        {card ? "隐藏卡片" : "查看卡片"}
+                    </Button>
+                    <Button
+                        variant="outline"
+                        disabled={busy || !status?.enabled}
+                        onClick={() => void change("disable")}
+                    >
+                        停用
+                    </Button>
+                </div>
+            </div>
+            {message && (
+                <p className="alert success" role="status">
+                    {message}
+                </p>
+            )}
+            {error && (
+                <p className="alert error" role="alert">
+                    {error}
+                </p>
+            )}
+            {card && (
+                <div className="table-wrap">
+                    <table aria-label="密保卡">
+                        <thead>
+                            <tr>
+                                <th scope="col">行</th>
+                                {card.cols.map((col) => (
+                                    <th scope="col" key={col}>
+                                        {col}
+                                    </th>
+                                ))}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {card.rows.map((row) => (
+                                <tr key={row}>
+                                    <th scope="row">{row}</th>
+                                    {card.cols.map((col) => (
+                                        <td key={col}>
+                                            {card.card[col]?.[row]}
+                                        </td>
+                                    ))}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </section>
+    );
+}
+
+function NodeShareLink() {
+    const [link, setLink] = useState("");
+    const [result, setResult] = useState<RecordValue | null>(null);
+    const [error, setError] = useState("");
+    const [busy, setBusy] = useState(false);
+
+    async function parse(event: React.FormEvent) {
+        event.preventDefault();
+        setError("");
+        setResult(null);
+        setBusy(true);
+        try {
+            setResult(
+                await send(`${prefix}/server/manage/parse-share-link`, {
+                    link,
+                }),
+            );
+        } catch (e) {
+            setError((e as Error).message);
+        } finally {
+            setLink("");
+            setBusy(false);
+        }
+    }
+
+    return (
+        <section className="panel">
+            <div className="panel-head">
+                <h2>解析节点分享链接</h2>
+            </div>
+            <form className="toolbar" onSubmit={(event) => void parse(event)}>
+                <label>
+                    分享链接
+                    <input
+                        type="password"
+                        autoComplete="off"
+                        maxLength={8192}
+                        required
+                        value={link}
+                        onChange={(event) => setLink(event.target.value)}
+                    />
+                </label>
+                <Button type="submit" disabled={busy || !link.trim()}>
+                    解析
+                </Button>
+            </form>
+            {error && (
+                <p className="alert error" role="alert">
+                    {error}
+                </p>
+            )}
+            {result && (
+                <div className="table-wrap">
+                    <pre aria-label="节点参数">
+                        {JSON.stringify(result, null, 2)}
+                    </pre>
+                </div>
+            )}
+        </section>
+    );
+}
+
+function Login({ onLogin }: { onLogin: () => void }) {
+    const [bundle, setBundle] = useState<RecordValue | null>(null);
+    const [username, setUsername] = useState("");
+    const [password, setPassword] = useState("");
+    const [answers, setAnswers] = useState<RecordValue>({});
+    const [error, setError] = useState("");
+    const [busy, setBusy] = useState(false);
+    const captchaHost = useRef<HTMLDivElement>(null);
+    const providerRef = useRef<any>(null);
+    const siteKey = useRef("");
+    const [externalToken, setExternalToken] = useState("");
+    const [captchaReady, setCaptchaReady] = useState(false);
+    const refresh = useCallback(async () => {
+        try {
+            setBundle(
+                await request("/api/v2/captcha/bundle?scene=admin", {}, false),
+            );
+            setAnswers({});
+            setExternalToken("");
+            setCaptchaReady(false);
+        } catch (e) {
+            setError((e as Error).message);
+        }
+    }, []);
+    useEffect(() => {
+        void refresh();
+    }, [refresh]);
+    const external = bundle?.types?.some(
+        (item: RecordValue) => item.type === "third_party",
+    );
+    const provider = bundle?.types?.find(
+        (item: RecordValue) => item.type === "third_party",
+    )?.provider;
+    useEffect(() => {
+        if (!provider) return;
+        let active = true;
+        void (async () => {
+            try {
+                const settings = await request(
+                    "/api/v1/guest/comm/config",
+                    {},
+                    false,
+                );
+                const key =
+                    settings[
+                        provider === "turnstile"
+                            ? "turnstile_site_key"
+                            : provider === "recaptcha-v3"
+                              ? "recaptcha_v3_site_key"
+                              : "recaptcha_site_key"
+                    ];
+                if (!key) throw new Error("验证码站点密钥未配置");
+                siteKey.current = key;
+                const url =
+                    provider === "turnstile"
+                        ? "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
+                        : provider === "recaptcha-v3"
+                          ? `https://www.google.com/recaptcha/api.js?render=${encodeURIComponent(key)}`
+                          : "https://www.google.com/recaptcha/api.js?render=explicit";
+                await new Promise<void>((resolve, reject) => {
+                    const script = document.createElement("script");
+                    script.src = url;
+                    script.async = true;
+                    script.onload = () => resolve();
+                    script.onerror = () =>
+                        reject(new Error("无法加载验证码服务"));
+                    document.head.appendChild(script);
+                });
+                if (!active) return;
+                providerRef.current =
+                    provider === "turnstile"
+                        ? (window as any).turnstile
+                        : (window as any).grecaptcha;
+                if (!providerRef.current) throw new Error("验证码服务不可用");
+                if (provider !== "recaptcha-v3") {
+                    if (!captchaHost.current)
+                        throw new Error("验证码区域不可用");
+                    captchaHost.current.replaceChildren();
+                    providerRef.current.render(captchaHost.current, {
+                        sitekey: key,
+                        callback: (value: string) => setExternalToken(value),
+                        "expired-callback": () => setExternalToken(""),
+                    });
+                }
+                setCaptchaReady(true);
+            } catch (e) {
+                if (active) setError((e as Error).message);
+            }
+        })();
+        return () => {
+            active = false;
+        };
+    }, [bundle, provider]);
+    async function submit(e: React.FormEvent) {
+        e.preventDefault();
+        setBusy(true);
+        setError("");
+        try {
+            const form: RecordValue = {
+                ...(username.includes("@")
+                    ? { email: username }
+                    : { username }),
+                password,
+            };
+            for (const kind of ["char", "math"])
+                if (bundle?.[kind]) {
+                    form[`${kind}_captcha_id`] = bundle[kind].captcha_id;
+                    form[`${kind}_captcha_input`] = answers[kind] || "";
+                }
+            if (bundle?.security_card) {
+                form.security_card_challenge_id =
+                    bundle.security_card.challenge_id;
+                form.security_card_answers = bundle.security_card.positions.map(
+                    (p: string) => answers[p] || "",
+                );
+            }
+            if (provider) {
+                let token = externalToken;
+                if (provider === "recaptcha-v3") {
+                    await new Promise<void>((resolve) =>
+                        providerRef.current.ready(resolve),
+                    );
+                    token = await providerRef.current.execute(siteKey.current, {
+                        action: "login",
+                    });
+                }
+                form[
+                    provider === "turnstile"
+                        ? "turnstile_token"
+                        : provider === "recaptcha-v3"
+                          ? "recaptcha_v3_token"
+                          : "recaptcha_data"
+                ] = token;
+            }
+            const data = await send("/api/v1/passport/auth/login", form);
+            if (!data?.auth_data) throw new Error("登录响应缺少认证信息");
+            sessionStorage.setItem(sessionKey, data.auth_data);
+            setPassword("");
+            onLogin();
+        } catch (error) {
+            setError((error as Error).message);
+            await refresh();
+        } finally {
+            setBusy(false);
+        }
+    }
+    return (
+        <div className="login-layout">
+            <form className="login-panel" onSubmit={submit}>
+                <div className="brandmark">V</div>
+                <h1>VasmaX 管理中心</h1>
+                <p>使用管理员账号登录</p>
+                <label>
+                    用户名或邮箱
+                    <input
+                        autoComplete="username"
+                        required
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                    />
+                </label>
+                <label>
+                    密码
+                    <input
+                        autoComplete="current-password"
+                        type="password"
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                    />
+                </label>
+                {["char", "math"].map(
+                    (kind) =>
+                        bundle?.[kind] && (
+                            <label key={kind}>
+                                {kind === "char" ? "字符验证码" : "算术验证码"}
+                                <span className="captcha">
+                                    <img
+                                        src={bundle[kind].image}
+                                        alt="验证码"
+                                    />
+                                    <input
+                                        required
+                                        value={answers[kind] || ""}
+                                        onChange={(e) =>
+                                            setAnswers({
+                                                ...answers,
+                                                [kind]: e.target.value,
+                                            })
+                                        }
+                                    />
+                                </span>
+                            </label>
+                        ),
+                )}
+                {bundle?.security_card && (
+                    <fieldset>
+                        <legend>密保卡</legend>
+                        {bundle.security_card.positions.map((p: string) => (
+                            <label key={p}>
+                                {p}
+                                <input
+                                    required
+                                    value={answers[p] || ""}
+                                    onChange={(e) =>
+                                        setAnswers({
+                                            ...answers,
+                                            [p]: e.target.value,
+                                        })
+                                    }
+                                />
+                            </label>
+                        ))}
+                    </fieldset>
+                )}
+                {external && provider !== "recaptcha-v3" && (
+                    <div ref={captchaHost} aria-label="安全验证" />
+                )}
+                {error && (
+                    <p className="error" role="alert">
+                        {error}
+                    </p>
+                )}
+                <Button
+                    disabled={
+                        busy ||
+                        !bundle ||
+                        (external &&
+                            (!captchaReady ||
+                                (provider !== "recaptcha-v3" &&
+                                    !externalToken)))
+                    }
+                    type="submit"
+                >
+                    {busy ? "登录中…" : "登录"}
+                </Button>
+                {window.VASMAX_LEGACY_ADMIN && (
+                    <a href={window.VASMAX_LEGACY_ADMIN}>返回原管理后台</a>
+                )}
+            </form>
+        </div>
+    );
+}
+
+type ConnectionNode = {
+    id: number;
+    name: string;
+    protocol: string;
+    count: number | null;
+    reported_at: number | null;
+    status: "ready" | "unavailable" | "unsupported";
+    source: "flowcore" | "stock" | null;
+};
+type LiveConnection = {
+    connection_id: string;
+    user_id: number;
+    device_id?: string;
+    network: "tcp" | "udp";
+    node_id?: number;
+    node_name?: string;
+    core_type?: string;
+    destination?: string | null;
+    destination_ip?: string | null;
+    start_time?: number | null;
+    last_seen?: number | null;
+    connection_status?: string | null;
+    upload_bytes?: number | null;
+    download_bytes?: number | null;
+};
+type ConnectionSnapshot = {
+    items: LiveConnection[];
+    count: number;
+    reported_at: number;
+    source?: string | null;
+    covered_nodes?: number;
+    total_nodes?: number;
+    truncated?: boolean;
+};
+type DisconnectResult = {
+    server_id: number;
+    status: string;
+    matched?: number;
+    confirmed?: number;
+    remaining?: number | null;
+};
+type DisconnectBatch = {
+    id: string | null;
+    queued: number;
+    unsupported: number;
+    unavailable: DisconnectResult[];
+};
+const connectionStatus: Record<string, string> = {
+    ready: "可操作",
+    unavailable: "暂不可用",
+    unsupported: "协议未接入",
+    busy: "有命令处理中",
+    queued: "待节点领取",
+    dispatched: "已下发，等待回执",
+    observed_absent: "复查已无目标连接",
+    no_match: "执行时未找到目标连接",
+    partial: "部分确认",
+    failed: "核心操作或复查失败",
+    unknown: "已下发，结果未知",
+    not_sent: "命令未下发",
+};
+
+function OnlineConnections({
+    initialAccount,
+    batch,
+    setBatch,
+}: {
+    initialAccount: string;
+    batch: DisconnectBatch | null;
+    setBatch: (batch: DisconnectBatch) => void;
+}) {
+    const endpoint = `${prefix}/vasmax/connections`;
+    const [nodes, setNodes] = useState<ConnectionNode[]>([]);
+    const [server, setServer] = useState("");
+    const [snapshot, setSnapshot] = useState<ConnectionSnapshot | null>(null);
+    const [scope, setScope] = useState<"account" | "device">("account");
+    const [target, setTarget] = useState(initialAccount);
+    const [results, setResults] = useState<DisconnectResult[]>([]);
+    const [metrics, setMetrics] = useState<RecordValue | null>(null);
+    const [lookup, setLookup] = useState<ConnectionSnapshot | null>(null);
+    const [error, setError] = useState("");
+    const [statusError, setStatusError] = useState("");
+    const [submitting, setSubmitting] = useState(false);
+    const [refreshCount, setRefreshCount] = useState(0);
+    const load = useCallback(
+        async (signal: AbortSignal) => {
+            setError("");
+            try {
+                const inventory = await request(endpoint, { signal });
+                if (signal.aborted) return;
+                setNodes(inventory.items);
+                setMetrics(inventory.metrics || null);
+                if (
+                    inventory.items.some(
+                        (node: ConnectionNode) =>
+                            String(node.id) === server &&
+                            node.status === "ready",
+                    )
+                ) {
+                    const data = await request(`${endpoint}/nodes/${server}`, {
+                        signal,
+                    });
+                    if (!signal.aborted) setSnapshot(data);
+                } else {
+                    setSnapshot(null);
+                }
+            } catch (e) {
+                if (!signal.aborted) {
+                    setSnapshot(null);
+                    setError((e as Error).message);
+                }
+            }
+        },
+        [endpoint, server],
+    );
+    useEffect(() => {
+        const controller = new AbortController();
+        void load(controller.signal);
+        return () => controller.abort();
+    }, [load, refreshCount]);
+    useEffect(() => {
+        if (!batch?.id) return;
+        const controller = new AbortController();
+        let timer: number;
+        const deadline = Date.now() + 130_000;
+        async function poll() {
+            try {
+                const response = await request(
+                    `${endpoint}/disconnect/${batch?.id}`,
+                    { signal: controller.signal },
+                );
+                if (controller.signal.aborted) return;
+                setStatusError("");
+                setResults(response.items);
+                if (
+                    !response.items.some((item: DisconnectResult) =>
+                        ["queued", "dispatched", "unknown"].includes(
+                            item.status,
+                        ),
+                    )
+                ) {
+                    setRefreshCount((value) => value + 1);
+                    return;
+                }
+            } catch (e) {
+                if (controller.signal.aborted) return;
+                setStatusError((e as Error).message);
+            }
+            if (Date.now() < deadline) timer = window.setTimeout(poll, 5000);
+        }
+        void poll();
+        return () => {
+            controller.abort();
+            window.clearTimeout(timer);
+        };
+    }, [batch?.id, endpoint]);
+    async function disconnect(body: object) {
+        if (!window.confirm("断开当前匹配的代理连接？客户端仍可重连。")) return;
+        setSubmitting(true);
+        setError("");
+        setStatusError("");
+        try {
+            const data = await send(`${endpoint}/disconnect`, body);
+            setLookup(null);
+            setResults([]);
+            setBatch(data);
+        } catch (e) {
+            setError((e as Error).message);
+        } finally {
+            setSubmitting(false);
+        }
+    }
+    return (
+        <section className="panel">
+            <div className="panel-head">
+                <div>
+                    <h2>在线连接</h2>
+                    <p>
+                        仅显示节点最近上报的代理流。覆盖范围和采样时间随节点状态变化。
+                    </p>
+                </div>
+                <Button
+                    variant="outline"
+                    onClick={() => setRefreshCount((value) => value + 1)}
+                >
+                    刷新
+                </Button>
+            </div>
+            {error && <p role="alert">{error}</p>}
+            {metrics && (
+                <p>
+                    节点覆盖 {number(metrics.covered_nodes)} /{" "}
+                    {number(metrics.total_nodes)} · 在线连接{" "}
+                    {number(metrics.online_connections)} · 在线用户{" "}
+                    {number(metrics.online_users)} · 在线设备{" "}
+                    {number(metrics.online_devices)}
+                </p>
+            )}
+            <div className="table-scroll">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>节点</th>
+                            <th>协议</th>
+                            <th>连接采集</th>
+                            <th>数据来源</th>
+                            <th>代理流</th>
+                            <th>快照时间</th>
+                            <th>操作</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {nodes.map((node) => (
+                            <tr key={node.id}>
+                                <td>{node.name}</td>
+                                <td>{node.protocol}</td>
+                                <td>{connectionStatus[node.status]}</td>
+                                <td>{node.source || "未知"}</td>
+                                <td>{number(node.count)}</td>
+                                <td>{date(node.reported_at)}</td>
+                                <td>
+                                    <Button
+                                        variant="outline"
+                                        disabled={node.status !== "ready"}
+                                        onClick={() => {
+                                            const next = String(node.id);
+                                            if (next === server)
+                                                setRefreshCount(
+                                                    (value) => value + 1,
+                                                );
+                                            else {
+                                                setSnapshot(null);
+                                                setServer(next);
+                                            }
+                                        }}
+                                    >
+                                        查看连接
+                                    </Button>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+            {nodes.some((node) => node.status === "ready") && (
+                <form
+                    className="toolbar"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        const selection = target.trim();
+                        void disconnect(
+                            scope === "account"
+                                ? { scope, user_id: selection }
+                                : { scope, device_id: selection },
+                        );
+                    }}
+                >
+                    <label>
+                        断连范围
+                        <select
+                            value={scope}
+                            onChange={(event) => {
+                                setScope(
+                                    event.target.value === "device"
+                                        ? "device"
+                                        : "account",
+                                );
+                                setTarget("");
+                                setLookup(null);
+                            }}
+                        >
+                            <option value="account">账号</option>
+                            <option value="device">设备</option>
+                        </select>
+                    </label>
+                    <label>
+                        {scope === "account" ? "用户 ID" : "设备 ID"}
+                        <input
+                            value={target}
+                            onChange={(event) => {
+                                setTarget(event.target.value);
+                                setLookup(null);
+                            }}
+                            required
+                            pattern={
+                                scope === "account"
+                                    ? "[1-9][0-9]{0,9}"
+                                    : "[a-f0-9]{32}"
+                            }
+                        />
+                    </label>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        disabled={!target.trim() || submitting}
+                        onClick={() => {
+                            const params = new URLSearchParams({
+                                [scope === "account" ? "user_id" : "device_id"]:
+                                    target.trim(),
+                            });
+                            setError("");
+                            void request(`${endpoint}/lookup?${params}`)
+                                .then(setLookup)
+                                .catch((error) =>
+                                    setError((error as Error).message),
+                                );
+                        }}
+                    >
+                        查询匹配连接
+                    </Button>
+                    <Button type="submit" disabled={submitting}>
+                        断开匹配连接
+                    </Button>
+                </form>
+            )}
+            {([snapshot, lookup] as (ConnectionSnapshot | null)[]).map(
+                (view, index) =>
+                    view && (
+                        <div key={index}>
+                            <h3>
+                                {index === 0
+                                    ? `${nodes.find((node) => String(node.id) === server)?.name || "节点"} · 连接快照`
+                                    : "账号或设备匹配结果"}
+                            </h3>
+                            <p>
+                                {index === 0
+                                    ? `${date(view.reported_at)} · ${view.source || "来源未知"}`
+                                    : `完整采集节点覆盖 ${number(view.covered_nodes)} / ${number(view.total_nodes)}`}{" "}
+                                · 显示 {view.items.length} / {view.count} 条
+                                {view.truncated ? "，结果已截断" : ""}
+                            </p>
+                            <div className="table-scroll">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>节点 / 核心</th>
+                                            <th>连接 ID</th>
+                                            <th>用户 / 设备</th>
+                                            <th>目标</th>
+                                            <th>传输 / 状态</th>
+                                            <th>开始 / 最近</th>
+                                            <th>已测上传 / 下载</th>
+                                            <th>操作</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {view.items.map((item) => (
+                                            <tr
+                                                key={`${item.node_id || server}-${item.connection_id}`}
+                                            >
+                                                <td>
+                                                    {item.node_name ||
+                                                        nodes.find(
+                                                            (n) =>
+                                                                String(n.id) ===
+                                                                server,
+                                                        )?.name ||
+                                                        "—"}
+                                                    <small>
+                                                        {item.core_type ||
+                                                            "核心未知"}
+                                                    </small>
+                                                </td>
+                                                <td>
+                                                    <code>
+                                                        {item.connection_id}
+                                                    </code>
+                                                </td>
+                                                <td>
+                                                    {item.user_id}
+                                                    <small>
+                                                        {item.device_id ||
+                                                            "设备未知"}
+                                                    </small>
+                                                </td>
+                                                <td>
+                                                    {item.destination ||
+                                                        "目标未知"}
+                                                    <small>
+                                                        {item.destination_ip ||
+                                                            ""}
+                                                    </small>
+                                                </td>
+                                                <td>
+                                                    {item.network?.toUpperCase() ||
+                                                        "—"}
+                                                    <small>
+                                                        {item.connection_status ||
+                                                            "状态未知"}
+                                                    </small>
+                                                </td>
+                                                <td>
+                                                    {date(item.start_time)}
+                                                    <small>
+                                                        {date(item.last_seen)}
+                                                    </small>
+                                                </td>
+                                                <td>
+                                                    {bytes(item.upload_bytes)} /{" "}
+                                                    {bytes(item.download_bytes)}
+                                                </td>
+                                                <td>
+                                                    <Button
+                                                        variant="outline"
+                                                        disabled={submitting}
+                                                        onClick={() =>
+                                                            void disconnect({
+                                                                scope: "connection",
+                                                                server_id:
+                                                                    item.node_id ||
+                                                                    Number(
+                                                                        server,
+                                                                    ),
+                                                                connection_id:
+                                                                    item.connection_id,
+                                                            })
+                                                        }
+                                                    >
+                                                        断开此连接
+                                                    </Button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    ),
+            )}
+            {batch && (
+                <div aria-live="polite">
+                    <h3>断连结果</h3>
+                    <p>
+                        已排队 {batch.queued} 个节点 · 未接入协议{" "}
+                        {batch.unsupported} 个节点
+                    </p>
+                    {statusError && (
+                        <p role="alert">回执读取失败。{statusError}</p>
+                    )}
+                    <ul>
+                        {[...batch.unavailable, ...results].map((item) => (
+                            <li key={item.server_id}>
+                                {nodes.find(
+                                    (node) => node.id === item.server_id,
+                                )?.name || `节点 ${item.server_id}`}{" "}
+                                · {connectionStatus[item.status] || item.status}
+                                {item.matched != null &&
+                                    ` · 匹配 ${item.matched}，确认 ${item.confirmed}，复查仍在 ${item.remaining ?? "未知"}`}
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+        </section>
+    );
+}
+
+function App() {
+    const [logged, setLogged] = useState(!!sessionStorage.getItem(sessionKey));
+    const [section, setSection] = useState<Section>("overview");
+    const [connectionTarget, setConnectionTarget] = useState("");
+    const [connectionBatch, setConnectionBatch] =
+        useState<DisconnectBatch | null>(null);
+    const [message, setMessage] = useState("");
+    const [error, setError] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [overview, setOverview] = useState<RecordValue | null>(null);
+    const [days, setDays] = useState("7");
+    const [start, setStart] = useState("");
+    const [end, setEnd] = useState("");
+    const [list, setList] = useState<RecordValue>({
+        items: [],
+        total: 0,
+        page: 1,
+        per_page: 20,
+    });
+    const [query, setQuery] = useState("");
+    const [stateFilter, setStateFilter] = useState("");
+    const [page, setPage] = useState(1);
+    const [sort, setSort] = useState("id");
+    const [direction, setDirection] = useState("desc");
+    const [options, setOptions] = useState<RecordValue>({});
+    const [detail, setDetail] = useState<RecordValue | null>(null);
+    const [devices, setDevices] = useState<RecordValue[]>([]);
+    const [devicePolicy, setDevicePolicy] = useState<RecordValue | null>(null);
+    const [accountPolicy, setAccountPolicy] = useState<RecordValue | null>(
+        null,
+    );
+    const [deviceTraffic, setDeviceTraffic] = useState<
+        Record<string, RecordValue>
+    >({});
+    const [form, setForm] = useState<RecordValue | null>(null);
+    const [formMode, setFormMode] = useState<"create" | "edit">("create");
+    const [nodes, setNodes] = useState<RecordValue[]>([]);
+    const [events, setEvents] = useState<RecordValue[]>([]);
+    const [auditServer, setAuditServer] = useState("");
+    const [auditUser, setAuditUser] = useState("");
+    const [auditDomain, setAuditDomain] = useState("");
+    const [flowDomainPeriod, setFlowDomainPeriod] = useState("daily");
+    const [flowDomainPage, setFlowDomainPage] = useState(1);
+    const [flowDomainDevice, setFlowDomainDevice] = useState("");
+    const [flowDomainCore, setFlowDomainCore] = useState("");
+    const [flowDomainData, setFlowDomainData] = useState<RecordValue | null>(
+        null,
+    );
+    const [directoryPage, setDirectoryPage] = useState(1);
+    const [directory, setDirectory] = useState<RecordValue | null>(null);
+    const [directoryUser, setDirectoryUser] = useState("");
+    const [operations, setOperations] = useState<RecordValue[]>([]);
+    const [settings, setSettings] = useState<RecordValue | null>(null);
+    const [nodeKey, setNodeKey] = useState<{ key: string; id: string } | null>(
+        null,
+    );
+    const [password, setPassword] = useState("");
+    const [confirmPassword, setConfirmPassword] = useState("");
+    const [forceChange, setForceChange] = useState(true);
+    const [resetTarget, setResetTarget] = useState<number | null>(null);
+    const run = useCallback(async (fn: () => Promise<any>, success = "") => {
+        setError("");
+        setMessage("");
+        setBusy(true);
+        try {
+            const result = await fn();
+            if (success) setMessage(success);
+            return result;
+        } catch (e) {
+            setError((e as Error).message);
+            return undefined;
+        } finally {
+            setBusy(false);
+        }
+    }, []);
+    const loadUsers = useCallback(async () => {
+        const params = new URLSearchParams({
+            q: query,
+            state: stateFilter,
+            page: String(page),
+            per_page: "20",
+            sort,
+            direction,
+        });
+        const data = await request(`${prefix}/vasmax/users?${params}`);
+        setList(data);
+    }, [query, stateFilter, page, sort, direction]);
+    const loadDetail = useCallback(async (id: number) => {
+        const [user, deviceList] = await Promise.all([
+            request(`${prefix}/vasmax/users/${id}`),
+            request(`${prefix}/user/${id}/devices`),
+        ]);
+        setDetail(user);
+        setDevices(deviceList.items || []);
+        setDeviceTraffic({});
+        setAccountPolicy(null);
+        void request(`${prefix}/vasmax/users/${id}/flow-policy`)
+            .then(setAccountPolicy)
+            .catch(() => setAccountPolicy(null));
+        try {
+            const traffic = await request(
+                `${prefix}/user/${id}/devices/traffic`,
+            );
+            setDeviceTraffic(
+                Object.fromEntries(
+                    traffic.devices.map((item: RecordValue) => [
+                        item.device_id,
+                        item,
+                    ]),
+                ),
+            );
+        } catch {
+            setDeviceTraffic({});
+        }
+    }, []);
+    useEffect(() => {
+        if (!logged) return;
+        void run(async () => {
+            if (
+                (section === "overview" || section === "traffic") &&
+                (days !== "custom" || (start && end))
+            )
+                setOverview(
+                    await request(
+                        `${prefix}/dashboard/vasmax?${days === "custom" ? new URLSearchParams({ start, end }) : `days=${days}`}`,
+                    ),
+                );
+            if (section === "users" || section === "subscriptions") {
+                await loadUsers();
+                setOptions(await request(`${prefix}/vasmax/options`));
+            }
+            if (section === "nodes") {
+                const result = await request(`${prefix}/vasmax/nodes`);
+                setNodes(Array.isArray(result) ? result : result.items || []);
+            }
+            if (section === "devices" || section === "security") {
+                const params = new URLSearchParams({
+                    page: String(directoryPage),
+                });
+                if (directoryUser) params.set("user_id", directoryUser);
+                setDirectory(
+                    await request(`${prefix}/vasmax/${section}?${params}`),
+                );
+            }
+            if (section === "operations") {
+                const result = await request(`${prefix}/vasmax/operations`);
+                setOperations(
+                    Array.isArray(result) ? result : result.items || [],
+                );
+            }
+            if (section === "settings")
+                setSettings(await request(`${prefix}/vasmax/settings`));
+        });
+    }, [
+        section,
+        days,
+        start,
+        end,
+        logged,
+        loadUsers,
+        run,
+        directoryPage,
+        directoryUser,
+    ]);
+    async function action(
+        url: string,
+        body: object,
+        confirmation: string,
+        success: string,
+        method = "POST",
+    ) {
+        if (!window.confirm(confirmation)) return;
+        await run(async () => {
+            await send(url, body, method);
+            if (detail) await loadDetail(detail.id);
+            if (section === "users" || section === "subscriptions")
+                await loadUsers();
+        }, success);
+    }
+    async function saveUser(e: React.FormEvent) {
+        e.preventDefault();
+        if (!form) return;
+        const data: RecordValue = { ...form };
+        for (const field of ["email", "remarks"])
+            if (!data[field]) data[field] = null;
+        for (const field of [
+            "plan_id",
+            "expired_at",
+            "transfer_enable",
+            "daily_quota_bytes",
+            "monthly_quota_bytes",
+            "upload_mbps",
+            "download_mbps",
+            "speed_limit",
+            "device_limit",
+            "connection_limit",
+        ])
+            data[field] =
+                data[field] === "" || data[field] == null
+                    ? null
+                    : Number(data[field]);
+        if (formMode === "create") {
+            if (password !== confirmPassword) {
+                setError("两次密码不一致");
+                return;
+            }
+            data.password = password;
+            data.password_confirmation = confirmPassword;
+            data.force_password_change = forceChange;
+        } else {
+            delete data.id;
+            delete data.state;
+        }
+        const saved = await run(
+            () =>
+                send(
+                    formMode === "create"
+                        ? `${prefix}/user/create`
+                        : `${prefix}/vasmax/users/${detail?.id}`,
+                    data,
+                    formMode === "create" ? "POST" : "PATCH",
+                ),
+            formMode === "create"
+                ? "账号已创建，请妥善保存初始密码。节点应用状态需另行确认。"
+                : "账号资料已保存，节点应用状态需另行确认。",
+        );
+        if (saved !== undefined) {
+            setForm(null);
+            setPassword("");
+            setConfirmPassword("");
+            await run(loadUsers);
+            if (detail) await run(() => loadDetail(detail.id));
+        }
+    }
+    if (!logged) return <Login onLogin={() => setLogged(true)} />;
+    const stateLabel = (v: string) =>
+        (
+            ({
+                active: "正常",
+                enabled: "正常",
+                suspended: "停用",
+                banned: "封禁",
+                closed: "已关闭",
+                expired: "已到期",
+            }) as RecordValue
+        )[v] ||
+        v ||
+        "—";
+    const changeSection = (s: Section) => {
+        setDirectoryPage(1);
+        setDirectoryUser("");
+        setDirectory(null);
+        setSection(s);
+        setDetail(null);
+        setForm(null);
+        setError("");
+        setMessage("");
+    };
+    return (
+        <div className="shell">
+            <aside className="sidebar">
+                <div className="brand">
+                    <span className="brandmark">V</span>
+                    <span>
+                        <strong>VasmaX</strong>
+                        <small>管理中心</small>
+                    </span>
+                </div>
+                <nav aria-label="管理导航">
+                    {(Object.keys(labels) as Section[]).map((s) => (
+                        <button
+                            key={s}
+                            className={section === s ? "active" : ""}
+                            onClick={() => changeSection(s)}
+                        >
+                            {labels[s]}
+                        </button>
+                    ))}
+                </nav>
+                <div className="sidebar-foot">
+                    {window.VASMAX_LEGACY_ADMIN && (
+                        <a href={window.VASMAX_LEGACY_ADMIN}>原管理后台 ↗</a>
+                    )}
+                    <button
+                        onClick={() =>
+                            void run(async () => {
+                                await send("/api/v1/passport/auth/logout", {});
+                                sessionStorage.removeItem(sessionKey);
+                                localStorage.removeItem("XBOARD_ACCESS_TOKEN");
+                                setLogged(false);
+                                setConnectionBatch(null);
+                                setConnectionTarget("");
+                            })
+                        }
+                    >
+                        退出登录
+                    </button>
+                </div>
+            </aside>
+            <main>
+                <header>
+                    <div>
+                        <p className="eyebrow">VasmaX / 管理中心</p>
+                        <h1>{labels[section]}</h1>
+                    </div>
+                    <span className="subtle">数据由面板实时读取</span>
+                </header>
+                {error && (
+                    <div className="alert error" role="alert">
+                        {error}
+                    </div>
+                )}
+                {message && (
+                    <div className="alert success" role="status">
+                        {message}
+                    </div>
+                )}
+                {busy && (
+                    <div className="progress" role="status">
+                        正在处理…
+                    </div>
+                )}
+                {section === "overview" && overview && (
+                    <>
+                        <div className="toolbar">
+                            <span>统计周期</span>
+                            <select
+                                value={days}
+                                onChange={(e) => setDays(e.target.value)}
+                            >
+                                <option value="1">今日</option>
+                                <option value="7">最近 7 天</option>
+                                <option value="30">最近 30 天</option>
+                                <option value="custom">自定义日期</option>
+                            </select>
+                            {days === "custom" && (
+                                <>
+                                    <input
+                                        aria-label="开始日期"
+                                        type="date"
+                                        value={start}
+                                        onChange={(e) =>
+                                            setStart(e.target.value)
+                                        }
+                                    />
+                                    <input
+                                        aria-label="结束日期"
+                                        type="date"
+                                        value={end}
+                                        onChange={(e) => setEnd(e.target.value)}
+                                    />
+                                    <span>面板时区，最多 90 天</span>
+                                </>
+                            )}
+                        </div>
+                        <div className="metrics">
+                            {[
+                                ["用户总数", overview.accounts?.count],
+                                [
+                                    "正常用户",
+                                    overview.accounts?.states?.enabled,
+                                ],
+                                ["封禁用户", overview.accounts?.states?.banned],
+                                [
+                                    "停用用户",
+                                    overview.accounts?.states?.suspended,
+                                ],
+                                ["登记设备", overview.devices?.registered],
+                                ["在线设备", overview.devices?.online],
+                                ["在线用户", overview.accounts?.online],
+                                ["在线节点", overview.nodes?.fresh],
+                                ["异常节点", overview.nodes?.stale],
+                                [
+                                    "今日域名数",
+                                    overview.today_access_audit
+                                        ?.observed_domains,
+                                ],
+                                [
+                                    "今日访问记录",
+                                    overview.today_access_audit
+                                        ?.accepted_events,
+                                ],
+                                [
+                                    "在线连接",
+                                    overview.online_connections?.count,
+                                ],
+                                [
+                                    "审计采集节点",
+                                    overview.today_access_audit
+                                        ?.active_collectors,
+                                ],
+                            ].map(([label, value]) => (
+                                <div className="metric" key={String(label)}>
+                                    <span>{label}</span>
+                                    <strong>{number(value)}</strong>
+                                </div>
+                            ))}
+                        </div>
+                        <section className="panel">
+                            <div className="panel-head">
+                                <div>
+                                    <h2>节点流量</h2>
+                                    <p>
+                                        旧节点日汇总与签名计量合并显示。缺失日期、离线尾段和跨日采样可能造成不完整。
+                                    </p>
+                                </div>
+                                <strong>
+                                    {bytes(
+                                        overview.traffic?.upload_bytes ==
+                                            null ||
+                                            overview.traffic?.download_bytes ==
+                                                null
+                                            ? null
+                                            : overview.traffic.upload_bytes +
+                                                  overview.traffic
+                                                      .download_bytes,
+                                    )}
+                                </strong>
+                            </div>
+                            <div className="table-wrap">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>日期</th>
+                                            <th>上传</th>
+                                            <th>下载</th>
+                                            <th>状态</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {overview.traffic?.trend?.map(
+                                            (row: RecordValue) => (
+                                                <tr key={row.date}>
+                                                    <td>{row.date}</td>
+                                                    <td>
+                                                        {bytes(
+                                                            row.upload_bytes,
+                                                        )}
+                                                    </td>
+                                                    <td>
+                                                        {bytes(
+                                                            row.download_bytes,
+                                                        )}
+                                                    </td>
+                                                    <td>
+                                                        {row.measurement_status ===
+                                                        "recorded"
+                                                            ? row.partial_day
+                                                                ? "今日未结束"
+                                                                : "已记录"
+                                                            : "无样本"}
+                                                    </td>
+                                                </tr>
+                                            ),
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </section>
+                    </>
+                )}
+                {(section === "users" || section === "subscriptions") &&
+                    !detail && (
+                        <>
+                            <div className="toolbar wrap">
+                                <input
+                                    placeholder="搜索用户名或邮箱"
+                                    value={query}
+                                    onChange={(e) => {
+                                        setQuery(e.target.value);
+                                        setPage(1);
+                                    }}
+                                />
+                                <select
+                                    value={stateFilter}
+                                    onChange={(e) => {
+                                        setStateFilter(e.target.value);
+                                        setPage(1);
+                                    }}
+                                >
+                                    <option value="">全部状态</option>
+                                    {[
+                                        "active",
+                                        "suspended",
+                                        "banned",
+                                        "closed",
+                                        "expired",
+                                    ].map((x) => (
+                                        <option key={x} value={x}>
+                                            {stateLabel(x)}
+                                        </option>
+                                    ))}
+                                </select>
+                                <select
+                                    aria-label="排序字段"
+                                    value={sort}
+                                    onChange={(e) => setSort(e.target.value)}
+                                >
+                                    <option value="id">编号</option>
+                                    <option value="username">用户名</option>
+                                    <option value="expired_at">有效期</option>
+                                    <option value="created_at">创建时间</option>
+                                </select>
+                                <select
+                                    aria-label="排序方向"
+                                    value={direction}
+                                    onChange={(e) =>
+                                        setDirection(e.target.value)
+                                    }
+                                >
+                                    <option value="desc">降序</option>
+                                    <option value="asc">升序</option>
+                                </select>
+                                <Button
+                                    onClick={() => {
+                                        setFormMode("create");
+                                        setPassword("");
+                                        setConfirmPassword("");
+                                        setForceChange(true);
+                                        setForm({
+                                            username: "",
+                                            email: "",
+                                            plan_id: "",
+                                            expired_at: "",
+                                            transfer_enable: 0,
+                                            daily_quota_bytes: "",
+                                            monthly_quota_bytes: "",
+                                            upload_mbps: "",
+                                            download_mbps: "",
+                                            device_limit: "",
+                                            remarks: "",
+                                            allowed_protocols: null,
+                                            allowed_node_ids: null,
+                                            state: "active",
+                                        });
+                                    }}
+                                >
+                                    添加用户
+                                </Button>
+                            </div>
+                            <section className="panel table-wrap">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>用户</th>
+                                            <th>状态</th>
+                                            <th>有效期</th>
+                                            <th>已用流量</th>
+                                            <th>设备上限</th>
+                                            <th></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {list.items?.map((u: RecordValue) => (
+                                            <tr key={u.id}>
+                                                <td>
+                                                    <strong>
+                                                        {u.username ||
+                                                            u.email ||
+                                                            `用户 ${u.id}`}
+                                                    </strong>
+                                                    <small>
+                                                        {u.email ||
+                                                            `ID ${u.id}`}
+                                                    </small>
+                                                </td>
+                                                <td>{stateLabel(u.state)}</td>
+                                                <td>{date(u.expired_at)}</td>
+                                                <td>
+                                                    {bytes(
+                                                        Number(u.u || 0) +
+                                                            Number(u.d || 0),
+                                                    )}
+                                                </td>
+                                                <td>
+                                                    {number(u.device_limit)}
+                                                </td>
+                                                <td>
+                                                    <Button
+                                                        variant="outline"
+                                                        onClick={() =>
+                                                            void run(() =>
+                                                                loadDetail(
+                                                                    u.id,
+                                                                ),
+                                                            )
+                                                        }
+                                                    >
+                                                        查看
+                                                    </Button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                                {!list.items?.length && (
+                                    <p className="empty">没有匹配的用户</p>
+                                )}
+                            </section>
+                            <div className="pagination">
+                                <span>共 {number(list.total)} 位用户</span>
+                                <Button
+                                    variant="outline"
+                                    disabled={page <= 1}
+                                    onClick={() => setPage(page - 1)}
+                                >
+                                    上一页
+                                </Button>
+                                <span>{page}</span>
+                                <Button
+                                    variant="outline"
+                                    disabled={
+                                        page * (list.per_page || 20) >=
+                                        list.total
+                                    }
+                                    onClick={() => setPage(page + 1)}
+                                >
+                                    下一页
+                                </Button>
+                            </div>
+                        </>
+                    )}
+                {(section === "users" || section === "subscriptions") &&
+                    detail && (
+                        <>
+                            <div className="toolbar wrap">
+                                <Button
+                                    variant="ghost"
+                                    onClick={() => setDetail(null)}
+                                >
+                                    ← 返回用户列表
+                                </Button>
+                                <h2>
+                                    {detail.username ||
+                                        detail.email ||
+                                        `用户 ${detail.id}`}
+                                </h2>
+                                <span className="status">
+                                    {stateLabel(detail.state)}
+                                </span>
+                                <Button
+                                    variant="outline"
+                                    onClick={() => {
+                                        setFormMode("edit");
+                                        setForm({ ...detail });
+                                    }}
+                                >
+                                    编辑
+                                </Button>
+                                <Button
+                                    variant="outline"
+                                    onClick={() => {
+                                        setConnectionTarget(String(detail.id));
+                                        setSection("online");
+                                    }}
+                                >
+                                    管理在线连接
+                                </Button>
+                            </div>
+                            <div className="columns">
+                                <section className="panel">
+                                    <h2>账号资料</h2>
+                                    <dl>
+                                        <dt>用户 ID</dt>
+                                        <dd>{detail.id}</dd>
+                                        <dt>邮箱</dt>
+                                        <dd>{detail.email || "未设置"}</dd>
+                                        <dt>有效期</dt>
+                                        <dd>{date(detail.expired_at)}</dd>
+                                        <dt>流量配额</dt>
+                                        <dd>{bytes(detail.transfer_enable)}</dd>
+                                        <dt>已用流量</dt>
+                                        <dd>
+                                            {bytes(
+                                                Number(detail.u || 0) +
+                                                    Number(detail.d || 0),
+                                            )}
+                                        </dd>
+                                        <dt>上传 / 下载 / 总速率配置</dt>
+                                        <dd>
+                                            {detail.upload_mbps ?? "—"} /{" "}
+                                            {detail.download_mbps ?? "—"} /{" "}
+                                            {detail.speed_limit ?? "—"} Mbps
+                                        </dd>
+                                        <dt>速率执行状态</dt>
+                                        <dd>
+                                            {accountPolicy
+                                                ? accountPolicy.status ||
+                                                  accountPolicy.rate_enforcement ||
+                                                  "等待节点回执"
+                                                : "未收到状态"}
+                                        </dd>
+                                        <dt>今日配额 / 已记录</dt>
+                                        <dd>
+                                            {bytes(detail.daily_quota_bytes)} /{" "}
+                                            {bytes(
+                                                detail.quota_summary?.daily
+                                                    ?.used_bytes,
+                                            )}
+                                        </dd>
+                                        <dt>本月配额 / 已记录</dt>
+                                        <dd>
+                                            {bytes(detail.monthly_quota_bytes)}{" "}
+                                            /{" "}
+                                            {bytes(
+                                                detail.quota_summary?.monthly
+                                                    ?.used_bytes,
+                                            )}
+                                        </dd>
+                                        <dt>设备数量上限</dt>
+                                        <dd>{number(detail.device_limit)}</dd>
+                                        <dt>备注</dt>
+                                        <dd>{detail.remarks || "—"}</dd>
+                                    </dl>
+                                    <p className="notice">
+                                        当前节点版本仅保存速率和连接数限制。代理核心尚无这两项策略的执行回执。
+                                    </p>
+                                </section>
+                                <section className="panel">
+                                    <h2>账号授权回执</h2>
+                                    <p>
+                                        回执只确认已应用的代理认证变更。离线节点的执行结果仍需等待。
+                                    </p>
+                                    <div className="table-wrap">
+                                        <table>
+                                            <thead>
+                                                <tr>
+                                                    <th>节点</th>
+                                                    <th>应允许代理认证</th>
+                                                    <th>同步状态</th>
+                                                    <th>应用时间</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {(
+                                                    detail.node_operations ?? []
+                                                ).map((op: RecordValue) => (
+                                                    <tr key={op.server_id}>
+                                                        <td>{op.name}</td>
+                                                        <td>
+                                                            {op.desired_enabled
+                                                                ? "允许"
+                                                                : "拒绝"}
+                                                        </td>
+                                                        <td>
+                                                            {(
+                                                                {
+                                                                    applied:
+                                                                        "已应用",
+                                                                    failed: "应用失败",
+                                                                    pending:
+                                                                        "等待回执",
+                                                                    awaiting_node:
+                                                                        "等待节点拉取",
+                                                                    offline:
+                                                                        "节点离线",
+                                                                    unmanaged:
+                                                                        "旧节点 / 无回执",
+                                                                } as RecordValue
+                                                            )[op.status] ||
+                                                                op.status}
+                                                        </td>
+                                                        <td>
+                                                            {date(
+                                                                op.applied_at,
+                                                            )}
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                        {!detail.node_operations?.length && (
+                                            <p className="empty">
+                                                没有关联节点。
+                                            </p>
+                                        )}
+                                    </div>
+                                </section>
+                                <section className="panel">
+                                    <h2>账号操作</h2>
+                                    <div className="actions">
+                                        <Button
+                                            variant="outline"
+                                            onClick={() => {
+                                                setResetTarget(detail.id);
+                                                setPassword("");
+                                                setConfirmPassword("");
+                                                setForceChange(true);
+                                            }}
+                                        >
+                                            重置登录密码
+                                        </Button>
+                                        <Button
+                                            variant="outline"
+                                            onClick={() =>
+                                                void action(
+                                                    `${prefix}/user/refreshSubscription`,
+                                                    { id: detail.id },
+                                                    "刷新该用户订阅？订阅令牌保持不变。",
+                                                    "订阅目录已刷新。",
+                                                )
+                                            }
+                                        >
+                                            刷新订阅
+                                        </Button>
+                                        <Button
+                                            variant="outline"
+                                            onClick={() =>
+                                                void action(
+                                                    `${prefix}/user/resetSubscription`,
+                                                    {
+                                                        id: detail.id,
+                                                        confirm: true,
+                                                    },
+                                                    "轮换订阅令牌？旧订阅链接将失效。",
+                                                    "订阅令牌已轮换。",
+                                                )
+                                            }
+                                        >
+                                            重置订阅令牌
+                                        </Button>
+                                        <Button
+                                            variant="outline"
+                                            onClick={() =>
+                                                void action(
+                                                    `${prefix}/vasmax/users/${detail.id}/reset-traffic`,
+                                                    {
+                                                        confirm: true,
+                                                        expected_reset_count:
+                                                            detail.reset_count,
+                                                    },
+                                                    "重置当前账号流量统计？历史审计记录将保留。",
+                                                    "流量重置请求已完成。",
+                                                )
+                                            }
+                                        >
+                                            重置流量
+                                        </Button>
+                                        <Button
+                                            variant="outline"
+                                            onClick={() => {
+                                                setAuditUser(String(detail.id));
+                                                setDetail(null);
+                                                setSection("audit");
+                                            }}
+                                        >
+                                            查看访问记录
+                                        </Button>
+                                        {[
+                                            "active",
+                                            "suspended",
+                                            "banned",
+                                            "closed",
+                                        ].map((s) => (
+                                            <Button
+                                                key={s}
+                                                variant={
+                                                    s === "banned" ||
+                                                    s === "closed"
+                                                        ? "destructive"
+                                                        : "outline"
+                                                }
+                                                onClick={() => {
+                                                    const reason =
+                                                        s === "active"
+                                                            ? ""
+                                                            : window.prompt(
+                                                                  "请输入操作原因",
+                                                              );
+                                                    if (
+                                                        s !== "active" &&
+                                                        !reason?.trim()
+                                                    )
+                                                        return;
+                                                    void action(
+                                                        `${prefix}/user/state`,
+                                                        {
+                                                            id: detail.id,
+                                                            state: s,
+                                                            reason,
+                                                        },
+                                                        `确认将账号设为${stateLabel(s)}？节点可能仍在同步。`,
+                                                        "账号状态已保存，等待节点确认。",
+                                                    );
+                                                }}
+                                            >
+                                                {
+                                                    (
+                                                        {
+                                                            active: "恢复账号",
+                                                            suspended:
+                                                                "停用账号",
+                                                            banned: "封禁账号",
+                                                            closed: "关闭账号",
+                                                        } as RecordValue
+                                                    )[s]
+                                                }
+                                            </Button>
+                                        ))}
+                                    </div>
+                                </section>
+                            </div>
+                            {accountPolicy && (
+                                <section className="panel">
+                                    <h2>节点策略执行状态</h2>
+                                    <p>
+                                        仅当前有效的签名回执可确认为已应用，过期或离线节点会单独列出。
+                                    </p>
+                                    <div className="table-wrap">
+                                        <table>
+                                            <thead>
+                                                <tr>
+                                                    <th>节点 / 核心</th>
+                                                    <th>状态</th>
+                                                    <th>
+                                                        上传 / 下载 / 总速率
+                                                    </th>
+                                                    <th>连接上限</th>
+                                                    <th>应用 / 租约到期</th>
+                                                    <th>等待关闭</th>
+                                                    <th>错误</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {accountPolicy.nodes?.map(
+                                                    (node: RecordValue) => (
+                                                        <tr
+                                                            key={node.server_id}
+                                                        >
+                                                            <td>
+                                                                {node.server_id}{" "}
+                                                                /{" "}
+                                                                {node.core ||
+                                                                    "—"}
+                                                            </td>
+                                                            <td>
+                                                                {node.status}
+                                                            </td>
+                                                            <td>
+                                                                {node.upload_mbps ??
+                                                                    "—"}{" "}
+                                                                /{" "}
+                                                                {node.download_mbps ??
+                                                                    "—"}{" "}
+                                                                /{" "}
+                                                                {node.total_mbps ??
+                                                                    "—"}{" "}
+                                                                Mbps
+                                                            </td>
+                                                            <td>
+                                                                {node.connection_limit ??
+                                                                    "—"}
+                                                            </td>
+                                                            <td>
+                                                                {date(
+                                                                    node.applied_at,
+                                                                )}
+                                                                <small>
+                                                                    {date(
+                                                                        node.expires_at,
+                                                                    )}
+                                                                </small>
+                                                            </td>
+                                                            <td>
+                                                                {number(
+                                                                    node.pending_closures,
+                                                                )}
+                                                            </td>
+                                                            <td>
+                                                                {node.error ||
+                                                                    "—"}
+                                                            </td>
+                                                        </tr>
+                                                    ),
+                                                )}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </section>
+                            )}
+                            <section className="panel">
+                                <div className="panel-head">
+                                    <div>
+                                        <h2>设备</h2>
+                                        <p>节点状态以实际确认结果为准。</p>
+                                    </div>
+                                    <Button
+                                        variant="outline"
+                                        onClick={() => {
+                                            const name =
+                                                window.prompt("设备名称");
+                                            if (!name) return;
+                                            const type = window.prompt(
+                                                "设备类型（小写字母、数字或下划线）",
+                                                "other",
+                                            );
+                                            if (!type) return;
+                                            void run(async () => {
+                                                await send(
+                                                    `${prefix}/user/${detail.id}/devices`,
+                                                    { name, type },
+                                                    "POST",
+                                                    {
+                                                        "Idempotency-Key":
+                                                            crypto.randomUUID(),
+                                                    },
+                                                );
+                                                await loadDetail(detail.id);
+                                            }, "设备已登记，等待节点同步。");
+                                        }}
+                                    >
+                                        添加设备
+                                    </Button>
+                                </div>
+                                <div className="table-wrap">
+                                    <table>
+                                        <thead>
+                                            <tr>
+                                                <th>设备</th>
+                                                <th>状态</th>
+                                                <th>节点同步</th>
+                                                <th>今日上行 / 下行 / 合计</th>
+                                                <th>本月上行 / 下行 / 合计</th>
+                                                <th>累计上行 / 下行 / 合计</th>
+                                                <th>最近流量采样</th>
+                                                <th>创建时间</th>
+                                                <th>操作</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {devices.map((d) => (
+                                                <tr key={d.id}>
+                                                    <td>
+                                                        <strong>
+                                                            {d.name}
+                                                        </strong>
+                                                        <small>
+                                                            {d.type} · {d.id}
+                                                        </small>
+                                                    </td>
+                                                    <td>{d.status}</td>
+                                                    <td>
+                                                        {d.node_sync_status ||
+                                                            "未知"}
+                                                    </td>
+                                                    {(
+                                                        [
+                                                            "daily",
+                                                            "monthly",
+                                                            "total",
+                                                        ] as const
+                                                    ).map((period) => {
+                                                        const bucket =
+                                                            deviceTraffic[
+                                                                d.id
+                                                            ]?.[period];
+                                                        if (
+                                                            !bucket ||
+                                                            bucket.measurement_status ===
+                                                                "unavailable"
+                                                        )
+                                                            return (
+                                                                <td
+                                                                    key={period}
+                                                                >
+                                                                    未知
+                                                                </td>
+                                                            );
+                                                        const uncertain =
+                                                            BigInt(
+                                                                bucket.uncertain_upload_bytes ||
+                                                                    "0",
+                                                            ) > 0n ||
+                                                            BigInt(
+                                                                bucket.uncertain_download_bytes ||
+                                                                    "0",
+                                                            ) > 0n;
+                                                        return (
+                                                            <td key={period}>
+                                                                {
+                                                                    bucket.upload_bytes
+                                                                }{" "}
+                                                                /{" "}
+                                                                {
+                                                                    bucket.download_bytes
+                                                                }{" "}
+                                                                /{" "}
+                                                                {String(
+                                                                    BigInt(
+                                                                        bucket.upload_bytes,
+                                                                    ) +
+                                                                        BigInt(
+                                                                            bucket.download_bytes,
+                                                                        ),
+                                                                )}{" "}
+                                                                B
+                                                                {uncertain && (
+                                                                    <small>
+                                                                        另有未确认字节
+                                                                    </small>
+                                                                )}
+                                                            </td>
+                                                        );
+                                                    })}
+                                                    <td>
+                                                        {date(d.last_seen_at)}
+                                                    </td>
+                                                    <td>
+                                                        {date(d.created_at)}
+                                                    </td>
+                                                    <td>
+                                                        <div className="inline-actions">
+                                                            <button
+                                                                onClick={() =>
+                                                                    void run(
+                                                                        async () =>
+                                                                            setDevicePolicy(
+                                                                                await request(
+                                                                                    `${prefix}/vasmax/devices/${d.id}/flow-policy`,
+                                                                                ),
+                                                                            ),
+                                                                    )
+                                                                }
+                                                            >
+                                                                设备限速
+                                                            </button>
+                                                            <button
+                                                                onClick={() => {
+                                                                    const name =
+                                                                        window.prompt(
+                                                                            "新的设备名称",
+                                                                            d.name,
+                                                                        );
+                                                                    if (name)
+                                                                        void action(
+                                                                            `${prefix}/user/${detail.id}/devices/${d.id}`,
+                                                                            {
+                                                                                name,
+                                                                            },
+                                                                            "确认修改设备名称？",
+                                                                            "设备名称已更新。",
+                                                                            "PATCH",
+                                                                        );
+                                                                }}
+                                                            >
+                                                                改名
+                                                            </button>
+                                                            <button
+                                                                onClick={() =>
+                                                                    void action(
+                                                                        `${prefix}/user/${detail.id}/devices/${d.id}/state`,
+                                                                        {
+                                                                            enabled:
+                                                                                d.status !==
+                                                                                "enabled",
+                                                                            expected_credential_version:
+                                                                                d.credential_version,
+                                                                        },
+                                                                        d.status ===
+                                                                            "enabled"
+                                                                            ? "停用设备？当前凭证将失效。"
+                                                                            : "恢复设备并签发新凭证？用户需重新导入订阅。",
+                                                                        "设备状态已保存，等待节点同步。",
+                                                                        "PUT",
+                                                                    )
+                                                                }
+                                                            >
+                                                                {d.status ===
+                                                                "enabled"
+                                                                    ? "停用"
+                                                                    : "恢复"}
+                                                            </button>
+                                                            <button
+                                                                disabled={
+                                                                    d.status !==
+                                                                    "enabled"
+                                                                }
+                                                                onClick={() =>
+                                                                    void action(
+                                                                        `${prefix}/user/${detail.id}/devices/${d.id}/rotate`,
+                                                                        {
+                                                                            expected_credential_version:
+                                                                                d.credential_version,
+                                                                        },
+                                                                        "轮换设备凭证？旧凭证将在节点应用后失效。",
+                                                                        "凭证已轮换，等待节点同步。",
+                                                                    )
+                                                                }
+                                                            >
+                                                                轮换凭证
+                                                            </button>
+                                                            <button
+                                                                onClick={() =>
+                                                                    void action(
+                                                                        `${prefix}/user/${detail.id}/devices/${d.id}`,
+                                                                        {},
+                                                                        "撤销该设备？",
+                                                                        "设备已撤销，等待节点同步。",
+                                                                        "DELETE",
+                                                                    )
+                                                                }
+                                                            >
+                                                                撤销
+                                                            </button>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                    {!devices.length && (
+                                        <p className="empty">尚无设备</p>
+                                    )}
+                                </div>
+                            </section>
+                        </>
+                    )}
+                {section === "traffic" && overview && (
+                    <section className="panel">
+                        <h2>节点流量趋势</h2>
+                        <p>
+                            节点日汇总。缺失样本和设备级或域名字节计量显示为未知。
+                        </p>
+                        <div className="table-wrap">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>日期</th>
+                                        <th>上传</th>
+                                        <th>下载</th>
+                                        <th>记录状态</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {overview.traffic?.trend?.map(
+                                        (row: RecordValue) => (
+                                            <tr key={row.date}>
+                                                <td>{row.date}</td>
+                                                <td>
+                                                    {bytes(row.upload_bytes)}
+                                                </td>
+                                                <td>
+                                                    {bytes(row.download_bytes)}
+                                                </td>
+                                                <td>
+                                                    {row.measurement_status ===
+                                                    "recorded"
+                                                        ? "已记录"
+                                                        : "未知"}
+                                                </td>
+                                            </tr>
+                                        ),
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+                )}
+                {section === "online" && (
+                    <OnlineConnections
+                        initialAccount={connectionTarget}
+                        batch={connectionBatch}
+                        setBatch={setConnectionBatch}
+                    />
+                )}
+                {section === "nodes" && <NodeShareLink />}
+                {section === "nodes" && (
+                    <section className="panel">
+                        <div className="panel-head">
+                            <div>
+                                <h2>节点状态</h2>
+                                <p>心跳和配置应用分别统计。</p>
+                            </div>
+                            <Button
+                                variant="outline"
+                                onClick={() =>
+                                    void run(async () => {
+                                        const value = await request(
+                                            `${prefix}/vasmax/nodes`,
+                                        );
+                                        setNodes(
+                                            Array.isArray(value)
+                                                ? value
+                                                : value.items || [],
+                                        );
+                                    })
+                                }
+                            >
+                                刷新
+                            </Button>
+                        </div>
+                        <div className="table-wrap">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>节点</th>
+                                        <th>协议</th>
+                                        <th>最近心跳</th>
+                                        <th>应用状态</th>
+                                        <th>操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {nodes.map((n) => (
+                                        <tr key={n.id}>
+                                            <td>
+                                                <strong>{n.name}</strong>
+                                                <small>ID {n.id}</small>
+                                            </td>
+                                            <td>{n.type || "—"}</td>
+                                            <td>{date(n.last_seen_at)}</td>
+                                            <td>
+                                                {n.sync_status || "未确认"}
+                                                {n.error_code && (
+                                                    <small>
+                                                        {n.error_code}
+                                                    </small>
+                                                )}
+                                            </td>
+                                            <td>
+                                                <div className="inline-actions">
+                                                    <button
+                                                        onClick={() => {
+                                                            const key =
+                                                                Array.from(
+                                                                    crypto.getRandomValues(
+                                                                        new Uint8Array(
+                                                                            32,
+                                                                        ),
+                                                                    ),
+                                                                    (n) =>
+                                                                        n
+                                                                            .toString(
+                                                                                16,
+                                                                            )
+                                                                            .padStart(
+                                                                                2,
+                                                                                "0",
+                                                                            ),
+                                                                ).join("");
+                                                            if (
+                                                                !window.confirm(
+                                                                    `为节点 ${n.name} 配置新签名密钥？旧密钥将失效。`,
+                                                                )
+                                                            )
+                                                                return;
+                                                            void run(
+                                                                async () => {
+                                                                    const result =
+                                                                        await send(
+                                                                            `${prefix}/server/vasmax/credentials/${n.id}`,
+                                                                            {
+                                                                                key,
+                                                                            },
+                                                                        );
+                                                                    setNodeKey({
+                                                                        key,
+                                                                        id: result.key_id,
+                                                                    });
+                                                                },
+                                                                "节点密钥已配置。",
+                                                            );
+                                                        }}
+                                                    >
+                                                        生成密钥
+                                                    </button>
+                                                    <button
+                                                        onClick={() =>
+                                                            void action(
+                                                                `${prefix}/server/vasmax/credentials/${n.id}`,
+                                                                {},
+                                                                "撤销该节点密钥？节点签名请求将被拒绝。",
+                                                                "节点密钥已撤销。",
+                                                                "DELETE",
+                                                            )
+                                                        }
+                                                    >
+                                                        撤销密钥
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                            {!nodes.length && (
+                                <p className="empty">没有节点记录</p>
+                            )}
+                        </div>
+                    </section>
+                )}
+                {section === "audit" && (
+                    <section className="panel">
+                        <h2>域名流量统计</h2>
+                        <p>
+                            显示节点实际记录的上下载字节，时间边界为
+                            UTC。未知目标的字节单独列出。
+                        </p>
+                        <div className="toolbar wrap">
+                            <label>
+                                统计周期
+                                <select
+                                    value={flowDomainPeriod}
+                                    onChange={(e) => {
+                                        setFlowDomainPeriod(e.target.value);
+                                        setFlowDomainPage(1);
+                                    }}
+                                >
+                                    <option value="daily">今日</option>
+                                    <option value="monthly">本月</option>
+                                    <option value="total">累计</option>
+                                </select>
+                            </label>
+                            <label>
+                                用户 ID（可选）
+                                <input
+                                    type="number"
+                                    min="1"
+                                    value={auditUser}
+                                    onChange={(e) =>
+                                        setAuditUser(e.target.value)
+                                    }
+                                />
+                            </label>
+                            <label>
+                                节点 ID（可选）
+                                <input
+                                    type="number"
+                                    min="1"
+                                    value={auditServer}
+                                    onChange={(e) =>
+                                        setAuditServer(e.target.value)
+                                    }
+                                />
+                            </label>
+                            <label>
+                                设备 ID（可选）
+                                <input
+                                    value={flowDomainDevice}
+                                    onChange={(e) =>
+                                        setFlowDomainDevice(e.target.value)
+                                    }
+                                />
+                            </label>
+                            <label>
+                                核心
+                                <select
+                                    value={flowDomainCore}
+                                    onChange={(e) =>
+                                        setFlowDomainCore(e.target.value)
+                                    }
+                                >
+                                    <option value="">全部</option>
+                                    <option value="xray">Xray</option>
+                                    <option value="sing-box">sing-box</option>
+                                </select>
+                            </label>
+                            <Button
+                                onClick={() =>
+                                    void run(async () => {
+                                        const query = new URLSearchParams({
+                                            period: flowDomainPeriod,
+                                            page: String(flowDomainPage),
+                                            per_page: "50",
+                                        });
+                                        if (auditUser)
+                                            query.set("user_id", auditUser);
+                                        if (auditServer)
+                                            query.set("server_id", auditServer);
+                                        if (flowDomainDevice)
+                                            query.set(
+                                                "device_id",
+                                                flowDomainDevice,
+                                            );
+                                        if (flowDomainCore)
+                                            query.set("core", flowDomainCore);
+                                        setFlowDomainData(
+                                            await request(
+                                                `${prefix}/vasmax/flows/domains?${query}`,
+                                            ),
+                                        );
+                                    })
+                                }
+                            >
+                                查询统计
+                            </Button>
+                        </div>
+                        {flowDomainData && (
+                            <>
+                                <p>
+                                    UTC 保留起始日期{" "}
+                                    {flowDomainData.retained_from || "未知"}
+                                    。来源为核心转发字节。只有能够归属到连接的域名才单列。
+                                    {flowDomainData.measurement_status ===
+                                        "unavailable" &&
+                                        " 当前范围没有计量样本。"}
+                                </p>
+                                <div className="table-wrap">
+                                    <table>
+                                        <thead>
+                                            <tr>
+                                                <th>域名</th>
+                                                <th>上传字节</th>
+                                                <th>下载字节</th>
+                                                <th>未确认上传 / 下载</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {flowDomainData.rows.map(
+                                                (row: RecordValue) => (
+                                                    <tr key={row.domain}>
+                                                        <td>{row.domain}</td>
+                                                        <td>
+                                                            {row.upload_bytes ??
+                                                                "—"}
+                                                        </td>
+                                                        <td>
+                                                            {row.download_bytes ??
+                                                                "—"}
+                                                        </td>
+                                                        <td>
+                                                            {row.uncertain_upload_bytes ??
+                                                                "—"}{" "}
+                                                            /{" "}
+                                                            {row.uncertain_download_bytes ??
+                                                                "—"}
+                                                        </td>
+                                                    </tr>
+                                                ),
+                                            )}
+                                            <tr>
+                                                <td>未知目标</td>
+                                                <td>
+                                                    {flowDomainData.unknown
+                                                        ?.upload_bytes ?? "—"}
+                                                </td>
+                                                <td>
+                                                    {flowDomainData.unknown
+                                                        ?.download_bytes ?? "—"}
+                                                </td>
+                                                <td>
+                                                    {flowDomainData.unknown
+                                                        ?.uncertain_upload_bytes ??
+                                                        "—"}{" "}
+                                                    /{" "}
+                                                    {flowDomainData.unknown
+                                                        ?.uncertain_download_bytes ??
+                                                        "—"}
+                                                </td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div className="pagination">
+                                    <Button
+                                        variant="outline"
+                                        disabled={flowDomainPage <= 1}
+                                        onClick={() =>
+                                            setFlowDomainPage(
+                                                flowDomainPage - 1,
+                                            )
+                                        }
+                                    >
+                                        上一页
+                                    </Button>
+                                    <span>第 {flowDomainPage} 页</span>
+                                    <Button
+                                        variant="outline"
+                                        disabled={!flowDomainData.has_more}
+                                        onClick={() =>
+                                            setFlowDomainPage(
+                                                flowDomainPage + 1,
+                                            )
+                                        }
+                                    >
+                                        下一页
+                                    </Button>
+                                    <span>更改页码后点击查询</span>
+                                </div>
+                            </>
+                        )}
+                    </section>
+                )}
+                {section === "audit" && (
+                    <section className="panel">
+                        <h2>访问记录</h2>
+                        <p>
+                            查询单个节点最近七天内的数据。未知设备或字节数显示为
+                            —。
+                        </p>
+                        <div className="toolbar wrap">
+                            <label>
+                                节点 ID
+                                <input
+                                    type="number"
+                                    min="1"
+                                    value={auditServer}
+                                    onChange={(e) =>
+                                        setAuditServer(e.target.value)
+                                    }
+                                />
+                            </label>
+                            <label>
+                                用户 ID
+                                <input
+                                    type="number"
+                                    min="1"
+                                    value={auditUser}
+                                    onChange={(e) =>
+                                        setAuditUser(e.target.value)
+                                    }
+                                />
+                            </label>
+                            <label>
+                                域名
+                                <input
+                                    value={auditDomain}
+                                    onChange={(e) =>
+                                        setAuditDomain(e.target.value)
+                                    }
+                                />
+                            </label>
+                            <Button
+                                disabled={!auditServer}
+                                onClick={() =>
+                                    void run(async () => {
+                                        const p = new URLSearchParams({
+                                            server_id: auditServer,
+                                        });
+                                        if (auditUser)
+                                            p.set("user_id", auditUser);
+                                        if (auditDomain)
+                                            p.set("domain", auditDomain);
+                                        setEvents(
+                                            await request(
+                                                `${prefix}/server/vasmax/audit?${p}`,
+                                            ),
+                                        );
+                                    })
+                                }
+                            >
+                                查询
+                            </Button>
+                            <Button
+                                variant="outline"
+                                disabled={!auditServer}
+                                onClick={() =>
+                                    void run(async () => {
+                                        const params = new URLSearchParams({
+                                            server_id: auditServer,
+                                        });
+                                        if (auditUser)
+                                            params.set("user_id", auditUser);
+                                        if (auditDomain)
+                                            params.set("domain", auditDomain);
+                                        const response = await fetch(
+                                            `${prefix}/server/vasmax/audit/export?${params}`,
+                                            {
+                                                headers: {
+                                                    Authorization:
+                                                        sessionStorage.getItem(
+                                                            sessionKey,
+                                                        ) || "",
+                                                },
+                                                cache: "no-store",
+                                                referrerPolicy: "no-referrer",
+                                            },
+                                        );
+                                        if (!response.ok)
+                                            throw new Error(
+                                                (
+                                                    await response
+                                                        .json()
+                                                        .catch(() => ({}))
+                                                ).message ||
+                                                    `导出失败 (${response.status})`,
+                                            );
+                                        const url = URL.createObjectURL(
+                                            await response.blob(),
+                                        );
+                                        const link =
+                                            document.createElement("a");
+                                        link.href = url;
+                                        link.download =
+                                            "vasmax-access-events.csv";
+                                        link.click();
+                                        URL.revokeObjectURL(url);
+                                    })
+                                }
+                            >
+                                导出 CSV
+                            </Button>
+                        </div>
+                        <div className="table-wrap">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>时间</th>
+                                        <th>用户</th>
+                                        <th>设备</th>
+                                        <th>域名 / 地址</th>
+                                        <th>上传 / 下载</th>
+                                        <th>归属</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {events.map((e) => (
+                                        <tr key={e.event_id}>
+                                            <td>{date(e.recorded_at)}</td>
+                                            <td>{e.user_id}</td>
+                                            <td>{e.device_id || "—"}</td>
+                                            <td>
+                                                {e.domain || e.target_ip || "—"}
+                                            </td>
+                                            <td>
+                                                {bytes(e.upload_bytes)} /{" "}
+                                                {bytes(e.download_bytes)}
+                                            </td>
+                                            <td>
+                                                {e.attribution_status || "未知"}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                            {!events.length && (
+                                <p className="empty">没有查询结果</p>
+                            )}
+                        </div>
+                    </section>
+                )}
+                {section === "security" && <AdminSecurityCard />}
+                {(section === "devices" || section === "security") && (
+                    <section className="panel">
+                        <div className="panel-head">
+                            <div>
+                                <h2>
+                                    {section === "devices"
+                                        ? "已登记的设备"
+                                        : "账号安全事件"}
+                                </h2>
+                                <p>
+                                    {section === "devices"
+                                        ? "从所属账号查看节点回执并管理设备。"
+                                        : "记录登录、密码变更与账号状态操作。"}
+                                </p>
+                            </div>
+                            <label>
+                                按用户 ID 筛选
+                                <input
+                                    type="number"
+                                    min="1"
+                                    value={directoryUser}
+                                    onChange={(e) => {
+                                        setDirectoryPage(1);
+                                        setDirectoryUser(e.target.value);
+                                    }}
+                                />
+                            </label>
+                        </div>
+                        <div className="table-wrap">
+                            <table>
+                                <thead>
+                                    {section === "devices" ? (
+                                        <tr>
+                                            <th>设备</th>
+                                            <th>所属账号</th>
+                                            <th>状态</th>
+                                            <th>登记时间</th>
+                                            <th>操作</th>
+                                        </tr>
+                                    ) : (
+                                        <tr>
+                                            <th>时间</th>
+                                            <th>用户</th>
+                                            <th>操作者</th>
+                                            <th>事件</th>
+                                        </tr>
+                                    )}
+                                </thead>
+                                <tbody>
+                                    {(directory?.items ?? []).map(
+                                        (item: RecordValue) =>
+                                            section === "devices" ? (
+                                                <tr key={item.id}>
+                                                    <td>
+                                                        {item.name}
+                                                        <small>
+                                                            {item.type}
+                                                        </small>
+                                                    </td>
+                                                    <td>
+                                                        {item.username ||
+                                                            item.user_id}
+                                                    </td>
+                                                    <td>
+                                                        {item.revoked_at
+                                                            ? "已停用"
+                                                            : "已启用"}
+                                                    </td>
+                                                    <td>
+                                                        {date(item.created_at)}
+                                                    </td>
+                                                    <td>
+                                                        <button
+                                                            onClick={() => {
+                                                                changeSection(
+                                                                    "users",
+                                                                );
+                                                                void run(() =>
+                                                                    loadDetail(
+                                                                        item.user_id,
+                                                                    ),
+                                                                );
+                                                            }}
+                                                        >
+                                                            查看与管理
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            ) : (
+                                                <tr key={item.id}>
+                                                    <td>
+                                                        {date(item.created_at)}
+                                                    </td>
+                                                    <td>{item.user_id}</td>
+                                                    <td>
+                                                        {item.actor_id ?? "—"}
+                                                    </td>
+                                                    <td>{item.action}</td>
+                                                </tr>
+                                            ),
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                        {directory && !directory.items.length && (
+                            <p className="empty">当前没有记录。</p>
+                        )}
+                        {directory && (
+                            <div className="toolbar">
+                                <Button
+                                    variant="outline"
+                                    disabled={directory.page <= 1}
+                                    onClick={() =>
+                                        setDirectoryPage((n) => n - 1)
+                                    }
+                                >
+                                    上一页
+                                </Button>
+                                <span>
+                                    第 {directory.page} 页 · 共{" "}
+                                    {directory.total} 条
+                                </span>
+                                <Button
+                                    variant="outline"
+                                    disabled={
+                                        directory.page * directory.per_page >=
+                                        directory.total
+                                    }
+                                    onClick={() =>
+                                        setDirectoryPage((n) => n + 1)
+                                    }
+                                >
+                                    下一页
+                                </Button>
+                            </div>
+                        )}
+                    </section>
+                )}
+                {section === "operations" && (
+                    <section className="panel">
+                        <h2>操作日志</h2>
+                        <div className="table-wrap">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>时间</th>
+                                        <th>管理员</th>
+                                        <th>操作</th>
+                                        <th>方法</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {operations.map((o) => (
+                                        <tr key={o.id}>
+                                            <td>{date(o.created_at)}</td>
+                                            <td>{o.admin_id}</td>
+                                            <td>{o.action}</td>
+                                            <td>{o.method}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                            {!operations.length && (
+                                <p className="empty">没有操作记录</p>
+                            )}
+                        </div>
+                    </section>
+                )}
+                {section === "settings" && settings && (
+                    <section className="panel narrow">
+                        <h2>审计保留期</h2>
+                        <label>
+                            原始事件保留天数
+                            <input
+                                type="number"
+                                min="1"
+                                max="365"
+                                value={settings.audit_retention_days ?? ""}
+                                onChange={(e) =>
+                                    setSettings({
+                                        ...settings,
+                                        audit_retention_days: e.target.value,
+                                    })
+                                }
+                            />
+                        </label>
+                        <label>
+                            聚合记录保留天数
+                            <input
+                                type="number"
+                                min="60"
+                                max="3650"
+                                value={settings.aggregate_retention_days ?? ""}
+                                onChange={(e) =>
+                                    setSettings({
+                                        ...settings,
+                                        aggregate_retention_days:
+                                            e.target.value,
+                                    })
+                                }
+                            />
+                        </label>
+                        <Button
+                            onClick={() =>
+                                void action(
+                                    `${prefix}/vasmax/settings`,
+                                    {
+                                        audit_retention_days: Number(
+                                            settings.audit_retention_days,
+                                        ),
+                                        aggregate_retention_days: Number(
+                                            settings.aggregate_retention_days,
+                                        ),
+                                    },
+                                    "确认修改审计保留期？",
+                                    "审计设置已保存。",
+                                    "PUT",
+                                )
+                            }
+                        >
+                            保存设置
+                        </Button>
+                    </section>
+                )}
+                {form && (
+                    <div className="modal-overlay">
+                        <form className="modal" onSubmit={saveUser}>
+                            <div className="panel-head">
+                                <h2>
+                                    {formMode === "create"
+                                        ? "添加用户"
+                                        : "编辑用户"}
+                                </h2>
+                                <button
+                                    type="button"
+                                    className="close"
+                                    aria-label="关闭"
+                                    onClick={() => {
+                                        setForm(null);
+                                        setPassword("");
+                                        setConfirmPassword("");
+                                    }}
+                                >
+                                    ×
+                                </button>
+                            </div>
+                            <div className="form-grid">
+                                {[
+                                    ["username", "用户名", "text"],
+                                    ["email", "邮箱（可选）", "email"],
+                                    [
+                                        "expired_at",
+                                        "有效期（Unix 秒，留空为不限）",
+                                        "number",
+                                    ],
+                                    [
+                                        "transfer_enable",
+                                        "总流量配额（字节）",
+                                        "number",
+                                    ],
+                                    [
+                                        "daily_quota_bytes",
+                                        "每日配额（字节）",
+                                        "number",
+                                    ],
+                                    [
+                                        "monthly_quota_bytes",
+                                        "每月配额（字节）",
+                                        "number",
+                                    ],
+                                    [
+                                        "upload_mbps",
+                                        "上传速率配置（Mbps）",
+                                        "number",
+                                    ],
+                                    [
+                                        "download_mbps",
+                                        "下载速率配置（Mbps）",
+                                        "number",
+                                    ],
+                                    [
+                                        "speed_limit",
+                                        "总速率配置（Mbps）",
+                                        "number",
+                                    ],
+                                    ["device_limit", "设备数量限制", "number"],
+                                    [
+                                        "connection_limit",
+                                        "连接数量限制",
+                                        "number",
+                                    ],
+                                    ["remarks", "备注", "text"],
+                                ].map(([key, label, type]) => (
+                                    <label key={key}>
+                                        {label}
+                                        <input
+                                            type={type}
+                                            min={
+                                                type === "number"
+                                                    ? 0
+                                                    : undefined
+                                            }
+                                            required={key === "username"}
+                                            value={form[key] ?? ""}
+                                            onChange={(e) =>
+                                                setForm({
+                                                    ...form,
+                                                    [key]: e.target.value,
+                                                })
+                                            }
+                                        />
+                                    </label>
+                                ))}
+                                <label>
+                                    套餐
+                                    <select
+                                        value={form.plan_id ?? ""}
+                                        onChange={(e) =>
+                                            setForm({
+                                                ...form,
+                                                plan_id: e.target.value,
+                                            })
+                                        }
+                                    >
+                                        <option value="">不分配</option>
+                                        {options.plans?.map(
+                                            (p: RecordValue) => (
+                                                <option key={p.id} value={p.id}>
+                                                    {p.name}
+                                                </option>
+                                            ),
+                                        )}
+                                    </select>
+                                </label>
+                                <label>
+                                    协议权限
+                                    <select
+                                        value={
+                                            form.allowed_protocols == null
+                                                ? "inherit"
+                                                : "custom"
+                                        }
+                                        onChange={(e) =>
+                                            setForm({
+                                                ...form,
+                                                allowed_protocols:
+                                                    e.target.value === "inherit"
+                                                        ? null
+                                                        : [],
+                                            })
+                                        }
+                                    >
+                                        <option value="inherit">
+                                            继承套餐
+                                        </option>
+                                        <option value="custom">指定协议</option>
+                                    </select>
+                                </label>
+                                {form.allowed_protocols != null && (
+                                    <label>
+                                        可用协议（可多选）
+                                        <select
+                                            multiple
+                                            value={form.allowed_protocols}
+                                            onChange={(e) =>
+                                                setForm({
+                                                    ...form,
+                                                    allowed_protocols:
+                                                        Array.from(
+                                                            e.target
+                                                                .selectedOptions,
+                                                            (o) => o.value,
+                                                        ),
+                                                })
+                                            }
+                                        >
+                                            {options.protocols?.map(
+                                                (protocol: string) => (
+                                                    <option
+                                                        key={protocol}
+                                                        value={protocol}
+                                                    >
+                                                        {protocol}
+                                                    </option>
+                                                ),
+                                            )}
+                                        </select>
+                                    </label>
+                                )}
+                                <label>
+                                    节点权限
+                                    <select
+                                        value={
+                                            form.allowed_node_ids == null
+                                                ? "inherit"
+                                                : "custom"
+                                        }
+                                        onChange={(e) =>
+                                            setForm({
+                                                ...form,
+                                                allowed_node_ids:
+                                                    e.target.value === "inherit"
+                                                        ? null
+                                                        : [],
+                                            })
+                                        }
+                                    >
+                                        <option value="inherit">
+                                            继承套餐
+                                        </option>
+                                        <option value="custom">指定节点</option>
+                                    </select>
+                                </label>
+                                {form.allowed_node_ids != null && (
+                                    <label>
+                                        可用节点（可多选）
+                                        <select
+                                            multiple
+                                            value={form.allowed_node_ids.map(
+                                                String,
+                                            )}
+                                            onChange={(e) =>
+                                                setForm({
+                                                    ...form,
+                                                    allowed_node_ids:
+                                                        Array.from(
+                                                            e.target
+                                                                .selectedOptions,
+                                                            (o) =>
+                                                                Number(o.value),
+                                                        ),
+                                                })
+                                            }
+                                        >
+                                            {options.nodes?.map(
+                                                (node: RecordValue) => (
+                                                    <option
+                                                        key={node.id}
+                                                        value={node.id}
+                                                    >
+                                                        {node.name} ·{" "}
+                                                        {node.type}
+                                                    </option>
+                                                ),
+                                            )}
+                                        </select>
+                                    </label>
+                                )}
+                                {formMode === "create" && (
+                                    <>
+                                        <label>
+                                            初始状态
+                                            <select
+                                                value={form.state}
+                                                onChange={(e) =>
+                                                    setForm({
+                                                        ...form,
+                                                        state: e.target.value,
+                                                    })
+                                                }
+                                            >
+                                                <option value="active">
+                                                    正常
+                                                </option>
+                                                <option value="suspended">
+                                                    停用
+                                                </option>
+                                                <option value="banned">
+                                                    封禁
+                                                </option>
+                                            </select>
+                                        </label>
+                                        <label>
+                                            初始密码
+                                            <input
+                                                type="text"
+                                                autoComplete="new-password"
+                                                required
+                                                value={password}
+                                                onChange={(e) =>
+                                                    setPassword(e.target.value)
+                                                }
+                                            />
+                                        </label>
+                                        <label>
+                                            确认密码
+                                            <input
+                                                type="password"
+                                                autoComplete="new-password"
+                                                required
+                                                value={confirmPassword}
+                                                onChange={(e) =>
+                                                    setConfirmPassword(
+                                                        e.target.value,
+                                                    )
+                                                }
+                                            />
+                                        </label>
+                                        <div className="inline-actions">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const value =
+                                                        randomPassword();
+                                                    setPassword(value);
+                                                    setConfirmPassword(value);
+                                                }}
+                                            >
+                                                生成强密码
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={!password}
+                                                onClick={() =>
+                                                    void navigator.clipboard
+                                                        .writeText(password)
+                                                        .then(() =>
+                                                            setMessage(
+                                                                "初始密码已复制，请妥善保存。",
+                                                            ),
+                                                        )
+                                                        .catch(() =>
+                                                            setError(
+                                                                "复制失败，请手动复制。",
+                                                            ),
+                                                        )
+                                                }
+                                            >
+                                                复制密码
+                                            </button>
+                                        </div>
+                                        <label className="check">
+                                            <input
+                                                type="checkbox"
+                                                checked={forceChange}
+                                                onChange={(e) =>
+                                                    setForceChange(
+                                                        e.target.checked,
+                                                    )
+                                                }
+                                            />
+                                            首次登录必须修改密码
+                                        </label>
+                                    </>
+                                )}
+                            </div>
+                            <p className="notice">
+                                速率和连接数限制仅保存配置，当前节点不会执行。
+                            </p>
+                            <div className="modal-actions">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => {
+                                        setForm(null);
+                                        setPassword("");
+                                        setConfirmPassword("");
+                                    }}
+                                >
+                                    取消
+                                </Button>
+                                <Button disabled={busy} type="submit">
+                                    保存
+                                </Button>
+                            </div>
+                        </form>
+                    </div>
+                )}
+                {devicePolicy && (
+                    <div className="modal-overlay">
+                        <form
+                            className="modal narrow"
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                void run(async () => {
+                                    const payload: RecordValue = {};
+                                    for (const key of [
+                                        "upload_mbps",
+                                        "download_mbps",
+                                        "total_mbps",
+                                    ])
+                                        payload[key] =
+                                            devicePolicy[key] === "" ||
+                                            devicePolicy[key] == null
+                                                ? null
+                                                : Number(devicePolicy[key]);
+                                    await send(
+                                        `${prefix}/vasmax/devices/${devicePolicy.device_id}/flow-policy`,
+                                        payload,
+                                        "PATCH",
+                                    );
+                                    setDevicePolicy(null);
+                                    if (detail) await loadDetail(detail.id);
+                                }, "设备策略已保存，执行情况以节点回执为准。");
+                            }}
+                        >
+                            <h2>设备限速</h2>
+                            <p className="notice">
+                                单位为 Mbps。留空或 0
+                                表示不追加设备限制，账号限制仍然适用。执行结果以节点实际回执为准。
+                            </p>
+                            {[
+                                ["upload_mbps", "上传"],
+                                ["download_mbps", "下载"],
+                                ["total_mbps", "总速率"],
+                            ].map(([field, label]) => (
+                                <label key={field}>
+                                    {label}
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        max="100000"
+                                        step="1"
+                                        value={devicePolicy[field] ?? ""}
+                                        onChange={(event) =>
+                                            setDevicePolicy({
+                                                ...devicePolicy,
+                                                [field]: event.target.value,
+                                            })
+                                        }
+                                    />
+                                </label>
+                            ))}
+                            <div className="modal-actions">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => setDevicePolicy(null)}
+                                >
+                                    取消
+                                </Button>
+                                <Button type="submit" disabled={busy}>
+                                    保存
+                                </Button>
+                            </div>
+                        </form>
+                    </div>
+                )}
+                {nodeKey && (
+                    <div className="modal-overlay">
+                        <div className="modal narrow">
+                            <h2>节点签名密钥</h2>
+                            <p className="notice">
+                                请立即妥善保存并配置到节点，关闭后无法再次查看。
+                            </p>
+                            <label>
+                                密钥 ID
+                                <input readOnly value={nodeKey.id} />
+                            </label>
+                            <label>
+                                密钥
+                                <input readOnly value={nodeKey.key} />
+                            </label>
+                            <div className="modal-actions">
+                                <Button
+                                    variant="outline"
+                                    onClick={() =>
+                                        void navigator.clipboard
+                                            .writeText(nodeKey.key)
+                                            .then(() =>
+                                                setMessage("节点密钥已复制。"),
+                                            )
+                                            .catch(() =>
+                                                setError(
+                                                    "复制失败，请手动复制。",
+                                                ),
+                                            )
+                                    }
+                                >
+                                    复制密钥
+                                </Button>
+                                <Button onClick={() => setNodeKey(null)}>
+                                    已保存
+                                </Button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+                {resetTarget !== null && (
+                    <div className="modal-overlay">
+                        <form
+                            className="modal narrow"
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                if (password !== confirmPassword) {
+                                    setError("两次密码不一致");
+                                    return;
+                                }
+                                if (
+                                    !window.confirm(
+                                        "重置该用户的登录密码并撤销旧会话？",
+                                    )
+                                )
+                                    return;
+                                void run(async () => {
+                                    await send(`${prefix}/user/resetPassword`, {
+                                        id: resetTarget,
+                                        password,
+                                        password_confirmation: confirmPassword,
+                                        force_password_change: forceChange,
+                                    });
+                                    setPassword("");
+                                    setConfirmPassword("");
+                                    setResetTarget(null);
+                                }, "密码已重置，请妥善保存新密码。");
+                            }}
+                        >
+                            <h2>重置登录密码</h2>
+                            <label>
+                                新密码
+                                <input
+                                    autoComplete="new-password"
+                                    type="text"
+                                    required
+                                    value={password}
+                                    onChange={(e) =>
+                                        setPassword(e.target.value)
+                                    }
+                                />
+                            </label>
+                            <label>
+                                确认新密码
+                                <input
+                                    autoComplete="new-password"
+                                    type="password"
+                                    required
+                                    value={confirmPassword}
+                                    onChange={(e) =>
+                                        setConfirmPassword(e.target.value)
+                                    }
+                                />
+                            </label>
+                            <div className="inline-actions">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const value = randomPassword();
+                                        setPassword(value);
+                                        setConfirmPassword(value);
+                                    }}
+                                >
+                                    生成强密码
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={!password}
+                                    onClick={() =>
+                                        void navigator.clipboard
+                                            .writeText(password)
+                                            .then(() =>
+                                                setMessage("新密码已复制。"),
+                                            )
+                                            .catch(() =>
+                                                setError(
+                                                    "复制失败，请手动复制。",
+                                                ),
+                                            )
+                                    }
+                                >
+                                    复制密码
+                                </button>
+                            </div>
+                            <label className="check">
+                                <input
+                                    type="checkbox"
+                                    checked={forceChange}
+                                    onChange={(e) =>
+                                        setForceChange(e.target.checked)
+                                    }
+                                />
+                                首次登录必须修改密码
+                            </label>
+                            <div className="modal-actions">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => {
+                                        setResetTarget(null);
+                                        setPassword("");
+                                        setConfirmPassword("");
+                                    }}
+                                >
+                                    取消
+                                </Button>
+                                <Button type="submit" disabled={busy}>
+                                    重置密码
+                                </Button>
+                            </div>
+                        </form>
+                    </div>
+                )}
+            </main>
+        </div>
+    );
+}
+
+const element = document.getElementById("root");
+if (element)
+    createRoot(element).render(
+        <React.StrictMode>
+            <App />
+        </React.StrictMode>,
+    );

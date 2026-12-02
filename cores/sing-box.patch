@@ -1,0 +1,672 @@
+diff --git a/adapter/inbound.go b/adapter/inbound.go
+index e611ed5..30b907d 100644
+--- a/adapter/inbound.go
++++ b/adapter/inbound.go
+@@ -54,6 +54,9 @@ type InboundContext struct {
+ 	User        string
+ 	Outbound    string
+ 
++	// ManagedCredentialLabel is populated only by an authenticated inbound.
++	ManagedCredentialLabel string
++
+ 	// power report
+ 
+ 	RouteRule     string
+diff --git a/protocol/hysteria2/inbound.go b/protocol/hysteria2/inbound.go
+index 8fd7332..07daaa8 100644
+--- a/protocol/hysteria2/inbound.go
++++ b/protocol/hysteria2/inbound.go
+@@ -236,8 +236,11 @@ func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, source M.S
+ 	metadata.Source = source
+ 	metadata.Destination = destination
+ 	h.logger.InfoContext(ctx, "inbound connection from ", metadata.Source)
+-	userID, _ := auth.UserFromContext[int](ctx)
+-	if userName := h.userNameList[userID]; userName != "" {
++	var userName string
++	if userID, authenticated := auth.UserFromContext[int](ctx); authenticated && userID >= 0 && userID < len(h.userNameList) {
++		userName = h.userNameList[userID]
++	}
++	if userName != "" {
+ 		metadata.User = userName
+ 		h.logger.InfoContext(ctx, "[", userName, "] inbound connection to ", metadata.Destination)
+ 	} else {
+@@ -258,8 +261,11 @@ func (h *Inbound) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn,
+ 	metadata.Source = source
+ 	metadata.Destination = destination
+ 	h.logger.InfoContext(ctx, "inbound packet connection from ", metadata.Source)
+-	userID, _ := auth.UserFromContext[int](ctx)
+-	if userName := h.userNameList[userID]; userName != "" {
++	var userName string
++	if userID, authenticated := auth.UserFromContext[int](ctx); authenticated && userID >= 0 && userID < len(h.userNameList) {
++		userName = h.userNameList[userID]
++	}
++	if userName != "" {
+ 		metadata.User = userName
+ 		h.logger.InfoContext(ctx, "[", userName, "] inbound packet connection to ", metadata.Destination)
+ 	} else {
+diff --git a/protocol/naive/inbound.go b/protocol/naive/inbound.go
+index d19cc64..d1d1bf1 100644
+--- a/protocol/naive/inbound.go
++++ b/protocol/naive/inbound.go
+@@ -7,6 +7,8 @@ import (
+ 	"net"
+ 	"net/http"
+ 
++	"vasmax/flowcore"
++
+ 	"github.com/sagernet/sing-box/adapter"
+ 	"github.com/sagernet/sing-box/adapter/inbound"
+ 	"github.com/sagernet/sing-box/common/listener"
+@@ -164,6 +166,7 @@ func (n *Inbound) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+ 		n.badRequest(ctx, request, E.New("authorization failed"))
+ 		return
+ 	}
++	credentialLabel := flowcore.CredentialLabel(userName, password)
+ 	writer.Header().Set("Padding", generatePaddingHeader())
+ 	writer.WriteHeader(http.StatusOK)
+ 	writer.(http.Flusher).Flush()
+@@ -195,18 +198,18 @@ func (n *Inbound) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+ 			}
+ 			conn = bufio.NewCachedConn(conn, cache)
+ 		}
+-		n.newConnection(ctx, false, &naiveConn{Conn: conn}, userName, source, destination)
++		n.newConnection(ctx, false, &naiveConn{Conn: conn}, userName, credentialLabel, source, destination)
+ 	} else {
+ 		n.newConnection(ctx, true, &naiveH2Conn{
+ 			reader:        request.Body,
+ 			writer:        writer,
+ 			flusher:       writer.(http.Flusher),
+ 			remoteAddress: source,
+-		}, userName, source, destination)
++		}, userName, credentialLabel, source, destination)
+ 	}
+ }
+ 
+-func (n *Inbound) newConnection(ctx context.Context, waitForClose bool, conn net.Conn, userName string, source M.Socksaddr, destination M.Socksaddr) {
++func (n *Inbound) newConnection(ctx context.Context, waitForClose bool, conn net.Conn, userName string, credentialLabel string, source M.Socksaddr, destination M.Socksaddr) {
+ 	if userName != "" {
+ 		n.logger.InfoContext(ctx, "[", userName, "] inbound connection from ", source)
+ 		n.logger.InfoContext(ctx, "[", userName, "] inbound connection to ", destination)
+@@ -224,6 +227,7 @@ func (n *Inbound) newConnection(ctx context.Context, waitForClose bool, conn net
+ 	metadata.Destination = destination
+ 	metadata.OriginDestination = M.SocksaddrFromNet(conn.LocalAddr()).Unwrap()
+ 	metadata.User = userName
++	metadata.ManagedCredentialLabel = credentialLabel
+ 	if !waitForClose {
+ 		n.router.RouteConnectionEx(ctx, conn, metadata, nil)
+ 	} else {
+diff --git a/protocol/naive/inbound_conn.go b/protocol/naive/inbound_conn.go
+index 7750043..5d2e083 100644
+--- a/protocol/naive/inbound_conn.go
++++ b/protocol/naive/inbound_conn.go
+@@ -238,6 +238,14 @@ func wrapError(err error) error {
+ 	return err
+ }
+ 
++// AbortManagedWrite interrupts blocked HTTP/2 or HTTP/3 response writes before
++// the connection wrapper waits for its writer to return.
++func (c *naiveH2Conn) AbortManagedWrite() {
++	if writer, ok := c.writer.(http.ResponseWriter); ok {
++		_ = http.NewResponseController(writer).SetWriteDeadline(time.Now())
++	}
++}
++
+ func (c *naiveH2Conn) Close() error {
+ 	return common.Close(c.reader, c.writer)
+ }
+diff --git a/protocol/socks/inbound.go b/protocol/socks/inbound.go
+index b37fa9c..4a13a5a 100644
+--- a/protocol/socks/inbound.go
++++ b/protocol/socks/inbound.go
+@@ -6,6 +6,8 @@ import (
+ 	"net"
+ 	"time"
+ 
++	"vasmax/flowcore"
++
+ 	"github.com/sagernet/sing-box/adapter"
+ 	"github.com/sagernet/sing-box/adapter/inbound"
+ 	"github.com/sagernet/sing-box/common/listener"
+@@ -29,11 +31,12 @@ var _ adapter.TCPInjectableInbound = (*Inbound)(nil)
+ 
+ type Inbound struct {
+ 	inbound.Adapter
+-	router        adapter.ConnectionRouterEx
+-	logger        logger.ContextLogger
+-	listener      *listener.Listener
+-	authenticator *auth.Authenticator
+-	udpTimeout    time.Duration
++	router           adapter.ConnectionRouterEx
++	logger           logger.ContextLogger
++	listener         *listener.Listener
++	authenticator    *auth.Authenticator
++	credentialLabels map[string]string
++	udpTimeout       time.Duration
+ }
+ 
+ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.SocksInboundOptions) (adapter.Inbound, error) {
+@@ -43,12 +46,22 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 	} else {
+ 		udpTimeout = C.UDPTimeout
+ 	}
++	labels := make(map[string]string, len(options.Users))
++	for _, user := range options.Users {
++		label := flowcore.CredentialLabel(user.Username, user.Password)
++		if previous, exists := labels[user.Username]; exists && previous != label {
++			// An auth context names the user, so it cannot distinguish these passwords.
++			label = ""
++		}
++		labels[user.Username] = label
++	}
+ 	inbound := &Inbound{
+-		Adapter:       inbound.NewAdapter(C.TypeSOCKS, tag),
+-		router:        uot.NewRouter(router, logger),
+-		logger:        logger,
+-		authenticator: auth.NewAuthenticator(options.Users),
+-		udpTimeout:    udpTimeout,
++		Adapter:          inbound.NewAdapter(C.TypeSOCKS, tag),
++		router:           uot.NewRouter(router, logger),
++		logger:           logger,
++		authenticator:    auth.NewAuthenticator(options.Users),
++		credentialLabels: labels,
++		udpTimeout:       udpTimeout,
+ 	}
+ 	inbound.listener = listener.New(listener.Options{
+ 		Context:           ctx,
+@@ -94,6 +107,7 @@ func (h *Inbound) newUserConnection(ctx context.Context, conn net.Conn, metadata
+ 		return
+ 	}
+ 	metadata.User = user
++	metadata.ManagedCredentialLabel = h.credentialLabels[user]
+ 	h.logger.InfoContext(ctx, "[", user, "] inbound connection to ", metadata.Destination)
+ 	h.router.RouteConnectionEx(ctx, conn, metadata, onClose)
+ }
+@@ -113,6 +127,7 @@ func (h *Inbound) streamUserPacketConnection(ctx context.Context, conn N.PacketC
+ 		return
+ 	}
+ 	metadata.User = user
++	metadata.ManagedCredentialLabel = h.credentialLabels[user]
+ 	if !metadata.Destination.IsValid() {
+ 		h.logger.InfoContext(ctx, "[", user, "] inbound packet connection")
+ 	} else {
+diff --git a/protocol/tuic/inbound.go b/protocol/tuic/inbound.go
+index eec5bcb..5ce4a62 100644
+--- a/protocol/tuic/inbound.go
++++ b/protocol/tuic/inbound.go
+@@ -121,8 +121,11 @@ func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, source M.S
+ 	metadata.Source = source
+ 	metadata.Destination = destination
+ 	h.logger.InfoContext(ctx, "inbound connection from ", metadata.Source)
+-	userID, _ := auth.UserFromContext[int](ctx)
+-	if userName := h.userNameList[userID]; userName != "" {
++	var userName string
++	if userID, authenticated := auth.UserFromContext[int](ctx); authenticated && userID >= 0 && userID < len(h.userNameList) {
++		userName = h.userNameList[userID]
++	}
++	if userName != "" {
+ 		metadata.User = userName
+ 		h.logger.InfoContext(ctx, "[", userName, "] inbound connection to ", metadata.Destination)
+ 	} else {
+@@ -143,8 +146,11 @@ func (h *Inbound) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn,
+ 	metadata.Source = source
+ 	metadata.Destination = destination
+ 	h.logger.InfoContext(ctx, "inbound packet connection from ", metadata.Source)
+-	userID, _ := auth.UserFromContext[int](ctx)
+-	if userName := h.userNameList[userID]; userName != "" {
++	var userName string
++	if userID, authenticated := auth.UserFromContext[int](ctx); authenticated && userID >= 0 && userID < len(h.userNameList) {
++		userName = h.userNameList[userID]
++	}
++	if userName != "" {
+ 		metadata.User = userName
+ 		h.logger.InfoContext(ctx, "[", userName, "] inbound packet connection to ", metadata.Destination)
+ 	} else {
+diff --git a/route/conn.go b/route/conn.go
+index 66bdcf0..b9686b7 100644
+--- a/route/conn.go
++++ b/route/conn.go
+@@ -132,7 +132,12 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
+ 		m.logger.ErrorContext(ctx, err)
+ 		return
+ 	}
+-	err = N.ReportConnHandshakeSuccess(conn, remoteConn)
++	if flow := managedFlowFromContext(ctx); flow != nil {
++		err = flow.setRemote(remoteConn)
++	}
++	if err == nil {
++		err = N.ReportConnHandshakeSuccess(conn, remoteConn)
++	}
+ 	if err != nil {
+ 		err = E.Cause(err, "report handshake success")
+ 		remoteConn.Close()
+@@ -234,7 +239,12 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
+ 			destinationAddress = netip.Addr{}
+ 		}
+ 	}
+-	err = N.ReportPacketConnHandshakeSuccess(conn, remotePacketConn)
++	if flow := managedFlowFromContext(ctx); flow != nil {
++		err = flow.setRemote(remotePacketConn)
++	}
++	if err == nil {
++		err = N.ReportPacketConnHandshakeSuccess(conn, remotePacketConn)
++	}
+ 	if err != nil {
+ 		err = E.Cause(err, "report handshake success")
+ 		remotePacketConn.Close()
+@@ -305,7 +315,14 @@ func (m *ConnectionManager) deleteURLTestHistory(chain []adapter.Outbound, err e
+ }
+ 
+ func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn, destination net.Conn, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc) {
+-	_, err := bufio.CopyWithIncreateBuffer(destination, source, bufio.DefaultIncreaseBufferAfter, bufio.DefaultBatchSize)
++	var err error
++	if flow := managedFlowFromContext(ctx); flow != nil {
++		// The reader interface hides WriteTo, which can bypass the metered writer.
++		writer := &managedStreamWriter{ctx: ctx, flow: flow.Flow, writer: destination, upload: !direction}
++		_, err = io.Copy(writer, struct{ io.Reader }{source})
++	} else {
++		_, err = bufio.CopyWithIncreateBuffer(destination, source, bufio.DefaultIncreaseBufferAfter, bufio.DefaultBatchSize)
++	}
+ 	m.finishConnectionCopy(ctx, source, destination, err, direction, done, onClose)
+ }
+ 
+@@ -385,7 +402,7 @@ func (m *ConnectionManager) kickWriteHandshake(ctx context.Context, source net.C
+ 	case err != nil:
+ 	case payload != nil:
+ 		dataLen := payload.Len()
+-		_, err = destinationWriter.Write(payload.Bytes())
++		_, err = managedStreamWriterFor(ctx, destinationWriter, !direction).Write(payload.Bytes())
+ 		payload.Release()
+ 		if err == nil {
+ 			for _, counter := range readCounters {
+@@ -419,7 +436,11 @@ func (m *ConnectionManager) kickWriteHandshake(ctx context.Context, source net.C
+ }
+ 
+ func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.PacketReader, destination N.PacketWriter, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc) {
+-	_, err := bufio.CopyPacket(destination, source)
++	writer := destination
++	if flow := managedFlowFromContext(ctx); flow != nil {
++		writer = &managedPacketWriter{ctx: ctx, flow: flow, writer: destination, upload: !direction}
++	}
++	_, err := bufio.CopyPacket(writer, source)
+ 	if !direction {
+ 		if err == nil {
+ 			m.logger.DebugContext(ctx, "packet upload finished")
+diff --git a/route/dns.go b/route/dns.go
+index c68809c..37733f7 100644
+--- a/route/dns.go
++++ b/route/dns.go
+@@ -46,6 +46,9 @@ func (r *Router) hijackDNSPacket(ctx context.Context, conn N.PacketConn, packetB
+ }
+ 
+ func (r *Router) HijackDNSPacket(ctx context.Context, payload []byte, writer N.PacketWriter, metadata adapter.InboundContext) {
++	if r.flowEngine != nil {
++		return
++	}
+ 	var message mDNS.Msg
+ 	err := message.Unpack(payload)
+ 	if err != nil {
+diff --git a/route/route.go b/route/route.go
+index 282543f..46816f1 100644
+--- a/route/route.go
++++ b/route/route.go
+@@ -66,6 +66,10 @@ func (r *Router) RouteConnectionEx(ctx context.Context, conn net.Conn, metadata
+ }
+ 
+ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) error {
++	if err := r.checkManagedInbound(metadata); err != nil {
++		return err
++	}
++	requestedDestination := metadata.Destination
+ 	//nolint:staticcheck
+ 	if metadata.InboundDetour != "" {
+ 		if metadata.LastInbound == metadata.InboundDetour {
+@@ -135,6 +139,10 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
+ 			}
+ 			return action.Error(ctx)
+ 		case *R.RuleActionHijackDNS:
++			if r.flowEngine != nil {
++				buf.ReleaseMulti(buffers)
++				return errManagedRoute
++			}
+ 			for _, buffer := range slices.Backward(buffers) {
+ 				conn = bufio.NewCachedConn(conn, buffer)
+ 			}
+@@ -150,6 +158,19 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
+ 		buf.ReleaseMulti(buffers)
+ 		return err
+ 	}
++	outbound := chain[len(chain)-1]
++	outboundHandler, isHandler := outbound.(adapter.ConnectionHandler)
++	if r.flowEngine != nil {
++		if isHandler {
++			buf.ReleaseMulti(buffers)
++			return errManagedRoute
++		}
++		ctx, onClose, err = r.openManagedFlow(ctx, conn, metadata, requestedDestination, onClose)
++		if err != nil {
++			buf.ReleaseMulti(buffers)
++			return err
++		}
++	}
+ 	for _, buffer := range slices.Backward(buffers) {
+ 		conn = bufio.NewCachedConn(conn, buffer)
+ 	}
+@@ -163,8 +184,7 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
+ 	}
+ 	ctx = interrupt.ContextWithIsExternalConnection(ctx, true)
+ 	onClose = registerInterrupt(chain, conn, onClose)
+-	outbound := chain[len(chain)-1]
+-	if outboundHandler, isHandler := outbound.(adapter.ConnectionHandler); isHandler {
++	if isHandler {
+ 		outboundHandler.NewConnection(ctx, conn, metadata, onClose)
+ 	} else {
+ 		r.connection.NewConnection(ctx, outbound, conn, metadata, onClose)
+@@ -235,6 +255,10 @@ func (r *Router) RoutePacketConnectionEx(ctx context.Context, conn N.PacketConn,
+ }
+ 
+ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) error {
++	if err := r.checkManagedInbound(metadata); err != nil {
++		return err
++	}
++	requestedDestination := metadata.Destination
+ 	//nolint:staticcheck
+ 	if metadata.InboundDetour != "" {
+ 		if metadata.LastInbound == metadata.InboundDetour {
+@@ -297,6 +321,10 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
+ 			}
+ 			return action.Error(ctx)
+ 		case *R.RuleActionHijackDNS:
++			if r.flowEngine != nil {
++				N.ReleaseMultiPacketBuffer(packetBuffers)
++				return errManagedRoute
++			}
+ 			return r.hijackDNSPacket(ctx, conn, packetBuffers, metadata, onClose)
+ 		}
+ 	}
+@@ -308,6 +336,19 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
+ 		N.ReleaseMultiPacketBuffer(packetBuffers)
+ 		return err
+ 	}
++	outbound := chain[len(chain)-1]
++	outboundHandler, isHandler := outbound.(adapter.PacketConnectionHandler)
++	if r.flowEngine != nil {
++		if isHandler {
++			N.ReleaseMultiPacketBuffer(packetBuffers)
++			return errManagedRoute
++		}
++		ctx, onClose, err = r.openManagedFlow(ctx, conn, metadata, requestedDestination, onClose)
++		if err != nil {
++			N.ReleaseMultiPacketBuffer(packetBuffers)
++			return err
++		}
++	}
+ 	for _, buffer := range slices.Backward(packetBuffers) {
+ 		conn = bufio.NewCachedPacketConn(conn, buffer.Buffer, buffer.Destination)
+ 		N.PutPacketBuffer(buffer)
+@@ -325,8 +366,7 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
+ 	}
+ 	ctx = interrupt.ContextWithIsExternalConnection(ctx, true)
+ 	onClose = registerInterrupt(chain, conn, onClose)
+-	outbound := chain[len(chain)-1]
+-	if outboundHandler, isHandler := outbound.(adapter.PacketConnectionHandler); isHandler {
++	if isHandler {
+ 		outboundHandler.NewPacketConnection(ctx, conn, metadata, onClose)
+ 	} else {
+ 		r.connection.NewPacketConnection(ctx, outbound, conn, metadata, onClose)
+@@ -335,6 +375,9 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
+ }
+ 
+ func (r *Router) PreMatch(metadata adapter.InboundContext, firstPacket []byte) adapter.PreMatchResult {
++	if r.flowEngine != nil {
++		return adapter.PreMatchResult{Action: adapter.PreMatchReject}
++	}
+ 	ctx := log.ContextWithNewID(r.ctx)
+ 	metadata.PreMatch = true
+ 	continueResult := adapter.PreMatchResult{Action: adapter.PreMatchContinue}
+diff --git a/route/router.go b/route/router.go
+index c10f121..49ff10d 100644
+--- a/route/router.go
++++ b/route/router.go
+@@ -9,6 +9,8 @@ import (
+ 	"sync/atomic"
+ 	"time"
+ 
++	"vasmax/flowcore"
++
+ 	"github.com/sagernet/sing-box/adapter"
+ 	"github.com/sagernet/sing-box/common/process"
+ 	"github.com/sagernet/sing-box/common/taskmonitor"
+@@ -53,6 +55,8 @@ type Router struct {
+ 	pauseManager                 pause.Manager
+ 	trackers                     []adapter.ConnectionTracker
+ 	platformInterface            adapter.PlatformInterface
++	flowEngine                   *flowcore.Engine
++	flowContext                  context.Context
+ }
+ 
+ func NewRouter(ctx context.Context, logFactory log.Factory, options option.RouteOptions, dnsOptions option.DNSOptions) *Router {
+@@ -137,6 +141,12 @@ func (r *Router) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+ 	monitor := taskmonitor.New(r.logger, C.StartTimeout)
+ 	switch stage {
+ 	case adapter.StartStateInitialize:
++		var err error
++		r.flowEngine, err = flowcore.FromEnvironment("sing-box")
++		if err != nil {
++			return E.Cause(err, "initialize VasmaX flow control")
++		}
++		r.flowContext = scope.Context()
+ 		for _, ruleSet := range r.ruleSets {
+ 			scope.Add(ruleSet.Close)
+ 		}
+diff --git a/route/vasmax_flow.go b/route/vasmax_flow.go
+new file mode 100644
+index 0000000..44b9ff2
+--- /dev/null
++++ b/route/vasmax_flow.go
+@@ -0,0 +1,206 @@
++package route
++
++import (
++	"context"
++	"errors"
++	"io"
++	"sync"
++
++	"vasmax/flowcore"
++
++	"github.com/sagernet/sing-box/adapter"
++	C "github.com/sagernet/sing-box/constant"
++	"github.com/sagernet/sing/common"
++	"github.com/sagernet/sing/common/buf"
++	M "github.com/sagernet/sing/common/metadata"
++	N "github.com/sagernet/sing/common/network"
++)
++
++const managedWriteSize = 64 << 10
++
++var errManagedRoute = errors.New("route is unavailable for managed flows")
++
++type managedFlowKey struct{}
++
++type managedFlow struct {
++	*flowcore.Flow
++	inbound         io.Closer
++	datagramTargets bool
++
++	mu      sync.Mutex
++	remote  io.Closer
++	aborted bool
++}
++
++func managedFlowFromContext(ctx context.Context) *managedFlow {
++	flow, _ := ctx.Value(managedFlowKey{}).(*managedFlow)
++	return flow
++}
++
++func (r *Router) checkManagedInbound(metadata adapter.InboundContext) error {
++	if r.flowEngine == nil {
++		return nil
++	}
++	if metadata.InboundDetour != "" {
++		return errManagedRoute
++	}
++	switch metadata.InboundType {
++	case C.TypeSOCKS, C.TypeAnyTLS, C.TypeNaive, C.TypeHysteria2, C.TypeTUIC,
++		C.TypeVLESS, C.TypeVMess, C.TypeTrojan:
++		if managedCredentialLabel(metadata) != "" {
++			return nil
++		}
++	}
++	return flowcore.ErrDenied
++}
++
++func managedCredentialLabel(metadata adapter.InboundContext) string {
++	if metadata.InboundType == C.TypeSOCKS || metadata.InboundType == C.TypeNaive {
++		return metadata.ManagedCredentialLabel
++	}
++	return metadata.User
++}
++
++func (r *Router) openManagedFlow(ctx context.Context, conn io.Closer, metadata adapter.InboundContext, requested M.Socksaddr, onClose N.CloseHandlerFunc) (context.Context, N.CloseHandlerFunc, error) {
++	if err := r.flowContext.Err(); err != nil {
++		return nil, nil, err
++	}
++	ctx, cancel := context.WithCancel(ctx)
++	stopRouter := context.AfterFunc(r.flowContext, cancel)
++	var domain, destinationIP string
++	// A connectionless association can carry multiple destinations. Track it
++	// without attributing all payload to the target of its first datagram.
++	if metadata.Network == N.NetworkTCP || metadata.UDPConnect {
++		domain = requested.Fqdn
++		if !metadata.FakeIP && metadata.Destination.Addr.IsValid() {
++			destinationIP = metadata.Destination.Addr.String()
++		}
++	}
++
++	managed := &managedFlow{
++		inbound:         conn,
++		datagramTargets: metadata.Network == N.NetworkUDP && !metadata.UDPConnect && !metadata.FakeIP,
++	}
++	flow, err := r.flowEngine.Open(ctx, managedCredentialLabel(metadata), metadata.Network, domain, destinationIP, managed.abort)
++	if err != nil {
++		stopRouter()
++		cancel()
++		return nil, nil, err
++	}
++	managed.Flow = flow
++	stopIO := context.AfterFunc(flow.Context(), managed.abort)
++	onClose = N.AppendClose(onClose, func(error) {
++		stopIO()
++		stopRouter()
++		flow.Close()
++		cancel()
++	})
++	return context.WithValue(flow.Context(), managedFlowKey{}, managed), onClose, nil
++}
++
++func (f *managedFlow) setRemote(remote io.Closer) error {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	if f.aborted {
++		return context.Canceled
++	}
++	f.remote = remote
++	return f.Context().Err()
++}
++
++func (f *managedFlow) abort() {
++	f.mu.Lock()
++	if f.aborted {
++		f.mu.Unlock()
++		return
++	}
++	f.aborted = true
++	remote := f.remote
++	f.mu.Unlock()
++
++	if interrupt, ok := common.Cast[interface{ AbortManagedWrite() }](f.inbound); ok {
++		interrupt.AbortManagedWrite()
++	}
++	_ = common.Close(remote, f.inbound)
++}
++
++type managedStreamWriter struct {
++	ctx    context.Context
++	flow   *flowcore.Flow
++	writer io.Writer
++	upload bool
++}
++
++func managedStreamWriterFor(ctx context.Context, writer io.Writer, upload bool) io.Writer {
++	flow := managedFlowFromContext(ctx)
++	if flow == nil {
++		return writer
++	}
++	return &managedStreamWriter{ctx: ctx, flow: flow.Flow, writer: writer, upload: upload}
++}
++
++// Hide syscall and vectorised writers so every write can reserve quota
++// before sending and settle the exact length returned by the stream.
++func (w *managedStreamWriter) Write(payload []byte) (int, error) {
++	var total int
++	for len(payload) != 0 {
++		chunk := payload[:min(len(payload), managedWriteSize)]
++		n, err := w.flow.Transfer(w.ctx, w.upload, len(chunk), func() (int, error) {
++			return w.writer.Write(chunk)
++		})
++		total += n
++		if err != nil {
++			return total, err
++		}
++		if n != len(chunk) {
++			return total, io.ErrShortWrite
++		}
++		payload = payload[n:]
++	}
++	return total, nil
++}
++
++type managedPacketWriter struct {
++	ctx    context.Context
++	flow   *managedFlow
++	writer N.PacketWriter
++	upload bool
++}
++
++func (w *managedPacketWriter) NeedHandshakeForWrite() bool {
++	return N.NeedHandshakeForWriteAny(w.writer)
++}
++
++func (w *managedPacketWriter) FrontHeadroom() int { return N.CalculateFrontHeadroom(w.writer) }
++
++func (w *managedPacketWriter) RearHeadroom() int { return N.CalculateRearHeadroom(w.writer) }
++
++func (w *managedPacketWriter) WriterMTU() int { return N.CalculateMTU(nil, w.writer) }
++
++// Preserve datagram boundaries and hand the buffer to the packet writer
++// exactly once. On rejection before WritePacket takes ownership, release it here.
++func (w *managedPacketWriter) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) error {
++	length := buffer.Len()
++	var handedOff bool
++	send := func() (int, error) {
++		handedOff = true
++		if writeErr := w.writer.WritePacket(buffer, destination); writeErr != nil {
++			return 0, writeErr
++		}
++		return length, nil
++	}
++	var err error
++	if w.upload && w.flow.datagramTargets {
++		var destinationIP string
++		if destination.Addr.IsValid() {
++			destinationIP = destination.Addr.String()
++		}
++		_, err = w.flow.TransferTo(w.ctx, true, length, destination.Fqdn, destinationIP, send)
++	} else {
++		_, err = w.flow.Transfer(w.ctx, w.upload, length, send)
++	}
++	if !handedOff {
++		buffer.Release()
++	}
++	return err
++}

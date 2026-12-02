@@ -1,0 +1,5 @@
+*.gitattributes text eol=lf
+*.sh text eol=lf
+
+# Unified patches include a required space on empty context lines.
+cores/*.patch -whitespace

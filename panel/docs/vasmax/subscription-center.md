@@ -1,0 +1,58 @@
+# 订阅中心接口
+
+> 第二轮交付记录。当前 VasmaX2 配置、数据面与过渡条件见 [部署说明](../../../deploy/README.md)。
+
+VasmaX2 的 Vue 个人中心在浏览器内生成并下载订阅二维码。下列 Laravel SVG／PNG API 供兼容调用方继续使用。严格模式下目录只展示具有当前受控核心策略回执的节点，节点同步中、离线或额度不足时目录可能暂为空。
+
+订阅中心使用面板 Bearer 会话，只读取当前登录账户。标准 API 前缀是 `/api/v1`。配置自定义 API 前缀时，标准前缀仍保留。
+
+| 方法和路径 | 用途 |
+|---|---|
+| `GET /api/v1/user/subscription` | 读取当前订阅目录 |
+| `POST /api/v1/user/subscription/refresh` | 从当前用户、权限组和节点配置重新读取目录 |
+| `POST /api/v1/user/subscription/reset` | 用 `current_password` 确认并轮换订阅令牌，返回新的目录 |
+| `POST /api/v1/user/subscription/qr` | 用可选的 `format` 和 `protocol` 选择当前账户订阅并返回 `data.svg`、`data.url` |
+
+目录数据位于 `data`。`subscribe_url` 是客户端自动识别入口，`formats` 是可用的整组客户端格式。每个 `groups` 元素带有协议标识、节点数、节点名称及各格式的订阅链接。标准目录仅包含账户权限组中标记为显示、且序列化器支持的节点。旧版客户端还会应用版本兼容过滤。Hysteria 1 和 Hysteria 2 分别使用 `hysteria` 和 `hysteria2`。面板节点连接状态需另行查看。
+
+`status` 可为 `active`、`account_blocked`、`no_subscription`、`expired` 、`quota_exhausted` 或 `https_required`。需要首次修改密码、会话过期或已停用等情况由相应的账户鉴权处理。
+
+显式格式链接在原订阅地址的基础上添加 `?format=...`。协议分组链接再添加 `&protocol=...`。原订阅地址和 V1 旧客户端订阅入口继续支持客户端请求头、`flag`、`types` 与 `filter` 的既有模式。单独修改节点配置后，客户端可用同一链接更新。使用带随机域名模式的配置时，刷新可能选择另一个已配置订阅域名。
+
+二维码在面板内部编码。订阅链接、目录和二维码响应禁用 HTTP 缓存，包含 `no-referrer` 响应头。反向代理或 CDN 中需要对订阅路径及旧入口的 `token` 查询参数配置日志脱敏。保护数据库与备份中的 `v2_user.token`，旧客户端和历史导出仍使用此兼容字段。
+
+轮换会生成新的 128 位随机令牌。旧通用、格式及协议链接在新请求中失效。轮换保留代理 UUID 和 Web 会话。已经导入客户端的连接配置仍含原代理凭证。
+
+`POST /api/v1/user/subscription/qr/download` 使用与 SVG 预览相同的格式及协议入参，返回本地生成的 `image/png` 附件。目录同时返回当前账号摘要、配额、已用和剩余字节、设备登记数及最近一次订阅凭证更新的时间。生产目录只返回 HTTPS 链接。
+
+
+## 主要格式覆盖
+
+下表列出当前序列化器允许的主要类型。具体节点仍需满足账号权限、传输类型和客户端版本要求。协议组使用同一受保护的 SVG/PNG 二维码接口。
+
+| 节点协议 | 通用 Base64 | Mihomo | sing-box JSON |
+|---|---|---|---|
+| VLESS | 支持 | 支持 | 仅允许序列化器支持的传输 |
+| VMess | 支持 | 支持 | 支持 |
+| Trojan | 支持 | 支持 | 支持 |
+| Hysteria 1 | 支持 | 支持 | 支持 |
+| Hysteria 2 | 支持 | 支持 | 支持 |
+| TUIC | 支持 | 支持 | 支持 |
+| AnyTLS | 支持 | 支持 | 支持 |
+| SOCKS | 支持 | 支持 | 支持 |
+| Shadowsocks | 支持 | 支持 | 支持 |
+| HTTP | 支持 | 支持 | 支持 |
+| Mieru | 无 | 支持 | 无 |
+| NaiveProxy | 未纳入当前面板节点类型 | 未纳入当前面板节点类型 | 未纳入当前面板节点类型 |
+
+原面板的 Clash、Shadowrocket、Surge、Stash、Loon、Quantumult X、Surfboard 和 Shadowsocks SIP008 也会按各自的序列化器能力进入目录。以上依据静态源码核对，客户端导入需另行验证。
+
+## 第二轮 Web 与设备订阅
+
+- 新用户中心位于 `/account`。页面允许选择账户或已经登记的设备身份、客户端格式和协议，复制实际 URL，在浏览器离线生成二维码并下载 PNG。页面脚本从本项目产物加载，二维码内容不发送给第三方。
+- 账户目录一次返回采用面板现有订阅路由的 URL。带 `device=<device_id>` 的认证目录查询使用独立的 `/{subscribe_path}/device/{device_id}/{device_token}`，该 URL 不包含账户订阅令牌。设备流量与账户流量按独立代理凭证标签归属。
+- 设备链接要求节点协议受支持、节点有近期签名心跳、且已应用该设备的当前凭证版本。没有符合条件的节点时，目录返回 `device_pending`，未展示链接。节点收到下一次有效配置之前，已导入的旧代理凭证可能仍连接。
+- 撤销、停用或轮换设备凭证后，旧设备 URL 立即停止更新。账户令牌轮换也会同时废止派生的设备 URL，原有代理设备 UUID 保持不变。轮换应用密钥会使设备 URL 重新计算。
+- `POST /api/v1/user/subscription/share` 接收 `node_id`、`protocol` 和可选 `device`，对当前用户已授权节点返回单条通用分享 URI。需要条件的节点仍受对应序列化器限制。
+- Xboard-Plus 已有 Naive 节点类型定义，当前目录序列化器未出具受支持的 NaiveProxy 分享。设备支持 VLESS、VMess、Trojan、Hysteria 2、TUIC、AnyTLS 和 SOCKS，名称和支持范围以服务端实际导出为准。
+- 日与月已计量额度使用 UTC；管理总览继续使用面板时区。页面以未知展示无可靠在线信息；设备页面的最近采样时间是计量时间。

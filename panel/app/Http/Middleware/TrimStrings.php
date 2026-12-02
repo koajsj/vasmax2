@@ -1,0 +1,23 @@
+<?php
+
+namespace App\Http\Middleware;
+
+use Illuminate\Foundation\Http\Middleware\TrimStrings as Middleware;
+
+class TrimStrings extends Middleware
+{
+    /**
+     * 不需要去除前后空格的字段名
+     * @var array<int, string>
+     */
+    protected $except = [
+        'password',
+        'password_confirmation',
+        'old_password',
+        'new_password',
+        'new_password_confirmation',
+        'current_password',
+        'encrypted_data',
+        'signature'
+    ];
+}

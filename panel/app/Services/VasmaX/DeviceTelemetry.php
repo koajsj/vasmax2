@@ -1,0 +1,85 @@
+<?php
+
+namespace App\Services\VasmaX;
+
+use App\Models\Server;
+use App\Models\User;
+use App\Models\VasmaXDevice;
+use App\Models\VasmaXNodeCredential;
+use App\Services\SubscriptionCatalog;
+use Illuminate\Support\Facades\DB;
+
+final class DeviceTelemetry
+{
+    /** @param list<VasmaXDevice> $devices Devices owned by the same account. */
+    public function forDevices(array $devices, bool $includeNodes = false): array
+    {
+        if ($devices === []) {
+            return [];
+        }
+
+        $user = User::findOrFail($devices[0]->user_id);
+        $active = app(SubscriptionCatalog::class)->status($user) === 'active';
+        $serverIds = $active ? Server::query()->whereJsonContains('group_ids', (string) $user->group_id)
+            ->get(['id', 'type', 'protocol_settings'])->filter(fn (Server $node): bool =>
+                AccountPolicy::permits($user, $node) && AccountPolicy::supportsDevice(AccountPolicy::protocol($node)))
+            ->pluck('id')->all() : [];
+        $ids = array_map(fn (VasmaXDevice $device) => $device->id, $devices);
+        $receipts = DB::table('v2_vasmax_node_device_apply')->whereIn('device_id', $ids)->get()->groupBy('device_id');
+        $related = array_unique(array_merge($serverIds, $receipts->flatten(1)->pluck('server_id')->all()));
+        $nodes = VasmaXNodeCredential::query()->whereIn('server_id', $related)->whereNull('revoked_at')
+            ->get(['server_id', 'last_seen_at'])->keyBy('server_id');
+
+        $traffic = DB::table('v2_vasmax_traffic_events')->whereIn('device_id', $ids)->where('user_id', $user->id)
+            ->selectRaw('device_id, SUM(upload_bytes) AS upload_bytes, SUM(download_bytes) AS download_bytes, MAX(collected_at) AS last_traffic_at')
+            ->groupBy('device_id')->get()->keyBy('device_id');
+
+        $freshSince = time() - 180;
+        return array_map(function (VasmaXDevice $device) use ($serverIds, $receipts, $nodes, $traffic, $freshSince, $includeNodes): array {
+            $appliedRows = $receipts->get($device->id, collect())->keyBy('server_id');
+            $allowed = $device->deleted_at === null && $device->revoked_at === null;
+            $targets = array_unique(array_merge($allowed ? $serverIds : [], $appliedRows->keys()->all()));
+            $statuses = [];
+            foreach ($targets as $serverId) {
+                $node = $nodes->get($serverId);
+                $receipt = $appliedRows->get($serverId);
+                $enabled = $allowed && in_array((int) $serverId, array_map('intval', $serverIds), true);
+                $matches = $receipt && (bool) $receipt->desired_enabled === $enabled
+                    && (!$enabled || (int) $receipt->credential_version === $device->credential_version);
+                $status = match (true) {
+                    !$node => 'unavailable',
+                    $node->last_seen_at < $freshSince => 'pending',
+                    $matches && $receipt->status === 'applied' => 'applied',
+                    $matches && $receipt->status === 'failed' => 'failed',
+                    default => 'pending',
+                };
+                $statuses[] = [
+                    'server_id' => (int) $serverId, 'status' => $status, 'desired_enabled' => $enabled,
+                    'operation_id' => $matches ? $receipt->operation_id : null,
+                    'applied_at' => $status === 'applied' ? $receipt->applied_at : null,
+                    'error_code' => $status === 'failed' ? $receipt->error_code : null,
+                ];
+            }
+
+            $states = array_column($statuses, 'status');
+            $applied = count(array_filter($states, fn ($s) => $s === 'applied'));
+            $status = match (true) {
+                !$states || !array_diff($states, ['unavailable']) => 'unavailable',
+                $applied === count($states) => 'applied',
+                $applied > 0 => 'partial',
+                in_array('failed', $states, true) => 'failed',
+                default => 'pending',
+            };
+            $sample = $traffic->get($device->id);
+            return array_replace($device->registryData(), [
+                'node_sync_status' => $status,
+                'node_sync_confirmed' => $status === 'applied',
+                'last_seen_at' => $sample ? (int) $sample->last_traffic_at : null,
+                'upload_bytes' => $sample ? (int) $sample->upload_bytes : null,
+                'download_bytes' => $sample ? (int) $sample->download_bytes : null,
+                'measurement_status' => $sample ? 'partial' : 'unavailable',
+                'node_operations' => $includeNodes ? $statuses : null,
+            ]);
+        }, $devices);
+    }
+}
