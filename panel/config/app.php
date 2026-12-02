@@ -123,6 +123,8 @@ return [
 
     'key' => env('APP_KEY'),
 
+    'previous_keys' => array_values(array_filter(array_map('trim', explode(',', env('APP_PREVIOUS_KEYS', ''))))),
+
     'cipher' => 'AES-256-CBC',
 
     /*

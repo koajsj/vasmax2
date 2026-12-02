@@ -3,6 +3,7 @@
 namespace Plugin\AlipayF2f;
 
 use App\Services\Plugin\AbstractPlugin;
+use App\Services\PaymentService;
 use App\Contracts\PaymentInterface;
 use App\Exceptions\ApiException;
 use Illuminate\Support\Facades\Log;
@@ -74,15 +75,18 @@ class Plugin extends AbstractPlugin implements PaymentInterface
                 'data' => $gateway->getQrCodeUrl()
             ];
         } catch (\Exception $e) {
-            Log::error($e);
-            throw new ApiException($e->getMessage());
+            Log::warning('Alipay checkout failed', ['exception' => $e::class]);
+            throw new ApiException('Payment gateway request failed', 503);
         }
     }
 
     public function notify($params): array|bool
     {
-        if ($params['trade_status'] !== 'TRADE_SUCCESS')
+        if (!in_array($params['trade_status'] ?? null, ['TRADE_SUCCESS', 'TRADE_FINISHED'], true)
+            || ($params['app_id'] ?? null) !== (string) $this->getConfig('app_id')
+            || ($amount = PaymentService::minorUnits($params['total_amount'] ?? null)) === null) {
             return false;
+        }
 
         $gateway = new AlipayF2F();
         $gateway->setAppId($this->getConfig('app_id'));
@@ -92,8 +96,9 @@ class Plugin extends AbstractPlugin implements PaymentInterface
         try {
             if ($gateway->verify($params)) {
                 return [
-                    'trade_no' => $params['out_trade_no'],
-                    'callback_no' => $params['trade_no']
+                    'trade_no' => $params['out_trade_no'] ?? null,
+                    'callback_no' => $params['trade_no'] ?? null,
+                    'amount_minor' => $amount
                 ];
             } else {
                 return false;

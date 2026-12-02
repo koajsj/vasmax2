@@ -345,7 +345,7 @@ new file mode 100644
 index 0000000..75b182a
 --- /dev/null
 +++ b/app/dispatcher/vasmax_flow.go
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,238 @@
 +package dispatcher
 +
 +import (
@@ -439,7 +439,8 @@ index 0000000..75b182a
 +	if variableUDP {
 +		domain, ip = "", ""
 +	}
-+	flow, err := d.flow.Open(dispatchCtx, label, network, domain, ip, abort)
++	_, peerIP := flowDestination(session.InboundFromContext(ctx).Source.Address)
++	flow, err := d.flow.Open(dispatchCtx, label, network, domain, ip, peerIP, abort)
 +	if err != nil {
 +		abort()
 +		return nil, nil, ctx, fmt.Errorf("%w: %w", session.ErrManagedFlowAdmission, err)

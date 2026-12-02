@@ -29,7 +29,7 @@ final class VasmaXConnectionController
 
     public function poll(Request $request, SignedNodeRequest $signed): JsonResponse
     {
-        $result = $signed->execute($request, 2097152, function (VasmaXNodeCredential $credential, string $body, int $now): array {
+        return $signed->executeForJson($request, 2097152, function (VasmaXNodeCredential $credential, string $body, int $now): array {
             $server = Server::query()->findOrFail($credential->server_id);
             abort_unless(self::supports($server), 422);
             $payload = json_decode($body, true, 8);
@@ -39,7 +39,7 @@ final class VasmaXConnectionController
                 'source' => ['sometimes', Rule::in(['flowcore', 'stock'])],
                 'count' => ['required', 'integer', 'min:0', 'max:250000'],
                 'connections' => ['present', 'array', 'list', 'max:' . self::MAX_FLOW_ROWS],
-                'connections.*' => ['required', 'array:connection_id,user_id,device_id,network,core_type,destination,destination_ip,start_time,last_seen,connection_status,upload_bytes,download_bytes'],
+                'connections.*' => ['required', 'array:connection_id,user_id,device_id,network,core_type,destination,destination_ip,peer_ip,start_time,last_seen,connection_status,upload_bytes,download_bytes'],
                 'connections.*.connection_id' => ['required', self::UUID, 'distinct:strict'],
                 'connections.*.user_id' => ['required', 'integer', 'min:1', 'max:9999999999'],
                 'connections.*.device_id' => ['sometimes', 'string', self::DEVICE_ID],
@@ -47,6 +47,7 @@ final class VasmaXConnectionController
                 'connections.*.core_type' => ['sometimes', Rule::in(['xray', 'sing-box'])],
                 'connections.*.destination' => ['sometimes', 'string', 'max:253', self::DOMAIN],
                 'connections.*.destination_ip' => ['sometimes', 'ip'],
+                'connections.*.peer_ip' => ['sometimes', 'ip'],
                 'connections.*.start_time' => ['sometimes', 'integer', 'min:1'],
                 'connections.*.last_seen' => ['sometimes', 'integer', 'min:1'],
                 'connections.*.connection_status' => ['sometimes', Rule::in(['active', 'closing'])],
@@ -72,15 +73,20 @@ final class VasmaXConnectionController
                         && $flow['start_time'] <= $flow['last_seen'] && $flow['last_seen'] <= $now + 300, 422);
                 }
                 $this->assertFlowOwnership((int) $credential->server_id, $report['connections']);
+                $this->recordDevicePeers($report['connections'], $now);
             } else {
                 abort_unless(self::stockSupports($server), 422);
             }
+            $connections = array_map(static function (array $flow): array {
+                unset($flow['peer_ip']);
+                return $flow;
+            }, $report['connections']);
             DB::table(self::LIVE)->updateOrInsert(['server_id' => $credential->server_id], [
                 'key_id' => $credential->key_id,
                 'available' => $report['available'],
                 'source' => $source,
                 'connection_count' => $report['count'],
-                'connections' => json_encode($report['connections'], JSON_THROW_ON_ERROR),
+                'connections' => json_encode($connections, JSON_THROW_ON_ERROR),
                 'reported_at' => $now,
             ]);
             $jobs = DB::table(self::JOBS)->where('server_id', $credential->server_id)->where('key_id', $credential->key_id);
@@ -121,10 +127,14 @@ final class VasmaXConnectionController
             }
             return ['command' => $command];
         });
-        return $this->response($result);
     }
 
     public function nodes(): JsonResponse
+    {
+        return $this->response($this->inventory());
+    }
+
+    public function inventory(): array
     {
         $now = time();
         $live = $this->currentSnapshots();
@@ -159,15 +169,16 @@ final class VasmaXConnectionController
             $activeDevices += VasmaXDevice::query()->whereIn('id', $ids)
                 ->whereNull('revoked_at')->whereNull('deleted_at')->count();
         }
-        return $this->response(['items' => $nodes, 'metrics' => [
+        return ['items' => $nodes, 'metrics' => [
             'registered_devices' => $registered,
             'online_connections' => $complete ? $covered->sum('count') : null,
             'online_users' => $complete ? count($observedUsers) : null,
             'online_devices' => $complete ? $activeDevices : null,
             'observed_connections' => $covered->isEmpty() ? null : $covered->sum('count'),
             'observed_devices' => $covered->isEmpty() ? null : $activeDevices,
+            'observed_users' => $covered->isEmpty() ? null : count($observedUsers),
             'covered_nodes' => $covered->count(), 'total_nodes' => $nodes->count(),
-        ]]);
+        ]];
     }
 
     public function connections(Request $request, int $id): JsonResponse
@@ -183,6 +194,54 @@ final class VasmaXConnectionController
             'count' => $selector === [] ? (int) $snapshot->connection_count : count($items),
             'reported_at' => (int) $snapshot->reported_at,
             'source' => $snapshot->source,
+        ]);
+    }
+
+    public function ownSummary(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $now = time();
+        $nodes = Server::query()
+            ->where(function ($query) use ($user): void {
+                $query->whereIn('id', DB::table('v2_vasmax_node_authorized_users')
+                    ->select('server_id')->where('user_id', $user->id));
+                if ($user->group_id !== null) {
+                    $query->orWhereJsonContains('group_ids', (string) $user->group_id)
+                        ->orWhereJsonContains('group_ids', (int) $user->group_id);
+                }
+            })
+            ->get(['id', 'type', 'protocol_settings'])
+            ->filter(fn (Server $node) => AccountPolicy::permits($user, $node));
+        $snapshots = $this->currentSnapshots($nodes->modelKeys());
+        $devices = [];
+        $count = $covered = 0;
+
+        foreach ($nodes as $node) {
+            $snapshot = $snapshots->get($node->id);
+            if (!self::supports($node) || !$this->isReady($snapshot, $now)
+                || $snapshot->source !== 'flowcore') {
+                continue;
+            }
+            $covered++;
+            foreach ($this->matchingRows($snapshot, ['user_id' => $user->id]) as $flow) {
+                $count++;
+                if (isset($flow['device_id'])) {
+                    $devices[$flow['device_id']] = true;
+                }
+            }
+        }
+
+        $onlineDevices = 0;
+        foreach (array_chunk(array_keys($devices), 500) as $ids) {
+            $onlineDevices += VasmaXDevice::query()->where('user_id', $user->id)->whereIn('id', $ids)
+                ->whereNull('revoked_at')->whereNull('deleted_at')->count();
+        }
+
+        return $this->response([
+            'observed_devices' => $covered ? $onlineDevices : null,
+            'observed_connections' => $covered ? $count : null,
+            'covered_nodes' => $covered,
+            'total_nodes' => $nodes->count(),
         ]);
     }
 
@@ -329,17 +388,55 @@ final class VasmaXConnectionController
         return in_array(AccountPolicy::protocol($server), ['hysteria2', 'tuic', 'anytls', 'socks'], true);
     }
 
-    private function currentSnapshots(): Collection
+    private function currentSnapshots(?array $serverIds = null): Collection
     {
         return DB::table(self::LIVE . ' as live')
             ->join('v2_vasmax_node_credentials as credentials', function ($join): void {
                 $join->on('credentials.server_id', '=', 'live.server_id')->on('credentials.key_id', '=', 'live.key_id');
-            })->whereNull('credentials.revoked_at')->get(['live.*'])->keyBy('server_id');
+            })->whereNull('credentials.revoked_at')
+            ->when($serverIds !== null, fn ($query) => $query->whereIn('live.server_id', $serverIds))
+            ->get(['live.*'])->keyBy('server_id');
     }
 
     private function rows(object $snapshot): array
     {
         return json_decode($snapshot->connections, true, 8, JSON_THROW_ON_ERROR);
+    }
+
+    private function recordDevicePeers(array $flows, int $now): void
+    {
+        $peers = [];
+        foreach ($flows as $flow) {
+            if (!isset($flow['device_id'], $flow['peer_ip']) || $flow['last_seen'] <= $now - 86400) {
+                continue;
+            }
+            $id = $flow['device_id'];
+            $observed = min($now, (int) $flow['last_seen']);
+            if (isset($peers[$id]) && $peers[$id]['observed_at'] >= $observed) {
+                continue;
+            }
+            $peers[$id] = ['device_id' => $id, 'user_id' => (int) $flow['user_id'],
+                'peer_ip' => $flow['peer_ip'], 'observed_at' => $observed];
+        }
+        ksort($peers);
+        foreach (array_chunk($peers, 500, true) as $batch) {
+            $current = DB::table('v2_vasmax_device_peer')->whereIn('device_id', array_keys($batch))
+                ->get(['device_id', 'peer_ip', 'observed_at'])->keyBy('device_id');
+            $new = array_diff_key($batch, $current->all());
+            if ($new !== []) {
+                DB::table('v2_vasmax_device_peer')->insertOrIgnore(array_values($new));
+            }
+            foreach ($batch as $id => $row) {
+                $previous = $current->get($id);
+                if ($previous && ($previous->observed_at >= $row['observed_at']
+                    || ($previous->peer_ip === $row['peer_ip'] && $previous->observed_at >= $row['observed_at'] - 60))) {
+                    continue;
+                }
+                DB::table('v2_vasmax_device_peer')->where('device_id', $id)
+                    ->where('observed_at', '<', $row['observed_at'])
+                    ->update(['peer_ip' => $row['peer_ip'], 'observed_at' => $row['observed_at']]);
+            }
+        }
     }
 
     private function assertFlowOwnership(int $serverId, array $flows): void

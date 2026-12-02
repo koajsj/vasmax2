@@ -9,7 +9,7 @@ use Illuminate\Contracts\Cache\Repository;
 
 class Setting
 {
-    const CACHE_KEY = 'admin_settings';
+    const CACHE_KEY = 'admin_settings_v2';
 
     private Repository $cache;
     private ?array $loadedSettings = null; // 请求内缓存
@@ -108,14 +108,16 @@ class Setting
         try {
             $settings = $this->cache->rememberForever(self::CACHE_KEY, function (): array {
                 return array_change_key_case(
-                    SettingModel::pluck('value', 'name')->toArray(),
+                    SettingModel::query()->toBase()->pluck('value', 'name')->toArray(),
                     CASE_LOWER
                 );
             });
             
             // 处理JSON格式的值
             foreach ($settings as $key => $value) {
-                if (is_string($value)) {
+                if (is_string($value) && in_array($key, SettingModel::SECRET_NAMES, true)) {
+                    $settings[$key] = SettingModel::openSecret($value);
+                } elseif (is_string($value)) {
                     $decoded = json_decode($value, true);
                     if (json_last_error() === JSON_ERROR_NONE) {
                         $settings[$key] = $decoded;
@@ -124,6 +126,8 @@ class Setting
             }
             
             $this->loadedSettings = $settings;
+        } catch (\Illuminate\Contracts\Encryption\DecryptException $error) {
+            throw $error;
         } catch (\Throwable) {
             $this->loadedSettings = [];
         }

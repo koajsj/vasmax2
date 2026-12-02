@@ -360,3 +360,27 @@ details summary {
 .device-choice small {
     color: #71827a;
 }
+
+.security + .security {
+    margin-top: 24px;
+}
+
+.security-events {
+    list-style: none;
+    margin: 12px 0;
+    padding: 0;
+}
+
+.security-events li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid #edf1ef;
+}
+
+.format code {
+    display: block;
+    overflow-wrap: anywhere;
+    color: #52665e;
+}

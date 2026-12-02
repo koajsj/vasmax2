@@ -30,10 +30,14 @@ class CommController extends Controller
 
     public function getStripePublicKey(Request $request)
     {
-        $payment = Payment::where('id', $request->input('id'))
+        $data = $request->validate(['id' => ['required', 'integer', 'min:1']]);
+        $payment = Payment::where('id', $data['id'])
             ->where('payment', 'StripeCredit')
             ->first();
-        if (!$payment) throw new ApiException('payment is not found');
-        return $this->success($payment->config['stripe_pk_live']);
+        $key = $payment?->config['stripe_pk_live'] ?? null;
+        if (!is_string($key) || !preg_match('/\Apk_(?:live|test)_[A-Za-z0-9]{8,200}\z/', $key)) {
+            throw new ApiException('payment is not found', 404);
+        }
+        return $this->success($key)->header('Cache-Control', 'no-store');
     }
 }

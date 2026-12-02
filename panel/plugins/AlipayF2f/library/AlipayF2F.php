@@ -23,21 +23,25 @@ class AlipayF2F
         if (is_string($data)) {
             parse_str($data, $data);
         }
-        $sign = $data['sign'];
-        unset($data['sign']);
-        unset($data['sign_type']);
-        ksort($data);
-        $data = $this->buildQuery($data);
-        $res = "-----BEGIN PUBLIC KEY-----\n" .
-            wordwrap($this->alipayPublicKey, 64, "\n", true) .
-            "\n-----END PUBLIC KEY-----";
-        if ("RSA2" == $this->signType) {
-            $result = (openssl_verify($data, base64_decode($sign), $res, OPENSSL_ALGO_SHA256) === 1);
-        } else {
-            $result = (openssl_verify($data, base64_decode($sign), $res) === 1);
+        $sign = $data['sign'] ?? null;
+        if (!is_string($sign) || ($signature = base64_decode($sign, true)) === false) {
+            return false;
         }
-        openssl_free_key(openssl_get_publickey($res));
-        return $result;
+        unset($data['sign'], $data['sign_type']);
+        foreach ($data as $value) {
+            if (!is_scalar($value)) {
+                return false;
+            }
+        }
+
+        $key = trim((string) $this->alipayPublicKey);
+        if (!str_starts_with($key, '-----BEGIN ')) {
+            $key = "-----BEGIN PUBLIC KEY-----\n" . chunk_split(preg_replace('/\s+/', '', $key), 64, "\n")
+                . "-----END PUBLIC KEY-----";
+        }
+        $publicKey = openssl_pkey_get_public($key);
+        return $publicKey !== false
+            && openssl_verify($this->buildQuery($data), $signature, $publicKey, OPENSSL_ALGO_SHA256) === 1;
     }
 
     public function setBizContent($bizContent = [])
@@ -72,7 +76,8 @@ class AlipayF2F
 
     public function send()
     {
-        $response = Http::get('https://openapi.alipay.com/gateway.do', $this->buildParam())->json();
+        $response = Http::withoutRedirecting()->connectTimeout(5)->timeout(15)
+            ->get('https://openapi.alipay.com/gateway.do', $this->buildParam())->json();
         $resKey = str_replace('.', '_', $this->method) . '_response';
         if (!isset($response[$resKey]))
             throw new \Exception('从支付宝请求失败');
@@ -102,7 +107,7 @@ class AlipayF2F
             'method' => $this->method,
             'charset' => 'UTF-8',
             'sign_type' => $this->signType,
-            'timestamp' => date('Y-m-d H:m:s'),
+            'timestamp' => date('Y-m-d H:i:s'),
             'biz_content' => $this->bizContent,
             'version' => '1.0',
             '_input_charset' => 'UTF-8'
@@ -133,37 +138,20 @@ class AlipayF2F
 
     private function buildSign(string $signData): string
     {
-        $privateKey = $this->privateKey;
-        $p_key = array();
-        //如果私钥是 1行
-        if (!stripos($privateKey, "\n")) {
-            $i = 0;
-            while ($key_str = substr($privateKey, $i * 64, 64)) {
-                $p_key[] = $key_str;
-                $i++;
+        $key = trim((string) $this->privateKey);
+        $privateKey = openssl_pkey_get_private($key);
+        if ($privateKey === false && !str_starts_with($key, '-----BEGIN ')) {
+            $wrapped = chunk_split(preg_replace('/\s+/', '', $key), 64, "\n");
+            foreach (['PRIVATE KEY', 'RSA PRIVATE KEY'] as $label) {
+                $privateKey = openssl_pkey_get_private("-----BEGIN {$label}-----\n{$wrapped}-----END {$label}-----");
+                if ($privateKey !== false) {
+                    break;
+                }
             }
         }
-        $privateKey = "-----BEGIN RSA PRIVATE KEY-----\n" . implode("\n", $p_key);
-        $privateKey = $privateKey . "\n-----END RSA PRIVATE KEY-----";
-
-        //私钥
-        $privateId = openssl_pkey_get_private($privateKey, '');
-
-        // 签名
-        $signature = '';
-
-        if ("RSA2" == $this->signType) {
-
-            openssl_sign($signData, $signature, $privateId, OPENSSL_ALGO_SHA256);
-        } else {
-
-            openssl_sign($signData, $signature, $privateId, OPENSSL_ALGO_SHA1);
+        if ($privateKey === false || !openssl_sign($signData, $signature, $privateKey, OPENSSL_ALGO_SHA256)) {
+            throw new \RuntimeException('Payment signing key is invalid');
         }
-
-        openssl_free_key($privateId);
-
-        //加密后的内容通常含有特殊字符，需要编码转换下
-        $signature = base64_encode($signature);
-        return $signature;
+        return base64_encode($signature);
     }
 }

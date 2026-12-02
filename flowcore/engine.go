@@ -128,6 +128,7 @@ type connectionInfo struct {
 	Network          string `json:"network"`
 	Destination      string `json:"destination,omitempty"`
 	DestinationIP    string `json:"destination_ip,omitempty"`
+	PeerIP           string `json:"peer_ip,omitempty"`
 	StartTime        int64  `json:"start_time"`
 	LastSeen         int64  `json:"last_seen"`
 	ConnectionStatus string `json:"connection_status"`
@@ -215,7 +216,7 @@ func (e *Engine) authorized(f *Flow, now time.Time) (*accountState, *deviceState
 	}
 	if account.config.GrantBytes > 0 {
 		grant := e.journal.grants[account.config.GrantID]
-		if grant.Sealed || grant.Day != now.Unix()/86400 || grant.UserID != f.info.UserID {
+		if grant.Sealed || grant.Day < e.journal.grantDayFloor || grant.Day != now.Unix()/86400 || grant.UserID != f.info.UserID {
 			return nil, nil, ErrBudget
 		}
 	}
@@ -241,7 +242,7 @@ func (e *Engine) room() bool {
 // Open admits an authenticated upstream flow and records its start durably.
 // The abort callback must close the core's actual connection handles and must
 // be safe to invoke concurrently with the upstream's own cleanup.
-func (e *Engine) Open(ctx context.Context, label, network, domain, destinationIP string, abort func()) (*Flow, error) {
+func (e *Engine) Open(ctx context.Context, label, network, domain, destinationIP, peerIP string, abort func()) (*Flow, error) {
 	parts := labelPattern.FindStringSubmatch(label)
 	if parts == nil || abort == nil || (network != "tcp" && network != "udp") {
 		return nil, ErrDenied
@@ -251,13 +252,16 @@ func (e *Engine) Open(ctx context.Context, label, network, domain, destinationIP
 		return nil, ErrDenied
 	}
 	call, cancel := context.WithCancel(ctx)
+	if parts[2] == "" {
+		peerIP = ""
+	}
 	now := time.Now()
 	f := &Flow{
 		engine: e, ctx: call, cancel: cancel, abort: abort, done: make(chan struct{}),
 		credentialTag: parts[3],
 		info: connectionInfo{
 			ID: randomID(), UserID: uid, DeviceID: parts[2], CoreType: e.coreType, Network: network,
-			Destination: cleanDomain(domain), DestinationIP: cleanIP(destinationIP),
+			Destination: cleanDomain(domain), DestinationIP: cleanIP(destinationIP), PeerIP: cleanIP(peerIP),
 			StartTime: now.Unix(), LastSeen: now.Unix(), ConnectionStatus: "active",
 		},
 	}
@@ -418,6 +422,7 @@ func (f *Flow) transfer(ctx context.Context, upload bool, requested int, domain,
 		f.pending--
 		entry := intent.Entry
 		if n < 0 || n > requested {
+			n = 0
 			entry.Kind = "uncertain"
 			err = errors.New("core writer reported an invalid length")
 		} else {

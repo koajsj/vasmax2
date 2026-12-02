@@ -37,6 +37,7 @@ class AuthController extends Controller
      */
     public function loginWithMailLink(Request $request)
     {
+        abort_if(app()->environment('production') && !$request->isSecure(), 403, 'HTTPS required');
         $params = $request->validate([
             'email' => 'required|email:strict',
             'redirect' => 'nullable|string|max:120'
@@ -68,6 +69,7 @@ class AuthController extends Controller
      */
     public function login(AuthLogin $request)
     {
+        abort_if(app()->environment('production') && !$request->isSecure(), 403, 'HTTPS required');
         [$success, $result] = $this->loginService->login(
             $request->input('username') ?? $request->input('email'),
             $request->input('password'),
@@ -106,6 +108,7 @@ class AuthController extends Controller
      */
     public function token2Login(Request $request)
     {
+        abort_if(app()->environment('production') && !$request->isSecure(), 403, 'HTTPS required');
         $data = $request->validate([
             'token' => ['nullable', 'string', 'max:64', 'regex:/^[A-Za-z0-9-]+$/D'],
             'verify' => ['nullable', 'string', 'max:64', 'regex:/^[A-Za-z0-9-]+$/D'],
@@ -131,6 +134,7 @@ class AuthController extends Controller
      */
     public function getQuickLoginUrl(Request $request)
     {
+        abort_if(app()->environment('production') && !$request->isSecure(), 403, 'HTTPS required');
         $request->validate(['redirect' => 'nullable|string|max:120']);
         $authorization = $request->header('authorization') ?? $request->input('auth_data');
 
@@ -157,6 +161,7 @@ class AuthController extends Controller
      */
     public function forget(AuthForget $request)
     {
+        abort_if(app()->environment('production') && !$request->isSecure(), 403, 'HTTPS required');
         [$success, $result] = $this->loginService->resetPassword(
             $request->input('email'),
             $request->input('email_code'),

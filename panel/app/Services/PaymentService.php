@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Contracts\PaymentInterface;
 use App\Exceptions\ApiException;
 use App\Models\Payment;
 use App\Services\Plugin\PluginManager;
@@ -9,85 +10,88 @@ use App\Services\Plugin\HookManager;
 
 class PaymentService
 {
-    public $method;
-    protected $config;
-    protected $payment;
-    protected $pluginManager;
-    protected $class;
+    private array $config = [];
+    private PaymentInterface $payment;
 
-    public function __construct($method, $id = NULL, $uuid = NULL)
+    public function __construct(private string $method, ?int $id = null, ?string $uuid = null)
     {
-        $this->method = $method;
-        $this->pluginManager = app(PluginManager::class);
-
         if ($method === 'temp') {
             return;
         }
 
-        if ($id) {
-            $paymentModel = Payment::find($id);
-            if (!$paymentModel) {
-                throw new ApiException('payment not found');
+        if ($id !== null || $uuid !== null) {
+            $model = Payment::query()->where('payment', $method)
+                ->when($id !== null, fn ($query) => $query->whereKey($id))
+                ->when($uuid !== null, fn ($query) => $query->where('uuid', $uuid))->first();
+            if (!$model || $model->payment !== $method) {
+                throw new ApiException('payment not found', 404);
             }
-            $payment = $paymentModel->toArray();
-        }
-        if ($uuid) {
-            $paymentModel = Payment::where('uuid', $uuid)->first();
-            if (!$paymentModel) {
-                throw new ApiException('payment not found');
-            }
-            $payment = $paymentModel->toArray();
+            $this->config = array_replace($model->config, [
+                'enable' => $model->enable,
+                'id' => $model->id,
+                'uuid' => $model->uuid,
+                'notify_domain' => $model->notify_domain ?? '',
+            ]);
         }
 
-        $this->config = [];
-        if (isset($payment)) {
-            $this->config = is_string($payment['config']) ? json_decode($payment['config'], true) : $payment['config'];
-            $this->config['enable'] = $payment['enable'];
-            $this->config['id'] = $payment['id'];
-            $this->config['uuid'] = $payment['uuid'];
-            $this->config['notify_domain'] = $payment['notify_domain'] ?? '';
-        }
-
-        $paymentMethods = $this->getAvailablePaymentMethods();
-        if (isset($paymentMethods[$this->method])) {
-            $pluginCode = $paymentMethods[$this->method]['plugin_code'];
-            $paymentPlugins = $this->pluginManager->getEnabledPaymentPlugins();
-            foreach ($paymentPlugins as $plugin) {
-                if ($plugin->getPluginCode() === $pluginCode) {
-                    $plugin->setConfig($this->config);
-                    $this->payment = $plugin;
-                    return;
-                }
+        $pluginCode = $this->getAvailablePaymentMethods()[$method]['plugin_code'] ?? null;
+        foreach (app(PluginManager::class)->getEnabledPaymentPlugins() as $plugin) {
+            if ($plugin instanceof PaymentInterface && $plugin->getPluginCode() === $pluginCode) {
+                $this->payment = clone $plugin;
+                $this->payment->setConfig($this->config);
+                return;
             }
         }
-
-        $this->payment = new $this->class($this->config);
+        throw new ApiException('Payment method is not available', 422);
     }
 
-    public function notify($params)
+    public function notify(array $params): mixed
     {
-        if (!$this->config['enable'])
-            throw new ApiException('gate is not enable');
+        // Disabled channels cannot start checkouts. Existing orders may still settle.
         return $this->payment->notify($params);
     }
 
     public function pay($order)
     {
-        // custom notify domain name
-        $notifyUrl = url("/api/v1/guest/payment/notify/{$this->method}/{$this->config['uuid']}");
-        if ($this->config['notify_domain']) {
-            $parseUrl = parse_url($notifyUrl);
-            $notifyUrl = $this->config['notify_domain'] . $parseUrl['path'];
+        if (!($this->config['enable'] ?? false)) {
+            throw new ApiException('Payment method is not available', 409);
+        }
+        $notifyUrl = self::callbackUrl($this->method, $this->config['uuid'], $this->config['notify_domain']);
+        $baseUrl = rtrim((string) admin_setting('app_url', config('app.url')), '/');
+        if (!self::isHttpOrigin($baseUrl, allowPath: true)) {
+            throw new ApiException('Payment return URL is not configured safely', 422);
         }
 
-        return $this->payment->pay([
+        $result = $this->payment->pay([
             'notify_url' => $notifyUrl,
-            'return_url' => source_base_url('/#/order/' . $order['trade_no']),
+            'return_url' => $baseUrl . '/#/order/' . rawurlencode($order['trade_no']),
             'trade_no' => $order['trade_no'],
             'total_amount' => $order['total_amount'],
             'user_id' => $order['user_id'],
             'stripe_token' => $order['stripe_token']
         ]);
+        if (($result['type'] ?? null) === 1 && (!is_string($result['data'] ?? null)
+            || !$this->isSafeRedirect($result['data']))) {
+            throw new ApiException('Payment redirect URL was invalid', 503);
+        }
+        return $result;
+    }
+
+    private function isSafeRedirect(string $url): bool
+    {
+        $parts = parse_url($url);
+        return $parts && isset($parts['host']) && !isset($parts['user']) && !isset($parts['pass'])
+            && in_array(strtolower($parts['scheme'] ?? ''), app()->environment('production') ? ['https'] : ['http', 'https'], true);
+    }
+
+    public static function minorUnits(mixed $amount): ?int
+    {
+        if ((!is_string($amount) && !is_int($amount) && !is_float($amount))
+            || !preg_match('/\A([0-9]{1,10})(?:\.([0-9]{1,2})0*)?\z/', (string) $amount, $parts)) {
+            return null;
+        }
+        $value = (int) $parts[1] * 100 + (int) str_pad($parts[2] ?? '', 2, '0');
+        return $value > 0 ? $value : null;
     }
 
     public function form()
@@ -100,11 +104,32 @@ class PaymentService
                 'label' => $field['label'] ?? '',
                 'placeholder' => $field['placeholder'] ?? '',
                 'description' => $field['description'] ?? '',
-                'value' => $this->config[$key] ?? $field['default'] ?? '',
+                'value' => null,
+                'configured' => array_key_exists($key, $this->config) && $this->config[$key] !== '' && $this->config[$key] !== null,
+                'required' => (bool) ($field['required'] ?? false),
                 'options' => $field['select_options'] ?? $field['options'] ?? []
             ];
         }
         return $result;
+    }
+
+    public static function callbackUrl(string $method, string $uuid, ?string $origin): string
+    {
+        $origin = rtrim((string) ($origin ?: admin_setting('app_url', config('app.url'))), '/');
+        if (!self::isHttpOrigin($origin, allowPath: true)) {
+            throw new ApiException('Payment callback URL is not configured safely', 422);
+        }
+        return $origin . '/api/v1/guest/payment/notify/' . rawurlencode($method) . '/' . rawurlencode($uuid);
+    }
+
+    public static function isHttpOrigin(string $url, bool $allowPath = false): bool
+    {
+        $parsed = parse_url($url);
+        return $parsed && isset($parsed['host'])
+            && in_array(strtolower($parsed['scheme'] ?? ''), app()->environment('production') ? ['https'] : ['http', 'https'], true)
+            && !isset($parsed['user']) && !isset($parsed['pass'])
+            && !isset($parsed['query']) && !isset($parsed['fragment'])
+            && ($allowPath || ($parsed['path'] ?? '') === '');
     }
 
     /**
@@ -129,7 +154,13 @@ class PaymentService
 
         $instance = new self('temp');
         $methods = $instance->getAvailablePaymentMethods();
-
-        return array_keys($methods);
+        $activeCodes = [];
+        foreach ($pluginManager->getEnabledPaymentPlugins() as $plugin) {
+            if ($plugin instanceof PaymentInterface) {
+                $activeCodes[$plugin->getPluginCode()] = true;
+            }
+        }
+        return array_keys(array_filter($methods, fn ($details, $method): bool =>
+            is_string($method) && $method !== 'temp' && isset($activeCodes[$details['plugin_code'] ?? '']), ARRAY_FILTER_USE_BOTH));
     }
 }

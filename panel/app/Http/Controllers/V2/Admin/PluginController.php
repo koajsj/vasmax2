@@ -3,331 +3,186 @@
 namespace App\Http\Controllers\V2\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Order;
+use App\Models\Payment;
 use App\Models\Plugin;
-use App\Services\Plugin\PluginManager;
+use App\Services\Auth\AdminAccess;
+use App\Services\PaymentService;
 use App\Services\Plugin\PluginConfigService;
+use App\Services\Plugin\PluginManager;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\File;
-use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class PluginController extends Controller
 {
-    protected PluginManager $pluginManager;
-    protected PluginConfigService $configService;
+    private const TYPES = [Plugin::TYPE_FEATURE, Plugin::TYPE_PAYMENT];
 
     public function __construct(
-        PluginManager $pluginManager,
-        PluginConfigService $configService
+        protected readonly PluginManager $pluginManager,
+        protected readonly PluginConfigService $configService,
     ) {
-        $this->pluginManager = $pluginManager;
-        $this->configService = $configService;
     }
 
-    /**
-     * 获取所有插件类型
-     */
-    public function types()
+    public function types(): JsonResponse
     {
-        return response()->json([
-            'data' => [
-                [
-                    'value' => Plugin::TYPE_FEATURE,
-                    'label' => '功能',
-                    'description' => '提供功能扩展的插件，如Telegram登录、邮件通知等',
-                    'icon' => '🔧'
-                ],
-                [
-                    'value' => Plugin::TYPE_PAYMENT,
-                    'label' => '支付方式',
-                    'description' => '提供支付接口的插件，如支付宝、微信支付等',
-                    'icon' => '💳'
-                ]
-            ]
+        return $this->success([
+            ['value' => Plugin::TYPE_FEATURE, 'label' => '功能'],
+            ['value' => Plugin::TYPE_PAYMENT, 'label' => '支付方式'],
         ]);
     }
 
-    /**
-     * 获取插件列表
-     */
-    public function index(Request $request)
+    public function index(Request $request): JsonResponse
     {
-        $type = $request->query('type');
-
-        $installedPlugins = Plugin::when($type, function ($query) use ($type) {
-            return $query->byType($type);
-        })
-            ->get()
-            ->keyBy('code')
-            ->toArray();
-
-        $pluginPath = base_path('plugins');
+        $data = $request->validate(['type' => ['nullable', Rule::in(self::TYPES)]]);
+        $installed = Plugin::query()->get(['code', 'name', 'version', 'type', 'is_enabled'])->keyBy('code');
+        $manifests = $this->pluginManager->deployedManifests();
+        $codes = array_unique(array_merge(array_keys($manifests), $installed->keys()->all()));
+        sort($codes);
         $plugins = [];
 
-        if (File::exists($pluginPath)) {
-            $directories = File::directories($pluginPath);
-            foreach ($directories as $directory) {
-                $pluginName = basename($directory);
-                $configFile = $directory . '/config.json';
-                if (File::exists($configFile)) {
-                    $config = json_decode(File::get($configFile), true);
-                    $code = $config['code'];
-                    $pluginType = $config['type'] ?? Plugin::TYPE_FEATURE;
-
-                    // 如果指定了类型，过滤插件
-                    if ($type && $pluginType !== $type) {
-                        continue;
-                    }
-
-                    $installed = isset($installedPlugins[$code]);
-                    $pluginConfig = $installed ? $this->configService->getConfig($code) : ($config['config'] ?? []);
-                    $readmeFile = collect(['README.md', 'readme.md'])
-                        ->map(fn($f) => $directory . '/' . $f)
-                        ->first(fn($path) => File::exists($path));
-                    $readmeContent = $readmeFile ? File::get($readmeFile) : '';
-                    $needUpgrade = false;
-                    if ($installed) {
-                        $installedVersion = $installedPlugins[$code]['version'] ?? null;
-                        $localVersion = $config['version'] ?? null;
-                        if ($installedVersion && $localVersion && version_compare($localVersion, $installedVersion, '>')) {
-                            $needUpgrade = true;
-                        }
-                    }
-                    $plugins[] = [
-                        'code' => $config['code'],
-                        'name' => $config['name'],
-                        'version' => $config['version'],
-                        'description' => $config['description'],
-                        'author' => $config['author'],
-                        'type' => $pluginType,
-                        'is_installed' => $installed,
-                        'is_enabled' => $installed ? $installedPlugins[$code]['is_enabled'] : false,
-                        'is_protected' => in_array($code, Plugin::PROTECTED_PLUGINS),
-                        'can_be_deleted' => !in_array($code, Plugin::PROTECTED_PLUGINS),
-                        'config' => $pluginConfig,
-                        'readme' => $readmeContent,
-                        'need_upgrade' => $needUpgrade,
-                    ];
-                }
+        foreach ($codes as $code) {
+            $record = $installed->get($code);
+            $manifest = $manifests[$code] ?? null;
+            $type = $manifest['type'] ?? $record?->type ?? Plugin::TYPE_FEATURE;
+            if (isset($data['type']) && $type !== $data['type']) {
+                continue;
             }
+            $installedVersion = $record?->version;
+            $version = $manifest['version'] ?? $installedVersion;
+            $plugins[] = [
+                'code' => $code,
+                'name' => $manifest['name'] ?? $record?->name ?? $code,
+                'version' => $version,
+                'installed_version' => $installedVersion,
+                'description' => $manifest['description'] ?? '',
+                'author' => $manifest['author'] ?? '',
+                'type' => $type,
+                'is_installed' => $record !== null,
+                'is_enabled' => (bool) $record?->is_enabled,
+                'is_protected' => in_array($code, Plugin::PROTECTED_PLUGINS, true),
+                'can_be_deleted' => false,
+                'can_manage' => $manifest !== null,
+                'need_upgrade' => $manifest && $installedVersion && version_compare($version, $installedVersion, '>'),
+                'dependencies' => $manifest ? $this->pluginManager->dependencies($manifest) : [],
+            ] + ($manifest
+                ? $this->pluginManager->runtimeStatus($code, $record !== null, (bool) $record?->is_enabled)
+                : ['runtime_status' => 'unavailable', 'runtime_error' => 'MANIFEST_UNAVAILABLE']);
         }
 
-        return response()->json([
-            'data' => $plugins
-        ]);
+        return $this->privateResponse($plugins);
     }
 
-    /**
-     * 安装插件
-     */
-    public function install(Request $request)
+    public function install(Request $request): JsonResponse
     {
-        $request->validate([
-            'code' => 'required|string'
-        ]);
+        return $this->lifecycle($request, 'install');
+    }
 
+    public function upgrade(Request $request): JsonResponse
+    {
+        return $this->lifecycle($request, 'update');
+    }
+
+    public function uninstall(Request $request): JsonResponse
+    {
+        return $this->lifecycle($request, 'uninstall');
+    }
+
+    public function enable(Request $request): JsonResponse
+    {
+        return $this->lifecycle($request, 'enable');
+    }
+
+    public function disable(Request $request): JsonResponse
+    {
+        return $this->lifecycle($request, 'disable');
+    }
+
+    public function getConfig(Request $request): JsonResponse
+    {
+        $code = $this->code($request);
+        abort_unless(Plugin::where('code', $code)->exists() && $this->pluginManager->manifest($code), 404);
         try {
-            $this->pluginManager->install($request->input('code'));
-            return response()->json([
-                'message' => '插件安装成功'
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => '插件安装失败：' . $e->getMessage()
-            ], 400);
+            return $this->privateResponse($this->configService->getConfig($code));
+        } catch (\Throwable $error) {
+            Log::warning('Plugin configuration read failed', ['code' => $code, 'exception' => $error::class]);
+            return $this->fail([409, '无法读取已部署插件的配置。'])->header('Cache-Control', 'no-store');
         }
     }
 
-    /**
-     * 卸载插件
-     */
-    public function uninstall(Request $request)
+    public function updateConfig(Request $request): JsonResponse
     {
-        $request->validate([
-            'code' => 'required|string'
-        ]);
+        $code = $this->code($request);
+        abort_if(strlen($request->getContent()) > 262144, 413);
+        $data = $request->validate(['config' => ['required', 'array', 'max:100']]);
+        abort_unless($this->pluginManager->manifest($code), 404);
+        return $this->privateResponse($this->configService->updateConfig($code, $data['config']));
+    }
 
-        $code = $request->input('code');
-        $plugin = Plugin::where('code', $code)->first();
-        if ($plugin && $plugin->is_enabled) {
-            return response()->json([
-                'message' => '请先禁用插件后再卸载'
-            ], 400);
+    public function upload(): JsonResponse
+    {
+        return $this->fail([403, '插件代码须由运维部署。'])->header('Cache-Control', 'no-store');
+    }
+
+    public function delete(): JsonResponse
+    {
+        return $this->fail([403, '插件文件须由运维移除。'])->header('Cache-Control', 'no-store');
+    }
+
+    private function lifecycle(Request $request, string $operation): JsonResponse
+    {
+        $code = $this->code($request);
+        $lock = Cache::lock('vasmax-plugin-lifecycle:' . $code, 300);
+        if (!$lock->get()) {
+            return $this->fail([409, '该插件正在处理其他操作。']);
         }
-
         try {
-            $this->pluginManager->uninstall($code);
-            return response()->json([
-                'message' => '插件卸载成功'
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => '插件卸载失败：' . $e->getMessage()
-            ], 400);
+            if ($operation === 'uninstall') {
+                abort_if(in_array($code, Plugin::PROTECTED_PLUGINS, true), 403, '系统预置插件无法卸载。');
+                abort_if(Plugin::where('code', $code)->where('is_enabled', true)->exists(), 409, '请先停用插件。');
+            }
+            if (in_array($operation, ['disable', 'uninstall'], true)) {
+                $this->assertNoEnabledChannelsOrOrders($code);
+            }
+
+            $this->pluginManager->{$operation}($code);
+            return $this->privateResponse(true);
+        } catch (HttpExceptionInterface $error) {
+            throw $error;
+        } catch (\Throwable $error) {
+            Log::warning('Plugin lifecycle operation failed', ['code' => $code, 'operation' => $operation, 'exception' => $error::class]);
+            return $this->fail([409, '插件操作失败，请核对部署文件、版本和依赖。'])->header('Cache-Control', 'no-store');
+        } finally {
+            $lock->release();
         }
     }
 
-    /**
-     * 升级插件
-     */
-    public function upgrade(Request $request)
+    private function assertNoEnabledChannelsOrOrders(string $code): void
     {
-        $request->validate([
-            'code' => 'required|string',
-        ]);
-        try {
-            $this->pluginManager->update($request->input('code'));
-            return response()->json([
-                'message' => '插件升级成功'
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => '插件升级失败：' . $e->getMessage()
-            ], 400);
-        }
+        $methods = (new PaymentService('temp'))->getAvailablePaymentMethods();
+        $keys = array_keys(array_filter($methods, fn ($value) => ($value['plugin_code'] ?? null) === $code));
+        $keys[] = $code;
+        $channels = Payment::whereIn('payment', $keys);
+
+        abort_if((clone $channels)->where('enable', true)->exists(), 409, '请先停用此插件使用的支付渠道。');
+        abort_if(Order::whereIn('payment_id', $channels->select('id'))
+            ->whereIn('status', [Order::STATUS_PENDING, Order::STATUS_PROCESSING])->exists(), 409,
+            '此插件仍有关联的待处理订单。');
     }
 
-    /**
-     * 启用插件
-     */
-    public function enable(Request $request)
+    private function code(Request $request): string
     {
-        $request->validate([
-            'code' => 'required|string'
-        ]);
-
-        try {
-            $this->pluginManager->enable($request->input('code'));
-            return response()->json([
-                'message' => '插件启用成功'
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => '插件启用失败：' . $e->getMessage()
-            ], 400);
-        }
+        abort_unless(AdminAccess::isFull($request->user()), 403);
+        return $request->validate([
+            'code' => ['required', 'string', 'max:64', 'regex:/\A[a-z][a-z0-9]*(?:_[a-z0-9]+)*\z/'],
+        ])['code'];
     }
 
-    /**
-     * 禁用插件
-     */
-    public function disable(Request $request)
+    private function privateResponse(mixed $data): JsonResponse
     {
-        $request->validate([
-            'code' => 'required|string'
-        ]);
-
-        $this->pluginManager->disable($request->input('code'));
-        return response()->json([
-            'message' => '插件禁用成功'
-        ]);
-
-    }
-
-    /**
-     * 获取插件配置
-     */
-    public function getConfig(Request $request)
-    {
-        $request->validate([
-            'code' => 'required|string'
-        ]);
-
-        try {
-            $config = $this->configService->getConfig($request->input('code'));
-            return response()->json([
-                'data' => $config
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => '获取配置失败：' . $e->getMessage()
-            ], 400);
-        }
-    }
-
-    /**
-     * 更新插件配置
-     */
-    public function updateConfig(Request $request)
-    {
-        $request->validate([
-            'code' => 'required|string',
-            'config' => 'required|array'
-        ]);
-
-        try {
-            $this->configService->updateConfig(
-                $request->input('code'),
-                $request->input('config')
-            );
-
-            return response()->json([
-                'message' => '配置更新成功'
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => '配置更新失败：' . $e->getMessage()
-            ], 400);
-        }
-    }
-
-    /**
-     * 上传插件
-     */
-    public function upload(Request $request)
-    {
-        $request->validate([
-            'file' => [
-                'required',
-                'file',
-                'mimes:zip',
-                'max:10240', // 最大10MB
-            ]
-        ], [
-            'file.required' => '请选择插件包文件',
-            'file.file' => '无效的文件类型',
-            'file.mimes' => '插件包必须是zip格式',
-            'file.max' => '插件包大小不能超过10MB'
-        ]);
-
-        try {
-            $this->pluginManager->upload($request->file('file'));
-            return response()->json([
-                'message' => '插件上传成功'
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => '插件上传失败：' . $e->getMessage()
-            ], 400);
-        }
-    }
-
-    /**
-     * 删除插件
-     */
-    public function delete(Request $request)
-    {
-        $request->validate([
-            'code' => 'required|string'
-        ]);
-
-        $code = $request->input('code');
-
-        // 检查是否为受保护的插件
-        if (in_array($code, Plugin::PROTECTED_PLUGINS)) {
-            return response()->json([
-                'message' => '该插件为系统默认插件，不允许删除'
-            ], 403);
-        }
-
-        try {
-            $this->pluginManager->delete($code);
-            return response()->json([
-                'message' => '插件删除成功'
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => '插件删除失败：' . $e->getMessage()
-            ], 400);
-        }
+        return $this->success($data)->header('Cache-Control', 'no-store, private');
     }
 }

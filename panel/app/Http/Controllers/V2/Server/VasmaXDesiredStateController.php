@@ -15,7 +15,7 @@ final class VasmaXDesiredStateController
 
     public function fetch(Request $request): JsonResponse
     {
-        $data = $this->signed->execute($request, 1024, function (VasmaXNodeCredential $node, string $body, int $now): array {
+        return $this->signed->executeForJson($request, 1024, function (VasmaXNodeCredential $node, string $body, int $now): array {
             $managedFlow = $body === '{"flow_control":true}';
             abort_unless($body === '{}' || $managedFlow, 422, 'Invalid desired state request');
             $state = $this->desired->snapshot((int) $node->server_id, $managedFlow);
@@ -68,12 +68,11 @@ final class VasmaXDesiredStateController
                 ['offered_version' => $state['version'], 'offered_at' => $now]);
             return $state;
         });
-        return new JsonResponse(['data' => $data], 200, ['Cache-Control' => 'no-store']);
     }
 
     public function acknowledge(Request $request): JsonResponse
     {
-        $data = $this->signed->execute($request, 2048, function (VasmaXNodeCredential $node, string $body, int $now): array {
+        return $this->signed->executeForJson($request, 2048, function (VasmaXNodeCredential $node, string $body, int $now): array {
             $payload = json_decode($body, true);
             abort_unless(is_array($payload) && count($payload) === 2 && isset($payload['version'], $payload['status'])
                 && is_string($payload['version']) && preg_match('/\A[0-9a-f]{64}\z/', $payload['version'])
@@ -88,6 +87,10 @@ final class VasmaXDesiredStateController
                 $update['applied_version'] = $payload['version'];
                 $update['applied_at'] = $now;
             }
+            DB::table('v2_server')->where('id', $node->server_id)
+                ->whereNotNull('vasmax_maintenance_operation')->whereNull('vasmax_maintenance_applied_at')
+                ->update(['vasmax_maintenance_applied_at' => $update['applied_at'] ?? null,
+                    'vasmax_maintenance_error' => $update['error_code']]);
             DB::table('v2_vasmax_node_apply_state')->where('server_id', $node->server_id)->update($update);
             DB::table('v2_vasmax_node_account_apply')->where('server_id', $node->server_id)
                 ->where('desired_version', $payload['version'])->update([
@@ -101,6 +104,5 @@ final class VasmaXDesiredStateController
                 ]);
             return ['version' => $payload['version'], 'status' => $payload['status'], 'server_id' => (int) $node->server_id];
         });
-        return new JsonResponse(['data' => $data], 200, ['Cache-Control' => 'no-store']);
     }
 }

@@ -6,7 +6,6 @@ use App\Services\UpdateService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\File;
 
 /*
 |--------------------------------------------------------------------------
@@ -51,14 +50,7 @@ Route::get('/', function (Request $request) {
             throw new Exception('主题视图文件不存在');
         }
 
-        $publicThemePath = public_path('theme/' . $theme);
-        if (!File::exists($publicThemePath)) {
-            $themePath = $themeService->getThemePath($theme);
-            if (!$themePath || !File::copyDirectory($themePath, $publicThemePath)) {
-                throw new Exception('主题初始化失败');
-            }
-            Log::info('Theme initialized in public directory', ['theme' => $theme]);
-        }
+        $themeService->ensurePublishedAssets($theme);
 
         $renderParams = [
             'title' => admin_setting('app_name', 'Xboard'),

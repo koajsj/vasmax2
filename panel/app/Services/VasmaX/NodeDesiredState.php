@@ -11,13 +11,13 @@ final class NodeDesiredState
 {
     public function snapshot(int $serverId, bool $managedFlow, bool $confirm = false): array
     {
-        $server = Server::query()->findOrFail($serverId);
+        $server = Server::query()->lockForUpdate()->findOrFail($serverId);
         if (config('vasmax.require_flow_core')) {
             abort_unless($managedFlow && FlowPolicy::requiredCore($server) !== null, 409, 'A managed flow core is required');
             abort_if($confirm && !FlowPolicy::hasCurrentReceipt($server, time()), 409, 'A current flow policy receipt is required');
         }
         $available = ServerService::getAvailableUsers($server, signedFlow: $managedFlow)->sortBy('id')->values();
-        $accounts = User::query()->whereIn('id', $available->pluck('id'))->get()->keyBy('id');
+        $accounts = User::query()->with('plan:id,archived_at,allowed_protocols,allowed_node_ids')->whereIn('id', $available->pluck('id'))->get()->keyBy('id');
         $users = [];
         foreach ($available as $row) {
             $account = $accounts->get($row->id);
@@ -41,7 +41,9 @@ final class NodeDesiredState
             }
         }
         $contents = ['users' => $users, 'devices' => $devices];
-        $contents['version'] = hash('sha256', json_encode($contents, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        $revision = $server->vasmax_maintenance_operation;
+        $versioned = $revision === null ? $contents : $contents + ['maintenance_operation' => $revision];
+        $contents['version'] = hash('sha256', json_encode($versioned, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
         return $contents;
     }
 }

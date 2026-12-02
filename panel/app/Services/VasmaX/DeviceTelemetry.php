@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
 final class DeviceTelemetry
 {
     /** @param list<VasmaXDevice> $devices Devices owned by the same account. */
-    public function forDevices(array $devices, bool $includeNodes = false): array
+    public function forDevices(array $devices, bool $includeNodes = false, bool $includePeer = false): array
     {
         if ($devices === []) {
             return [];
@@ -20,7 +20,7 @@ final class DeviceTelemetry
 
         $user = User::findOrFail($devices[0]->user_id);
         $active = app(SubscriptionCatalog::class)->status($user) === 'active';
-        $serverIds = $active ? Server::query()->whereJsonContains('group_ids', (string) $user->group_id)
+        $serverIds = $active ? Server::query()->whereNull('vasmax_drained_at')->whereJsonContains('group_ids', (string) $user->group_id)
             ->get(['id', 'type', 'protocol_settings'])->filter(fn (Server $node): bool =>
                 AccountPolicy::permits($user, $node) && AccountPolicy::supportsDevice(AccountPolicy::protocol($node)))
             ->pluck('id')->all() : [];
@@ -34,8 +34,14 @@ final class DeviceTelemetry
             ->selectRaw('device_id, SUM(upload_bytes) AS upload_bytes, SUM(download_bytes) AS download_bytes, MAX(collected_at) AS last_traffic_at')
             ->groupBy('device_id')->get()->keyBy('device_id');
 
+        $flow = DB::table('v2_vasmax_flow_connections')->where('user_id', $user->id)->whereIn('device_id', $ids)
+            ->groupBy('device_id')->selectRaw('device_id, MAX(last_observed_at) AS last_observed_at')
+            ->get()->keyBy('device_id');
+        $peers = $includePeer ? DB::table('v2_vasmax_device_peer')->where('user_id', $user->id)
+            ->where('observed_at', '>', time() - 86400)->whereIn('device_id', $ids)
+            ->pluck('peer_ip', 'device_id') : collect();
         $freshSince = time() - 180;
-        return array_map(function (VasmaXDevice $device) use ($serverIds, $receipts, $nodes, $traffic, $freshSince, $includeNodes): array {
+        return array_map(function (VasmaXDevice $device) use ($serverIds, $receipts, $nodes, $traffic, $flow, $peers, $freshSince, $includeNodes): array {
             $appliedRows = $receipts->get($device->id, collect())->keyBy('server_id');
             $allowed = $device->deleted_at === null && $device->revoked_at === null;
             $targets = array_unique(array_merge($allowed ? $serverIds : [], $appliedRows->keys()->all()));
@@ -71,10 +77,13 @@ final class DeviceTelemetry
                 default => 'pending',
             };
             $sample = $traffic->get($device->id);
+            $lastFlow = $flow->get($device->id)?->last_observed_at;
             return array_replace($device->registryData(), [
                 'node_sync_status' => $status,
                 'node_sync_confirmed' => $status === 'applied',
-                'last_seen_at' => $sample ? (int) $sample->last_traffic_at : null,
+                'last_seen_at' => $lastFlow !== null || $sample
+                    ? max((int) $lastFlow, (int) $sample?->last_traffic_at) : null,
+                'recent_peer_ip' => $device->revoked_at === null && $device->deleted_at === null ? $peers->get($device->id) : null,
                 'upload_bytes' => $sample ? (int) $sample->upload_bytes : null,
                 'download_bytes' => $sample ? (int) $sample->download_bytes : null,
                 'measurement_status' => $sample ? 'partial' : 'unavailable',

@@ -1,101 +1,34 @@
-# VasmaX 与 Xboard-Plus 部署、升级与恢复
+# 面板发布与恢复
 
-> 第二轮交付记录。当前 VasmaX2 配置、数据面与过渡条件见 [部署说明](../../../deploy/README.md)。
+[统一部署说明](../../../deploy/README.md)包含 HTTPS 入口、节点安装和专用核心要求。本页命令供将来获得部署授权后使用。本轮未启动 Docker、浏览器、面板、数据库或核心。
 
-当前 VasmaX2 通过同一修订的 PHP 与前端锁文件打包。旧后台资源按新部署文档配合校验清单单独提供。第二轮的原核心安装默认值及下方旧资产恢复步骤仅供历史查阅。 [当前旧后台接入步骤](../../../deploy/README.md#接入旧管理端)
+## 初始化与升级次序
 
-本页命令供获得部署授权后使用。第二轮只交付源码和静态检查，未在任何服务器执行以下步骤。
+- 初始化可使用 `panel/init.sh` 或在已有候选镜像中临时使用可写环境配置执行 `php artisan xboard:install`。主机脚本安装锁定依赖并打包前端，再调用同一安装命令。安装命令检查空数据库、保存已有或新建的 `APP_KEY`，并通过隐藏输入设置初始管理员密码。已有数据库保留，初始化遇到现有表会停止或要求重新选择独立数据库。
+- 生产使用 PHP 8.2+ 和启用 Argon2id 的运行时。Docker 前端构建阶段使用 Node 22，生产 PHP 镜像不依赖 Node。两个 Compose 样例都从当前源码构建。生产升级明确选择源码修订和前端产物，保留现有域名、加密密钥、Redis 队列及 Laravel 存储。
+- 升级前关闭外部写入，暂停调度和队列，等待在途业务及旧计量任务排空，再制作备份。选择新修订后，用 `panel/update.sh` 或在候选镜像上执行 `php artisan xboard:update`。程序先执行尚未应用的迁移，再处理内置插件和用户周期重置时间。迁移失败返回非零并停止后续步骤。按实际环境查看迁移状态和表结构，确认成功后使用同一镜像启动 Web、Horizon 和调度。
+- 运行前确认应用进程 UID 1000 可读 `.env`，可写 `storage`、框架缓存和发布后的静态素材目录。数据库账号只访问面板专用库。授权部署阶段使用具有迁移所需 DDL 权限的凭证，生产业务账号按现有连接方式只保留所需的 DML 权限。Redis 容器使用内部网络和持久卷，私网 Redis 应使用受限账号和 TLS。不要把应用服务器、队列或 Redis 的诊断端口发布到公网。
+- 新版 PHP、前端 `public/build/manifest.json`、静态素材与插件应来自同一发布。依赖锁及源码归档应能对应到确认过的 Git 修订和发布摘要。已有的系统主题与可信插件由部署者核对和更新，面板升级仅恢复缺失的内置插件目录。
 
-## 部署前准备
-
-1. 保存数据库一致性备份、面板 `.env`、现有 `APP_KEY` 和前端产物，保存节点的 `/etc/vasmax`、签名密钥、审计游标、签名计量账本、核心版本和 systemd 单元。备份限制读取权限并单独保管凭证。对数据库与节点配置在隔离环境排练恢复。
-2. 面板沿用 PHP 8.2+、Laravel 12、具有 Argon2id 支持的 PHP、Composer、Redis 和项目支持的数据库。前端按锁文件使用 Node 22.12+ 或受支持的 LTS 版本。静态资源构建时需要 npm，PHP 生产容器运行时无需安装 Node。
-3. 设置 `APP_DEBUG=false`、HTTPS 的 `APP_URL`、同源 API 和生产密钥。跨域保留显式的 `CORS_ALLOWED_ORIGINS`。根据实际拓扑配置 `TRUSTED_PROXY_CIDRS`，代理覆盖发送到后端的 `Forwarded` 或 `X-Forwarded-*`，防止客户端伪造 HTTPS、主机和 IP。
-4. 在反向代理和 CDN 禁止缓存登录、账号、订阅与二维码 API。对订阅路径里的两类 token、旧节点查询参数及认证 HTTP Header 配置日志脱敏。应用层日志过滤不能替代代理、APM 或外置审计日志策略。
-5. Xray Stats、sing-box V2Ray Stats 保持回环访问。未启用 sing-box Clash API 的公网管理端口。数据库和 Redis 使用私网、容器内网或本机 socket。检查实际部署的 IPv4、IPv6、TLS 证书、共享代理、SSH 和其他服务。VasmaX 更新不需要调整 SSH、防火墙默认策略、默认路由或 DNS。
-6. 部署时选择实际核心版本并保存来源与校验值。仓库的核心安装原逻辑从 upstream release 获取产物，实际版本取决于安装日期、镜像和系统。先在隔离环境核验所选 sing-box 是否编译并启用了 V2Ray 统计接口。任何统计空窗都要保留为未知。
-
-## 面板安装和升级
-
-新安装可在准备好可写的工作目录和凭证后使用 `init.sh`。脚本使用已经可信安装的 Composer、Node 和 npm，安装锁定的前端依赖、生成 `public/build/manifest.json` 并调用面板安装。已有面板先备份并选择明确的发布修订。用 `update.sh` 更新该修订的依赖、资源和面板，脚本没有硬重置工作树或自动覆盖相邻目录。
-
-容器构建从已选择的本地源码上下文打包，Node 构建阶段只把前端产物复制给 PHP 运行阶段。`compose.vasmax.sample.yaml` 将面板端口绑定到 `127.0.0.1:7001`，Redis 无宿主机端口映射。新站先完成初始化并准备 `.env` 后再用只读挂载运行。Redis 在该样例中的主机名为 `redis`，数据库需要另行配置可达的私网地址。保留持久存储，填充必要的生产密钥后再接 HTTPS 代理。旧 Compose 示例仍可用于其原有的容器布局。
-
-面板先升级并执行受控迁移 `000001` 至 `000009`，重启或重新加载 Octane 后再升级节点。调整旧反向代理的缓存，使新版 Web 入口与同一版本的 `public/build` 一起发布。可获得相匹配的旧管理发布包时，单独恢复原版本资产，原管理后台及新模块并行可用。找不到匹配资产时，原管理员地址转入新模块，旧后台独有功能需要恢复其原发布资产。
-
-| 入口 | 地址 |
+| 功能 | 路径 |
 | --- | --- |
-| 原用户站与新增个人中心 | `/`、`/account` |
-| 管理中心 | `/{secure_path}/vasmax` |
-| 管理 API | `/api/v2/{secure_path}/vasmax/*`，原 V2 管理接口继续存在 |
-| 用户登录、改密及订阅 | `/api/v1/passport/auth/login`、`/api/v1/user/changePassword`、`/api/v1/user/subscription` |
-| 用户设备 | `/api/v2/user/devices` |
-| 节点加签 API | `/api/v2/server/vasmax/{heartbeat,desired-state,apply,traffic,audit,connections}` |
+| 用户站与账户中心 | `/`、`/account` |
+| React 管理中心 | `/{secure_path}/vasmax` |
+| 管理 API | `/api/v2/{secure_path}/*` |
+| 账户登录、改密和订阅 | `/api/v1/passport/auth/login`、`/api/v1/user/changePassword`、`/api/v1/user/subscription` |
+| 用户设备与在线观测 | `/api/v2/user/devices`、`/api/v2/user/connection-summary` |
+| 节点同步 | `/api/v2/server/vasmax/{heartbeat,desired-state,apply,traffic,audit,connections}`，以及 `/api/v2/server/vasmax/flow/*` |
 
-旧节点配置查询仍可使用旧 UniProxy。Web 模块使用原 Sanctum Bearer，旧邮箱登录兼容。新增普通用户只要求用户名和初始密码。管理员的原验证码、密保卡及角色校验仍由 Laravel 执行。正式注册路径、V1、V2 注册持续拒绝直接请求。
+## 备份与恢复
 
-## 节点升级、配置与审计
+1. **记录恢复点。** 记录面板源码和软件版本、核心版本及摘要、节点身份和日志 ID、队列是否排空、UTC 时间、授权是否结清。迁移涉及账号角色、支付配置和账本。部分迁移无法安全逆向，应准备同一时间点的完整恢复包。
+2. **备份数据库和队列。** 在受控停写窗口获取事务一致的 MySQL 或 PostgreSQL 快照。使用配置文件或登录路径提供认证，避免把密码放在命令行。数据库归档需要包含订单、套餐、用户、设备、订阅、加密凭证、流量、授权及幂等流水。对于 SQLite 使用同版本备份工具，在停止所有写入后操作，保存与数据库配套的日志。保留 Redis 持久化文件并记录待处理任务。恢复 Redis 前要确认其中队列、会话和面板恢复点兼容，避免旧任务在新账本上重放。
+3. **保管密钥与有状态目录。** 加密备份面板 `.env`、`APP_KEY`、仍在使用的 `APP_PREVIOUS_KEYS`、签名密钥、TLS 私钥、外部支付配置与 `storage/`。旧令牌和设备链接涉及不同密钥，重建站点不能补出原密钥。确需主动轮换时，迁移窗口中核对设备链接、管理员路径、支付密钥、防重放和当前会话，再处理旧加密行。Laravel 可以使用 `APP_PREVIOUS_KEYS` 读取此前的加密值，设备订阅签名和衍生管理路径仍需单独核对。 [Laravel 密钥轮换](https://laravel.com/docs/12.x/encryption#gracefully-rotating-encryption-keys)
+4. **保存节点恢复点。** 停止节点管理器和有关核心后保存 `/etc/vasmax`、`/var/log/vasmax`、服务单元和 drop-in、订阅及设备配置与实际自定义 `paths.cache`。保留 `/etc/vasmax/flow-xray/`、`/etc/vasmax/flow-singbox/` 的 WAL、清单和 `binary.sha256`，保存原模式的签名流量账本和审计游标。复制时保留属主及权限，恢复时不恢复旧 socket 文件。禁止同时让两台节点以相同身份或 WAL 启动。将节点账本和面板确认进度作为一组核对。
+5. **演练再切换。** 做一次与生产隔离的恢复演练，核对归档摘要、解密、用户及订单总数、支付签名、节点日志 ID 和已回执序列。升级失败时保持停写并另存升级后产生的新数据，按批准的恢复点恢复相匹配的面板、数据库、应用密钥、Redis、节点及核心二进制。禁止把早期 WAL 直接复制到正在运行的核心。存在授权及入账差异时先封存旧身份和原始计量，人工对账后再恢复服务。
 
-使用与本次面板接口一致的已批准节点制品。安装器默认保留原上游二进制发布源，已有本项目自己的发布制品后，可通过 `VASMAX_RELEASE_REPOSITORY=owner/repo` 指定下载来源。安装要求二进制匹配有效的 SHA256 清单。执行前记录原二进制、服务配置、节点密钥以及当前同步状态。
+备份应有独立的加密密钥和保留周期。订阅令牌、节点签名密钥、支付凭证和用户数据对受控恢复人员开放。用于故障交流的日志只保留必要状态和量级。
 
-使用 `/api/v2/{secure_path}/server/vasmax/credentials/{serverId}` 配置节点签名密钥。规范节点 ID 取自 `v2_server.id`，可能与旧 UniProxy 节点编号不同。生成 32 字节高熵随机值的 64 位小写十六进制串，通过 HTTPS 配置，回执返回 `key_id`。将密钥放入服务账号所有的普通文件，权限为 `0600` 或 `0400`。轮换或吊销后旧密钥立即拒绝。节点必须配置正确的密钥和同步时钟，HTTPS 代理保留实际请求路径。
+## 上线前确认
 
-```yaml
-node_heartbeat:
-  key_id: "<面板返回的 key_id>"
-  secret_file: /etc/vasmax/node-heartbeat.key
-  signed_traffic: true
-xray_access_audit:
-  access_log: /var/log/xray/access.log
-  time_zone: UTC
-```
-
-- `node_heartbeat` 启用签名心跳及签名账号和设备快照。节点断网时保持最后已工作的核心。VasmaX 不主动以缓存启动停止的签名托管核心。宿主机上单独配置的 systemd 自启仍可能运行最后写入的核心文件，运维应在隔离环境核对启动顺序。
-- 启用 `signed_traffic` 前使用旧模式完成本地 `traffic.json` 上报，等旧入账任务排空，保存面板流量基线。第一次非清零采样建立基线。第一个签名批次落账开始拒绝该节点的旧流量提交。旧模式回退需要组织新的对账和切换，不能直接改回配置后继续计量。
-- 签名流量缓存位于 `paths.cache/signed-traffic/traffic-ledger.json`。重启保留该目录，切换节点身份时不得把旧缓存当成另一个节点的计量。UTC 日月账户额度按服务端台账判断。跨日、跨重置、核心调用周期变化与离线尾段均可能留下部分观测。
-- Xray 审计为自愿开启的同机文件采集。核心原生日志的 `access` 指向同一私有文件，文件权限建议 `0600` 或 `0640`。首启从文件末尾采集，重命名式日志轮换把上一代保存为 `.1`，采集器以后从 `paths.cache/xray-access-audit/checkpoint.json` 继续。运营侧设置容量、保留期、磁盘告警并保护备份。
-- 面板审计原始事件默认 30 天，配额聚合默认 365 天，均可在管理中心配置。调度器执行裁剪。签名流量原始事件与批次指纹目前保留，归档需兼顾重复上报的账本证据。管理员审计查询最多七天，单次 CSV 最多 5,000 行。
-- 备份归档不应记录明文用户密码或无关网站数据。访问记录只对被授权的管理员开放，公用告警渠道发送故障状态和量级即可。
-
-### 可选的 sing-box 精确断连
-
-使用带官方 `api` 服务的 sing-box 1.14+。连接契约按上游 v1.14.7 源码核对。需要一个独立的 64 位小写十六进制 API 密钥，以及由专用 CA 签发、包含 `127.0.0.1` IP SAN 的本机服务证书。将该 CA 的 PEM 与密钥文件路径填到节点配置的 `node_heartbeat` 下。密钥文件归 VasmaX 服务账户所有，权限为 `0400` 或 `0600`。
-
-```yaml
-  singbox_connection_secret_file: /etc/vasmax/singbox-connections.key
-  singbox_connection_ca_file: /etc/vasmax/tls/singbox-api-ca.pem
-```
-
-在节点当前的 sing-box `services` 配置中加入下列对象。如果已有 `services` 数组，将对象加入原数组。VasmaX 现有的合并逻辑按整个 `services` 字段取值，独立分片内可以放唯一的完整数组。分片与 TLS 私钥仅对核心服务账户开放。管理端口保留在回环地址，不接反代或公共监听。
-
-```json
-{
-  "services": [
-    {
-      "type": "api",
-      "tag": "vasmax-connection-api",
-      "listen": "127.0.0.1",
-      "listen_port": 10087,
-      "secret": "<与节点密钥文件相同的独立 API 密钥>",
-      "tls": {
-        "enabled": true,
-        "certificate_path": "/etc/vasmax/tls/singbox-api.pem",
-        "key_path": "/etc/vasmax/tls/singbox-api.key"
-      }
-    }
-  ]
-}
-```
-
-- 支持托管 Hysteria2、TUIC、AnyTLS、SOCKS5 入站内已认证并由核心跟踪的 TCP 和 UDP 代理流。一个共享传输可承载多条流。按账号下发的动作包含该账号的设备凭证及旧账号凭证，按设备的动作只匹配该设备凭证。客户端可重连或在已有复用传输上新开流。永久拒绝仍由撤销或封禁的凭证同步处理。
-- 面板每节点展示最多 300 条，快照超过 40 秒按不可用处理。账号和设备操作在节点端查询完整视图，按启动时的匹配集逐条关闭，随后复查。核心确认加复查缺席表示该流已离开核心的活动视图，也可能在操作并发时自行结束。未覆盖节点、忙碌、失联、API 故障、新建流和未确认流保留各自结果。
-- 命令只向当前节点密钥下发一次。已领取后节点丢失回执时显示未知，避免重放时误断客户端重连后的新流。调度器每日清理超过一天的快照和超过 30 天的断连回执。连接快照使用节点 ID、账号 ID、设备 ID、核心连接 ID 和传输类型，不上传源地址或访问目标。
-- 关闭配置时先停用 VasmaX 的上述两个连接 API 路径配置，再从原数组移除 `vasmax-connection-api`，并按对应服务部署流程重新加载。管理界面在快照过期后标为暂不可用。 [sing-box API 配置](https://sing-box.sagernet.org/configuration/service/api/) · [上游关闭与快照实现](https://github.com/SagerNet/sing-box/blob/v1.14.7/daemon/started_service.go)
-
-## 验收、回滚和卸载
-
-在授权的隔离环境分别检查浏览器账号创建、角色隔离、密码撤销、订阅导入、节点签名同步、Xray 与 sing-box 连接、日月用量、重试及滚动重启。确认同一批次重发只入账一次，重复重置不会清除新流量，设备撤销后失效，部分节点离线显示未确认。单独检查迁移后的旧支付、工单、套餐、主题、Octane、队列与调度。
-
-回滚前停止新写入并保存切换后的原始计量和审计数据。根据恢复备份还原同一修订的应用、数据库、原管理静态资源、节点二进制及配置。旧版本无法解释新增的无邮箱账号、周期配额和部分认证数据。账本迁移的 down 明确要求备份恢复，避免在已有账本的数据上执行破坏性迁移。恢复后核对设备凭证和旧令牌是否仍符合当前控制策略。
-
-VasmaX 默认卸载保留配置及流量审计缓存，只有显式 `--purge` 才删除项目数据。卸载仅自动移除已确认归属的核心单元及带 VasmaX 标记的 Nginx 和 iptables 规则。旧版未标记的规则和共享 Nginx 保留，确实需要移除时由运维依据部署清单逐项确认。手动验证宿主机尚在生效的 sysctl 策略和独立服务。
+仍需实际确认 PHP 扩展和数据库迁移、前端构建及浏览器操作、密码和角色、套餐、订单与网关已验签的回调、订阅二维码、Xray 和 sing-box 代理、实时限速、分节点的断连结果、WAL 断电恢复及 UTC 日月额度切换。确认重试幂等、节点离线的回执名称准确，以及恢复时没有重复入账或遗留旧认证。 [协议覆盖和验证边界](delivery.md)

@@ -74,7 +74,6 @@ final class VasmaXOperationsController extends Controller
         $data['quota_summary'] = $ledger->summary($user);
         $data['node_operations'] = $this->accountOperations($user);
         $data['online_connections'] = null;
-        $data['rate_enforcement'] = 'unsupported';
         return $this->secure($data);
     }
 
@@ -87,7 +86,7 @@ final class VasmaXOperationsController extends Controller
             'username' => ['sometimes', 'nullable', 'string', 'regex:/^[a-z0-9][a-z0-9_.-]{2,63}$/D', Rule::unique('v2_user')->ignore($id)],
             'email' => ['sometimes', 'nullable', 'string', 'email:strict', 'max:64', Rule::unique('v2_user')->ignore($id)],
             'expired_at' => ['sometimes', 'nullable', 'integer', 'min:1'],
-            'plan_id' => ['sometimes', 'nullable', 'integer', Rule::exists('v2_plan', 'id')],
+            'plan_id' => ['sometimes', 'nullable', 'integer', Rule::exists('v2_plan', 'id')->whereNull('archived_at')],
             'transfer_enable' => ['sometimes', 'integer', 'min:0', 'max:9007199254740991'],
             'speed_limit' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:100000'],
             'upload_mbps' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:100000'],
@@ -103,7 +102,7 @@ final class VasmaXOperationsController extends Controller
                 $user->fill($data);
                 abort_unless($user->username || $user->email, 422, '请保留用户名或邮箱作为登录凭证。');
                 if ($user->isDirty('plan_id')) {
-                    $user->group_id = $user->plan_id ? Plan::findOrFail($user->plan_id)->group_id : null;
+                    $user->group_id = $user->plan_id ? Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($user->plan_id)->group_id : null;
                 }
                 if ($user->isDirty()) {
                     $user->saveOrFail();
@@ -136,7 +135,7 @@ final class VasmaXOperationsController extends Controller
     public function options(): JsonResponse
     {
         return $this->secure([
-            'plans' => Plan::query()->orderBy('id')->get(['id', 'name']),
+            'plans' => Plan::query()->whereNull('archived_at')->orderBy('id')->get(['id', 'name']),
             'nodes' => Server::query()->orderBy('id')->get(['id', 'name', 'type']),
             'protocols' => AccountPolicy::PROTOCOLS,
         ]);
@@ -181,12 +180,12 @@ final class VasmaXOperationsController extends Controller
             if ($user->group_id !== null) {
                 $query->orWhereJsonContains('group_ids', (string) $user->group_id);
             }
-        })->get(['id', 'name', 'type', 'group_ids', 'protocol_settings']);
+        })->get(['id', 'name', 'type', 'group_ids', 'protocol_settings', 'vasmax_drained_at']);
         $nodes = VasmaXNodeCredential::query()->whereIn('server_id', $servers->pluck('id'))->whereNull('revoked_at')
             ->get(['server_id', 'last_seen_at'])->keyBy('server_id');
         $eligible = app(SubscriptionCatalog::class)->status($user) === 'active';
         return $servers->map(function (Server $server) use ($user, $receipts, $nodes, $eligible): array {
-            $desired = $eligible && in_array((int) $user->group_id, array_map('intval', $server->group_ids ?? []), true)
+            $desired = $eligible && $server->vasmax_drained_at === null && in_array((int) $user->group_id, array_map('intval', $server->group_ids ?? []), true)
                 && AccountPolicy::permits($user, $server);
             $node = $nodes->get($server->id);
             $receipt = $receipts->get($server->id);
@@ -210,8 +209,19 @@ final class VasmaXOperationsController extends Controller
         $data = $request->validate([
             'page' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'q' => ['nullable', 'string', 'max:100'],
+            'method' => ['nullable', Rule::in(['POST', 'PUT', 'PATCH', 'DELETE'])],
+            'direction' => ['nullable', Rule::in(['asc', 'desc'])],
         ]);
-        $page = AdminAuditLog::query()->orderByDesc('id')->paginate($data['per_page'] ?? 30,
+        $query = AdminAuditLog::query()->orderBy('id', $data['direction'] ?? 'desc');
+        if (!empty($data['q'])) {
+            $term = '%' . strtr($data['q'], ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+            $query->whereRaw("action LIKE ? ESCAPE '!'", [$term]);
+        }
+        if (isset($data['method'])) {
+            $query->where('method', $data['method']);
+        }
+        $page = $query->paginate($data['per_page'] ?? 30,
             ['id', 'admin_id', 'action', 'method', 'created_at']);
         return $this->secure($this->page($page));
     }
@@ -244,7 +254,7 @@ final class VasmaXOperationsController extends Controller
         ]);
         $query = DB::table('v2_account_security_event')->whereIn('action', [
             'login', 'password_changed', 'password_reset_by_admin', 'password_reset_via_email',
-            'account_suspended', 'account_banned', 'account_closed', 'account_active',
+            'account_suspended', 'account_banned', 'account_closed', 'account_active', 'administrator_role_changed',
         ]);
         if (isset($data['user_id'])) {
             $query->where('user_id', $data['user_id']);

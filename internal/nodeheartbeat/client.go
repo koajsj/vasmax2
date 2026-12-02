@@ -154,10 +154,12 @@ func (c *Client) post(ctx context.Context, endpoint string, body []byte) ([]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return nil, errors.New("could not generate signed node request nonce")
 	}
-	req, err := c.newRequest(ctx, endpoint, body, time.Now(), hex.EncodeToString(nonce[:]))
+	nonceHex := hex.EncodeToString(nonce[:])
+	req, err := c.newRequest(ctx, endpoint, body, time.Now(), nonceHex)
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("X-VasmaX-Response-Signing", "v1")
 	res, err := c.httpClient.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -172,6 +174,24 @@ func (c *Client) post(ctx context.Context, endpoint string, body []byte) ([]byte
 	data, err := io.ReadAll(io.LimitReader(res.Body, responseLimit+1))
 	if err != nil || len(data) > responseLimit {
 		return nil, errors.New("could not read bounded signed node response")
+	}
+	signatures := res.Header.Values("X-VasmaX-Response-Signature")
+	if len(signatures) != 1 || !keyPattern.MatchString(signatures[0]) {
+		return nil, errors.New("missing or malformed node response signature")
+	}
+	signature, err := hex.DecodeString(signatures[0])
+	if err != nil {
+		return nil, errors.New("invalid node response signature")
+	}
+	digest := sha256.Sum256(data)
+	canonical := strings.Join([]string{
+		"vasmax-node-response-v1", req.Method, req.URL.EscapedPath(), c.keyID,
+		nonceHex, hex.EncodeToString(digest[:]),
+	}, "\n")
+	mac := hmac.New(sha256.New, c.key[:])
+	mac.Write([]byte(canonical))
+	if !hmac.Equal(signature, mac.Sum(nil)) {
+		return nil, errors.New("invalid node response signature")
 	}
 	return data, nil
 }

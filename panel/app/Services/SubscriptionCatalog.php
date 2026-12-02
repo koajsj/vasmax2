@@ -97,8 +97,8 @@ class SubscriptionCatalog
     {
         return match (true) {
             $user->banned || $user->suspended_at !== null || $user->closed_at !== null => 'account_blocked',
-            !$user->group_id || $user->transfer_enable <= 0 => 'no_subscription',
             $user->expired_at !== null && $user->expired_at <= time() => 'expired',
+            !$user->group_id || $user->transfer_enable <= 0 => 'no_subscription',
             $user->getRemainingTraffic() <= 0 || !app(TrafficLedger::class)->allows($user) => 'quota_exhausted',
             default => 'active',
         };
@@ -117,6 +117,7 @@ class SubscriptionCatalog
             'remaining_bytes' => $user->getRemainingTraffic(),
             'registered_devices' => VasmaXDevice::where('user_id', $user->id)->whereNull('deleted_at')->count(),
             'subscription_updated_at' => $user->subscription_updated_at,
+            'last_login_at' => $user->last_login_at,
             'period_traffic' => app(TrafficLedger::class)->summary($user),
         ];
         $url = $status === 'active' ? ($device ? $this->deviceUrl($user, $device) : $this->baseUrl($user)) : null;
@@ -156,6 +157,7 @@ class SubscriptionCatalog
         $groups = [];
         $formats = [];
         $includedNodes = [];
+        $shareable = [];
 
         foreach (self::FORMATS as $format => $definition) {
             $formatServers = $this->makeProtocol($format, $user, $servers)->getExportableServers();
@@ -169,6 +171,9 @@ class SubscriptionCatalog
 
                 $nodeId = $server['id'] ?? hash('sha256', serialize($server));
                 $includedNodes[$nodeId] = true;
+                if ($format === 'general' && isset($server['id'])) {
+                    $shareable[$protocol][$nodeId] = true;
+                }
                 $groups[$protocol]['nodes'][$nodeId] = [
                     'id' => $server['id'] ?? null,
                     'name' => $server['name'] ?? '',
@@ -204,7 +209,10 @@ class SubscriptionCatalog
                     'id' => $protocol,
                     'name' => $name,
                     'node_count' => count($groups[$protocol]['nodes']),
-                    'nodes' => array_values($groups[$protocol]['nodes']),
+                    'nodes' => array_values(array_map(
+                        fn (array $node): array => $node + ['shareable' => isset($shareable[$protocol][$node['id']])],
+                        $groups[$protocol]['nodes'],
+                    )),
                     'formats' => $groups[$protocol]['formats'],
                 ];
             }

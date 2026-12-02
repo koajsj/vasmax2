@@ -24,6 +24,9 @@ services:
   horizon:
     <<: *panel
     command: ["php", "artisan", "horizon"]
+  scheduler:
+    <<: *panel
+    command: ["php", "artisan", "schedule:work"]
   ws-server:
     <<: *panel
     profiles: ["websocket"]

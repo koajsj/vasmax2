@@ -40,7 +40,7 @@ class AdminRoute
                 $router->get('/getEmailTemplate', [ConfigController::class, 'getEmailTemplate']);
                 $router->get('/getThemeTemplate', [ConfigController::class, 'getThemeTemplate']);
                 $router->post('/setTelegramWebhook', [ConfigController::class, 'setTelegramWebhook']);
-                $router->post('/testSendMail', [ConfigController::class, 'testSendMail']);
+                $router->post('/testSendMail', [ConfigController::class, 'testSendMail'])->middleware('throttle:5,1,config-mail');
             });
 
             // Plan
@@ -95,7 +95,6 @@ class AdminRoute
                 $router->any('/fetch', [OrderController::class, 'fetch']);
                 $router->post('/update', [OrderController::class, 'update']);
                 $router->post('/assign', [OrderController::class, 'assign']);
-                $router->post('/paid', [OrderController::class, 'paid']);
                 $router->post('/cancel', [OrderController::class, 'cancel']);
                 $router->post('/detail', [OrderController::class, 'detail']);
             });
@@ -212,6 +211,7 @@ class AdminRoute
             ], function ($router) {
                 $router->get('/fetch', [PaymentController::class, 'fetch']);
                 $router->get('/getPaymentMethods', [PaymentController::class, 'getPaymentMethods']);
+                $router->get('/callbacks', [PaymentController::class, 'callbacks']);
                 $router->post('/getPaymentForm', [PaymentController::class, 'getPaymentForm']);
                 $router->post('/save', [PaymentController::class, 'save']);
                 $router->post('/drop', [PaymentController::class, 'drop']);
@@ -244,7 +244,7 @@ class AdminRoute
                 'prefix' => 'theme'
             ], function ($router) {
                 $router->get('/getThemes', [ThemeController::class, 'getThemes']);
-                $router->post('/upload', [ThemeController::class, 'upload']);
+                $router->post('/upload', static fn () => abort(403, '主题以部署资源安装。'));
                 $router->post('/delete', [ThemeController::class, 'delete']);
                 $router->post('/saveThemeConfig', [ThemeController::class, 'saveThemeConfig']);
                 $router->post('/getThemeConfig', [ThemeController::class, 'getThemeConfig']);

@@ -4,7 +4,7 @@ namespace Plugin\CoinPayments;
 
 use App\Services\Plugin\AbstractPlugin;
 use App\Contracts\PaymentInterface;
-use App\Exceptions\ApiException;
+use App\Services\PaymentService;
 
 class Plugin extends AbstractPlugin implements PaymentInterface
 {
@@ -75,38 +75,33 @@ class Plugin extends AbstractPlugin implements PaymentInterface
         ];
     }
 
-    public function notify($params): array|string
+    public function notify($params): array|bool
     {
-        if (!isset($params['merchant']) || $params['merchant'] != trim($this->getConfig('coinpayments_merchant_id'))) {
-            throw new ApiException('No or incorrect Merchant ID passed');
+        $signature = request()->header('Hmac');
+        $secret = trim((string) $this->getConfig('coinpayments_ipn_secret'));
+        $merchant = trim((string) $this->getConfig('coinpayments_merchant_id'));
+        if (!is_string($signature) || $secret === '' || $merchant === ''
+            || ($params['merchant'] ?? null) !== $merchant
+            || !hash_equals(hash_hmac('sha512', request()->getContent(), $secret), $signature)) {
+            return false;
         }
 
-        $headers = getallheaders();
-
-        ksort($params);
-        reset($params);
-        $request = stripslashes(http_build_query($params));
-
-        $headerName = 'Hmac';
-        $signHeader = isset($headers[$headerName]) ? $headers[$headerName] : '';
-
-        $hmac = hash_hmac("sha512", $request, trim($this->getConfig('coinpayments_ipn_secret')));
-
-        if (!hash_equals($hmac, $signHeader)) {
-            throw new ApiException('HMAC signature does not match', 400);
+        $status = filter_var($params['status'] ?? null, FILTER_VALIDATE_INT);
+        if ($status === false || $status < 0) {
+            return false;
         }
-
-        $status = $params['status'];
-        if ($status >= 100 || $status == 2) {
-            return [
-                'trade_no' => $params['item_number'],
-                'callback_no' => $params['txn_id'],
-                'custom_result' => 'IPN OK'
-            ];
-        } else if ($status < 0) {
-            throw new ApiException('Payment Timed Out or Error');
-        } else {
-            return 'IPN OK: pending';
+        if ($status < 100 && $status !== 2) {
+            return ['ignored' => true, 'custom_result' => 'IPN OK: pending'];
         }
+        $amount = PaymentService::minorUnits($params['amount1'] ?? null);
+        if ($amount === null || ($params['currency1'] ?? null) !== (string) $this->getConfig('coinpayments_currency')) {
+            return false;
+        }
+        return [
+            'trade_no' => $params['item_number'] ?? null,
+            'callback_no' => $params['txn_id'] ?? null,
+            'amount_minor' => $amount,
+            'custom_result' => 'IPN OK',
+        ];
     }
-} 
+}

@@ -148,13 +148,8 @@ class TelegramService
             return $data;
 
         } catch (\Exception $e) {
-            Log::error('Telegram API 请求失败', [
-                'method' => $method,
-                'params' => $params,
-                'error' => $e->getMessage(),
-            ]);
-
-            throw new ApiException("Telegram 服务错误: {$e->getMessage()}");
+            Log::warning('Telegram API 请求失败', ['method' => $method, 'exception' => $e::class]);
+            throw new ApiException('Telegram 服务请求失败');
         }
     }
 }

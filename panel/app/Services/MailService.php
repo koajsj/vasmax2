@@ -237,15 +237,14 @@ class MailService
             );
             $error = null;
         } catch (\Exception $e) {
-            Log::error($e);
-            $error = $e->getMessage();
+            Log::warning('Mail delivery failed', ['exception' => $e::class]);
+            $error = 'MAIL_DELIVERY_FAILED';
         }
         $log = [
             'email' => $params['email'],
             'subject' => $params['subject'],
             'template_name' => $params['template_name'],
             'error' => $error,
-            'config' => config('mail')
         ];
         MailLog::create($log);
         return $log;

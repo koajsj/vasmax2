@@ -1,20 +1,18 @@
-# VasmaX 全面审计报告
+# VasmaX2 产品候选静态审查
 
-## 所有问题均已修复 ✓
+[能力矩阵](docs/CAPABILITIES.md) 记录实际入口、数据面执行路径、协议和部署限制。[部署与恢复](deploy/README.md) 记录敏感数据与升级操作。
 
-### 1. ✅ [i18n] `menu.choose` → `menu.select` (`internal/menu/main.go`)
-### 2. ✅ [config/validator] 添加 `anytls` 到 validNodeTypes (`internal/config/validator.go`)
-### 3. ✅ [subscription/salt] SubscribeURL 参数顺序修正 (`internal/subscription/salt.go`)
-### 4. ✅ [subscription/manager] showLinks URL 路径统一（同 #3）
-### 5. ✅ [core/manager] backupFile 权限 0700→0600 (`internal/core/manager.go`)
-### 6. ✅ [api/push+sync/loop] ctx 传递到所有 API 调用 (`internal/api/push.go`, `internal/sync/loop.go`, `cmd/vasmax/main.go`)
-### 7. ✅ [firewall/iptables] 删除冗余 contains 函数，ufw.go 改用 strings.Contains (`internal/firewall/iptables.go`, `internal/firewall/ufw.go`)
-### 8. ✅ [nginx/template] listen 443 ssl + http2 on (`internal/nginx/template.go`)
-### 9. ✅ [subscription/remote] 无 fragment 的 URI 追加 #alias (`internal/subscription/remote.go`)
-### 10. ✅ [sysinfo/detect] detectPublicIP 空 IP 检查 (`internal/sysinfo/detect.go`)
-### 11. ✅ [rollback/manager] 版本截断先 TrimSpace 再截取，避免 UTF-8 截断 (`internal/rollback/manager.go`)
-### 12. ✅ [config/validator] TLS 版本范围校验 (`internal/config/validator.go`)
-### 13. ✅ [menu/tls] TLS 版本比较改用数值 map (`internal/menu/tls.go`)
-### 14. ✅ [menu/port_menu] closePort 直接使用 m.config.ExtraPorts 避免 alias 混淆 (`internal/menu/port_menu.go`)
-### 15. ✅ [menu/display] 空输入重试而非退出 (`internal/menu/display.go`)
-### 16. ✅ 同 #3
+| 审查面 | 已实施的控制 |
+| --- | --- |
+| 身份与越权 | 关闭公开注册。本人设备、本人账号、安全事件和订阅单独绑定会话。管理员委派角色使用服务端路由白名单，变更权限撤销会话。普通密码与代理凭证、订阅令牌保持独立。 |
+| Web 与 API | 管理、个人中心采用显式 Bearer，会话接口保持无 Cookie 工作模式。限制 CSP 与 CORS。配置、插件、支付操作审计仅记录必要元数据。原 Web 可执行主题安装路径已关闭。 |
+| 商务 | 渠道配置加密。回调保留验签并绑定订单与对应渠道。订单写入和状态转换检查当前状态。独立回调审计保留最少关联字段。 |
+| 节点与核心 | 节点凭据按节点隔离，验证 TLS、路径、HMAC、时间戳与 Nonce。关键成功响应带请求绑定签名。回环管理接口和私有 Unix socket 与公网分离。版本和制品 SHA256 需同时满足。 |
+| 客户端隐私 | 订阅响应使用私有无缓存与无引用来源策略。二维码在浏览器处理。访问审计与计量未知值保持独立。订阅令牌、应用密钥、节点密钥、WAL 及含历史凭证的备份按敏感数据管理。 |
+| 依赖与第三方资源 | Composer 和 npm 依赖锁、Go 模块和固定核心依赖补丁纳入审查。旧候选 JS 内的 DOMPurify 3.2.7 落入 CVE-2026-0540 影响范围，交付树不引入该包。该公告修复版本为 3.3.2 或 2.5.9。 [公告](https://github.com/advisories/GHSA-v2wj-7wpq-c8vv) |
+
+生产验收须覆盖认证权限、支付签名及失败恢复、首轮数据库升级、核心协议握手、真实并发费用/配额/流量、断连和重开、WAL 离线和断电恢复、服务权限及 IPv4/IPv6 可达边界。现有代理核心接入补丁的判断来自固定源码，生产环境与二进制仍待独立验证。
+
+## 依赖静态结果
+
+PHP 与 npm 锁定依赖的公告查询无命中。使用发布脚本相同标签和 Linux amd64／arm64 入口选择 Go 包后，167 个选入发布图的模块版本在 OSV 查询中无命中。对完整 Go 模块图另查了 527 个版本，83 条公告关联到未进入这些发布入口的版本。新增平台、标签或模块入口时需要按新的发布图复核。依赖结果属于此次查询范围和时间点。 [OSV 查询服务](https://osv.dev/)

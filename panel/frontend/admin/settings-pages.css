@@ -1,0 +1,58 @@
+.settings-editor fieldset {
+    border: 0;
+    margin: 0;
+    min-width: 0;
+    padding: 0;
+}
+
+.settings-editor label {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.settings-editor textarea {
+    background: #fff;
+    border: 1px solid #cbd8d3;
+    border-radius: 6px;
+    color: #24342e;
+    font: inherit;
+    min-height: 5.75rem;
+    padding: 8px 10px;
+    resize: vertical;
+    width: 100%;
+}
+
+.settings-editor textarea:focus {
+    border-color: #24877a;
+    box-shadow: 0 0 0 2px #d8ece6;
+    outline: none;
+}
+
+.settings-secret {
+    -webkit-text-security: disc;
+}
+
+.settings-editor small {
+    color: #536b63;
+}
+
+.settings-templates {
+    display: grid;
+    gap: 14px;
+}
+
+.settings-templates textarea {
+    font-family: ui-monospace, Menlo, monospace;
+}
+
+.plugin-table .plugin-description {
+    max-width: 38ch;
+    white-space: normal;
+}
+
+@media (max-width: 600px) {
+    .settings-editor .form-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

@@ -35,6 +35,13 @@ class Handler extends ExceptionHandler
         'new_password',
         'new_password_confirmation',
         'current_password',
+        'email_password',
+        'server_token',
+        'telegram_bot_token',
+        'recaptcha_key',
+        'recaptcha_v3_secret_key',
+        'turnstile_secret_key',
+        'config',
     ];
 
     /**

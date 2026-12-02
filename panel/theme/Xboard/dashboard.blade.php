@@ -14,14 +14,14 @@
   <script>
     window.routerBase = "/";
     window.settings = {
-      title: '{{$title}}',
+      title: {{ \Illuminate\Support\Js::from($title) }},
       assets_path: '/theme/{{$theme}}/assets',
       theme: {
-        color: '{{ $theme_config['theme_color'] ?? "default" }}',
+        color: {{ \Illuminate\Support\Js::from($theme_config['theme_color'] ?? 'default') }},
       },
-      version: '{{$version}}',
-      background_url: '{{$theme_config['background_url']}}',
-      description: '{{$description}}',
+      version: {{ \Illuminate\Support\Js::from($version) }},
+      background_url: {{ \Illuminate\Support\Js::from($theme_config['background_url'] ?? '') }},
+      description: {{ \Illuminate\Support\Js::from($description) }},
       i18n: [
         'zh-CN',
         'en-US',
@@ -31,13 +31,12 @@
         'zh-TW',
         'fa-IR'
       ],
-      logo: '{{$logo}}'
+      logo: {{ \Illuminate\Support\Js::from($logo) }}
     }
   </script>
   <div id="app"></div>
   <script defer src="/assets/admin/assets/xboard-plus-plugins.js?v={{ time() }}"></script>
-  {!! $theme_config['custom_html'] !!}
-  <a class="vasmax-legacy-entry" href="{{ route('vasmax.account', absolute: false) }}">个人中心 · 订阅与设备</a>
+    <a class="vasmax-legacy-entry" href="{{ route('vasmax.account', absolute: false) }}">个人中心 · 订阅与设备</a>
   <link rel="stylesheet" href="/assets/vasmax-legacy.css">
 </body>
 

@@ -14,7 +14,7 @@
 
 同日期构建 `cbad22a3cd4ae247866a264dcd72aa93c0de1e62` 由上游面板实际引用，标注源码短提交 `cb9f68c5`。主 JS 的 SHA256 是 `e98cf0d5d490c6e14094a5b32f5501b5b4023c3b59e9cff079b460901801f39e`。静态核对确认其调用用户、节点、订单、支付、配置及插件 V2 API，并包含英语、简体中文和俄语资源。它缺少 Xboard-Plus 专有密保卡与节点分享解析界面。公开 `main` 的 `ef5f43da335092cbff8fdf0ad7ff9b4d92d7d0d7` 标注源码短提交 `a260c84d`，主 JS 的 SHA256 是 `f04f09a95bfdb04fa5132e336bf87c364d4e360cb95774872ff18eb69e9bcd77`。两份构建都含有 DOMPurify 3.2.7，发布树无许可证，公开面板源码仓库也未找到这两个前端源码提交。 [同日期构建](https://github.com/cedar2025/xboard-admin-dist/commit/cbad22a3cd4ae247866a264dcd72aa93c0de1e62) · [公开 main 构建](https://github.com/cedar2025/xboard-admin-dist/commit/ef5f43da335092cbff8fdf0ad7ff9b4d92d7d0d7) · [DOMPurify 安全公告](https://github.com/advisories/GHSA-v2wj-7wpq-c8vv)
 
-原面板历史中仍有改为子模块前的发布文件。该快照早于后续的插件、登录和密保卡变更，且包含同版本 DOMPurify。当前交付树没有替代发布包或子模块。旧管理 API 和可选入口继续保留，React 管理中心自带独立登录和密保卡、节点分享解析页面。订单、支付、套餐及插件专属界面需要独立取得并核验兼容发布包。 [旧资源接入方式](../deploy/README.md#接入旧管理端)
+原面板历史中仍有改为子模块前的发布文件。该快照早于后续的插件、登录和密保卡变更，且包含同版本 DOMPurify。当前交付树没有替代发布包或子模块。旧管理 API 和可选入口继续保留，React 管理中心自带独立登录和密保卡、节点分享解析页面。套餐、订单、支付、插件和主要系统设置以现有 React 源码替代。历史管理发布包接入仍需要独立授权和版本核验。DOMPurify 公告影响 3.1.3–3.3.1 及 2.5.3–2.5.8，分别由 3.3.2 和 2.5.9 修复。 [旧资源接入方式](../deploy/README.md#接入旧管理端)
 
 Go、PHP、JavaScript 依赖分别由 `go.sum`、`panel/composer.lock` 和 `panel/package-lock.json` 记录。节点安全依赖升级后，Go 源码的最低工具链为 1.26。解算 PHP 锁文件时以 PHP 8.2 为最低兼容平台。
 

@@ -218,14 +218,13 @@ class UserService
      */
     private function setPlanForUser(User $user, int $planId, ?int $expiredAt = null): void
     {
-        $plan = Plan::find($planId);
-        if (!$plan)
-            return;
+        $plan = Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($planId);
 
         $user->plan_id = $plan->id;
         $user->group_id = $plan->group_id;
         $user->transfer_enable = $plan->transfer_enable * 1073741824;
         $user->speed_limit = $plan->speed_limit;
+        $user->device_limit = $plan->device_limit;
 
         if ($expiredAt) {
             $user->expired_at = $expiredAt;
@@ -242,6 +241,7 @@ class UserService
      */
     public function assignPlan(User $user, Plan $plan, int $validityDays): User
     {
+        $plan = Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($plan->id);
         $user->plan_id = $plan->id;
         $user->group_id = $plan->group_id;
         $user->transfer_enable = $plan->transfer_enable * 1073741824;
@@ -279,7 +279,7 @@ class UserService
         if (!(int) admin_setting('try_out_plan_id', 0))
             return;
 
-        $plan = Plan::find(admin_setting('try_out_plan_id'));
+        $plan = Plan::whereNull('archived_at')->find(admin_setting('try_out_plan_id'));
         if (!$plan)
             return;
 

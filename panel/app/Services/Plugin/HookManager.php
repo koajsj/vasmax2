@@ -49,6 +49,19 @@ class HookManager
         App::instance('hook.filters', $filters);
     }
 
+    public static function registerAtomically(callable $register): void
+    {
+        $actions = self::getActions();
+        $filters = self::getFilters();
+        try {
+            $register();
+        } catch (\Throwable $error) {
+            self::setActions($actions);
+            self::setFilters($filters);
+            throw $error;
+        }
+    }
+
     /**
      * Generate unique identifier for callback
      * 

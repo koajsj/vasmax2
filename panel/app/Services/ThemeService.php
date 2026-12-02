@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\View;
 use Illuminate\Http\UploadedFile;
@@ -48,7 +49,8 @@ class ThemeService
         if (!$themePath) {
             return null;
         }
-        return $themePath . '/dashboard.blade.php';
+        $view = $themePath . '/dashboard.blade.php';
+        return File::isFile($view) && !is_link($view) ? $view : null;
     }
 
     /**
@@ -202,16 +204,12 @@ class ThemeService
                 throw new Exception('Theme view file not found');
             }
 
+            $this->publishAssets($theme);
+            admin_setting(['current_theme' => $theme]);
+
             if ($currentTheme && $currentTheme !== $theme) {
                 $this->cleanupThemeFiles($currentTheme);
             }
-
-            $targetPath = public_path('theme/' . $theme);
-            if (!File::copyDirectory($themePath, $targetPath)) {
-                throw new Exception('Failed to copy theme files');
-            }
-
-            admin_setting(['current_theme' => $theme]);
             return true;
 
         } catch (Exception $e) {
@@ -272,12 +270,12 @@ class ThemeService
         }
 
         $systemPath = base_path(self::SYSTEM_THEME_DIR . $theme);
-        if (File::exists($systemPath)) {
+        if (File::isDirectory($systemPath) && !is_link($systemPath)) {
             return $systemPath;
         }
 
         $userPath = base_path(self::USER_THEME_DIR . $theme);
-        if (File::exists($userPath)) {
+        if (File::isDirectory($userPath) && !is_link($userPath)) {
             return $userPath;
         }
 
@@ -286,8 +284,7 @@ class ThemeService
 
     private function validThemeName(string $theme): bool
     {
-        return $theme !== '' && $theme !== '.' && $theme !== '..'
-            && !preg_match('/[\x00-\x1f\x7f:\/\\\\]/', $theme);
+        return preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\z/', $theme) === 1;
     }
 
     /**
@@ -300,7 +297,7 @@ class ThemeService
             $this->initConfig($theme);
             $config = admin_setting(self::SETTING_PREFIX . $theme);
         }
-        return $config;
+        return $config === null ? null : array_diff_key($config, ['custom_html' => true]);
     }
 
     /**
@@ -323,7 +320,9 @@ class ThemeService
                 ->only($validFields)
                 ->toArray();
 
-            $currentConfig = $this->getConfig($theme) ?? [];
+            // Keep existing values in storage while removing browser-managed script content.
+            unset($validConfig['custom_html']);
+            $currentConfig = admin_setting(self::SETTING_PREFIX . $theme) ?? [];
             $newConfig = array_merge($currentConfig, $validConfig);
 
             admin_setting([self::SETTING_PREFIX . $theme => $newConfig]);
@@ -349,14 +348,90 @@ class ThemeService
         return File::exists($file) ? json_decode(File::get($file), true) : null;
     }
 
+    public function ensurePublishedAssets(string $theme): void
+    {
+        $this->publishAssets($theme, onlyIfMissing: true);
+    }
+
+    private function publishAssets(string $theme, bool $onlyIfMissing = false): void
+    {
+        $themePath = $this->getThemePath($theme);
+        if ($themePath === null) {
+            throw new Exception('Theme not found');
+        }
+
+        $root = public_path('theme');
+        if (is_link($root)) {
+            throw new Exception('Theme publication directory may not be a symlink');
+        }
+        $target = $root . '/' . $theme;
+        if ($onlyIfMissing && is_file($target . '/.vasmax-assets') && !is_link($target)) {
+            return;
+        }
+
+        Cache::lock('vasmax:publish-theme:' . $theme, 60)->block(5, function () use ($root, $target, $themePath, $onlyIfMissing): void {
+            if ($onlyIfMissing && is_file($target . '/.vasmax-assets') && !is_link($target)) {
+                return;
+            }
+            if (is_link($target) || (file_exists($target) && !is_dir($target))) {
+                throw new Exception('Invalid public theme destination');
+            }
+            $assets = $themePath . '/assets';
+            if (is_link($assets)) {
+                throw new Exception('Theme assets may not be symlinks');
+            }
+
+            $staging = $root . '/.vasmax-stage-' . bin2hex(random_bytes(12));
+            $previous = $root . '/.vasmax-old-' . bin2hex(random_bytes(12));
+            File::ensureDirectoryExists($staging . '/assets', 0755, true);
+            try {
+                if (is_dir($assets)) {
+                    foreach (File::allFiles($assets) as $file) {
+                        if (!$file->isFile() || $file->isLink()
+                            || !preg_match('/\.(?:js|mjs|css|json|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)(?:\.(?:gz|br))?$/i', $file->getFilename())) {
+                            continue;
+                        }
+                        $output = $staging . '/assets/' . $file->getRelativePathname();
+                        File::ensureDirectoryExists(dirname($output), 0755, true);
+                        if (!File::copy($file->getPathname(), $output)) {
+                            throw new Exception('Could not copy public theme asset');
+                        }
+                    }
+                }
+                if (File::put($staging . '/.vasmax-assets', "1\n") === false) {
+                    throw new Exception('Could not mark published theme assets');
+                }
+                if (is_dir($target) && !File::move($target, $previous)) {
+                    throw new Exception('Could not move previous public theme assets');
+                }
+                if (!File::move($staging, $target)) {
+                    if (is_dir($previous)) {
+                        File::move($previous, $target);
+                    }
+                    throw new Exception('Could not publish theme assets');
+                }
+                if (is_dir($previous)) {
+                    File::deleteDirectory($previous);
+                }
+            } finally {
+                if (is_dir($staging)) {
+                    File::deleteDirectory($staging);
+                }
+            }
+        });
+    }
+
     /**
      * Clean up theme files including public directory
      */
     public function cleanupThemeFiles(string $theme): void
     {
+        if (!$this->validThemeName($theme) || is_link(public_path('theme'))) {
+            return;
+        }
         try {
             $publicThemePath = public_path('theme/' . $theme);
-            if (File::exists($publicThemePath)) {
+            if (File::isDirectory($publicThemePath) && !is_link($publicThemePath)) {
                 File::deleteDirectory($publicThemePath);
                 Log::info('Cleaned up public theme files', ['theme' => $theme, 'path' => $publicThemePath]);
             }
@@ -386,17 +461,7 @@ class ThemeService
                 return false;
             }
 
-            $this->cleanupThemeFiles($currentTheme);
-
-            $themePath = $this->getThemePath($currentTheme);
-            if (!$themePath) {
-                throw new Exception('Current theme path not found');
-            }
-
-            $targetPath = public_path('theme/' . $currentTheme);
-            if (!File::copyDirectory($themePath, $targetPath)) {
-                throw new Exception('Failed to copy theme files');
-            }
+            $this->publishAssets($currentTheme);
 
             Log::info('Refreshed current theme files', ['theme' => $currentTheme]);
             return true;

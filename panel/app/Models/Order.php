@@ -50,7 +50,12 @@ class Order extends Model
         'created_at' => 'timestamp',
         'updated_at' => 'timestamp',
         'surplus_order_ids' => 'array',
-        'handling_amount' => 'integer'
+        'handling_amount' => 'integer',
+        'status' => 'integer',
+        'commission_status' => 'integer',
+        'paid_at' => 'integer',
+        'payment_id' => 'integer',
+        'total_amount' => 'integer'
     ];
 
     const STATUS_PENDING = 0; // 待支付

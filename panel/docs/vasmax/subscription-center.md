@@ -1,6 +1,6 @@
 # 订阅中心接口
 
-> 第二轮交付记录。当前 VasmaX2 配置、数据面与过渡条件见 [部署说明](../../../deploy/README.md)。
+> 当前 VasmaX2 [能力矩阵](../../../docs/CAPABILITIES.md)与[部署说明](../../../deploy/README.md)。
 
 VasmaX2 的 Vue 个人中心在浏览器内生成并下载订阅二维码。下列 Laravel SVG／PNG API 供兼容调用方继续使用。严格模式下目录只展示具有当前受控核心策略回执的节点，节点同步中、离线或额度不足时目录可能暂为空。
 
@@ -43,11 +43,11 @@ VasmaX2 的 Vue 个人中心在浏览器内生成并下载订阅二维码。下�
 | Shadowsocks | 支持 | 支持 | 支持 |
 | HTTP | 支持 | 支持 | 支持 |
 | Mieru | 无 | 支持 | 无 |
-| NaiveProxy | 未纳入当前面板节点类型 | 未纳入当前面板节点类型 | 未纳入当前面板节点类型 |
+| NaiveProxy | 面板已有节点类型，序列化器未接入 | 面板已有节点类型，序列化器未接入 | 面板已有节点类型，序列化器未接入 |
 
 原面板的 Clash、Shadowrocket、Surge、Stash、Loon、Quantumult X、Surfboard 和 Shadowsocks SIP008 也会按各自的序列化器能力进入目录。以上依据静态源码核对，客户端导入需另行验证。
 
-## 第二轮 Web 与设备订阅
+## Web 与设备订阅
 
 - 新用户中心位于 `/account`。页面允许选择账户或已经登记的设备身份、客户端格式和协议，复制实际 URL，在浏览器离线生成二维码并下载 PNG。页面脚本从本项目产物加载，二维码内容不发送给第三方。
 - 账户目录一次返回采用面板现有订阅路由的 URL。带 `device=<device_id>` 的认证目录查询使用独立的 `/{subscribe_path}/device/{device_id}/{device_token}`，该 URL 不包含账户订阅令牌。设备流量与账户流量按独立代理凭证标签归属。
@@ -55,4 +55,7 @@ VasmaX2 的 Vue 个人中心在浏览器内生成并下载订阅二维码。下�
 - 撤销、停用或轮换设备凭证后，旧设备 URL 立即停止更新。账户令牌轮换也会同时废止派生的设备 URL，原有代理设备 UUID 保持不变。轮换应用密钥会使设备 URL 重新计算。
 - `POST /api/v1/user/subscription/share` 接收 `node_id`、`protocol` 和可选 `device`，对当前用户已授权节点返回单条通用分享 URI。需要条件的节点仍受对应序列化器限制。
 - Xboard-Plus 已有 Naive 节点类型定义，当前目录序列化器未出具受支持的 NaiveProxy 分享。设备支持 VLESS、VMess、Trojan、Hysteria 2、TUIC、AnyTLS 和 SOCKS，名称和支持范围以服务端实际导出为准。
-- 日与月已计量额度使用 UTC；管理总览继续使用面板时区。页面以未知展示无可靠在线信息；设备页面的最近采样时间是计量时间。
+- 日与月已计量额度使用 UTC；管理总览继续使用面板时区。页面以未知展示无可靠在线信息；设备页面的最近活动来自核心流水与历史签名流量，当前在线设备来自新鲜连接快照。登录记录中的 IP 属于 Web 登录。补丁核心提供节点观测到的入站对端 IP。设备消息经 HMAC 验证后只保留最近一条，24 小时后不再返回并按日清理。该地址可能是上游代理地址。
+
+登录和安全事件由 `GET /api/v1/user/loginHistory` 按当前账号分页。
+旧主题的 `GET /api/v1/user/resetSecurity` 不再改变凭证。到 `/account` 输入当前密码后执行订阅令牌轮换。

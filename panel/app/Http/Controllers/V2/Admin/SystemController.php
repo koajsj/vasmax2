@@ -100,35 +100,42 @@ class SystemController extends Controller
 
     public function getAuditLog(Request $request)
     {
-        $current = max(1, (int) $request->input('current', 1));
-        $pageSize = max(10, (int) $request->input('page_size', 10));
+        $input = $request->validate([
+            'current' => ['sometimes', 'integer', 'between:1,10000'],
+            'page_size' => ['sometimes', 'integer', 'between:1,100'],
+            'action' => ['nullable', 'string', 'max:255'],
+            'admin_id' => ['nullable', 'integer', 'min:1'],
+            'keyword' => ['nullable', 'string', 'max:100'],
+        ]);
+        $page = AdminAuditLog::query()->with('admin:id,email')
+            ->when($input['action'] ?? null, fn ($query, $action) => $query->where('action', $action))
+            ->when($input['admin_id'] ?? null, fn ($query, $id) => $query->where('admin_id', $id))
+            ->when($input['keyword'] ?? null, function ($query, $keyword): void {
+                $term = '%' . strtr($keyword, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+                $query->whereRaw("action LIKE ? ESCAPE '!'", [$term]);
+            })
+            ->orderByDesc('id')->paginate((int) ($input['page_size'] ?? 10),
+                ['id', 'admin_id', 'action', 'method', 'uri', 'ip', 'created_at', 'updated_at'], 'current', (int) ($input['current'] ?? 1));
 
-        $builder = AdminAuditLog::with('admin:id,email')
-            ->orderBy('id', 'DESC')
-            ->when($request->input('action'), fn($q, $v) => $q->where('action', $v))
-            ->when($request->input('admin_id'), fn($q, $v) => $q->where('admin_id', $v))
-            ->when($request->input('keyword'), function ($q, $keyword) {
-                $q->where(function ($q) use ($keyword) {
-                    $q->where('uri', 'like', '%' . $keyword . '%')
-                      ->orWhere('request_data', 'like', '%' . $keyword . '%');
-                });
-            });
-
-        $total = $builder->count();
-        $res = $builder->forPage($current, $pageSize)->get();
-
-        return response(['data' => $res, 'total' => $total]);
+        return response(['data' => $page->items(), 'total' => $page->total()])
+            ->header('Cache-Control', 'no-store, private');
     }
 
     public function getHorizonFailedJobs(Request $request, JobRepository $jobRepository)
     {
-        $current = max(1, (int) $request->input('current', 1));
-        $pageSize = max(10, (int) $request->input('page_size', 20));
+        $input = $request->validate([
+            'current' => ['sometimes', 'integer', 'between:1,10000'],
+            'page_size' => ['sometimes', 'integer', 'between:1,100'],
+        ]);
+        $current = (int) ($input['current'] ?? 1);
+        $pageSize = (int) ($input['page_size'] ?? 20);
         $offset = ($current - 1) * $pageSize;
 
         $failedJobs = collect($jobRepository->getFailed())
             ->sortByDesc('failed_at')
             ->slice($offset, $pageSize)
+            ->map(fn ($job): array => array_intersect_key((array) $job,
+                array_flip(['id', 'name', 'connection', 'queue', 'failed_at'])))
             ->values();
 
         $total = $jobRepository->countFailed();

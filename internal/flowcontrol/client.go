@@ -41,6 +41,7 @@ type Connection struct {
 	Network       string `json:"network"`
 	Destination   string `json:"destination,omitempty"`
 	DestinationIP string `json:"destination_ip,omitempty"`
+	PeerIP        string `json:"peer_ip,omitempty"`
 	StartTime     int64  `json:"start_time"`
 	LastSeen      int64  `json:"last_seen"`
 	Status        string `json:"connection_status"`

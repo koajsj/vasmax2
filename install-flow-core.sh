@@ -19,35 +19,71 @@ case "$1" in
     xray) target=/usr/local/xray-core/xray; unit=xray.service; flow_dir=/etc/vasmax/flow-xray ;;
     sbox) target=/usr/local/sing-box/sing-box; unit=sing-box.service; flow_dir=/etc/vasmax/flow-singbox ;;
 esac
+private_directory() {
+    local path="$1" mode
+    if [[ ! -e "$path" && ! -L "$path" ]]; then
+        install -d -m 0700 -- "$path" || return 1
+    fi
+    [[ -d "$path" && ! -L "$path" && "$(stat -c %u -- "$path")" == 0 ]] || return 1
+    mode="$(stat -c %a -- "$path")" || return 1
+    (( (8#$mode & 077) == 0 ))
+}
+
+lock_dir=/run/vasmax-installer
+if ! command -v flock >/dev/null || ! private_directory "$lock_dir"; then
+    echo 'Could not acquire a private installation lock' >&2
+    exit 1
+fi
+exec 9>"$lock_dir/lock"
+if ! flock -n 9; then
+    echo 'Another VasmaX installation, upgrade, or uninstall is in progress' >&2
+    exit 1
+fi
+
 if ! command -v systemctl >/dev/null || ! systemctl show "$unit" --property=LoadState --value | grep -Fxq loaded; then
-    echo 'Cannot verify the managed service state' >&2
+    echo 'Cannot verify the managed core service' >&2
     exit 1
 fi
 unit_path="$(systemctl show "$unit" --property=FragmentPath --value)"
-[[ "$unit_path" == "/etc/systemd/system/$unit" && -f "$unit_path" && ! -L "$unit_path" ]] || { echo 'Service is not managed by VasmaX' >&2; exit 1; }
-if ! grep -Eq "^ExecStart=(\"${target}\"|${target}) run " "$unit_path"; then
+[[ "$unit_path" == "/etc/systemd/system/$unit" && -f "$unit_path" && ! -L "$unit_path" &&
+    "$(stat -c %u -- "$unit_path")" == 0 ]] || { echo 'Service is not managed by VasmaX' >&2; exit 1; }
+command="$(systemctl show "$unit" --property=ExecStart --value)"
+if [[ "$command" != *"path=$target ;"* ]] ||
+    ! { grep -Fq "ExecStart=$target run " "$unit_path" || grep -Fq "ExecStart=\"$target\" run " "$unit_path"; }; then
     echo 'Service uses an unexpected binary' >&2
     exit 1
 fi
-state="$(systemctl show "$unit" --property=ActiveState --value)"
-if [[ "$state" != inactive && "$state" != failed ]]; then
-    echo "Stop $unit before installing a core binary" >&2
+
+assert_stopped() {
+    local service state
+    for service in VasmaX.service "$unit"; do
+        state="$(systemctl show "$service" --property=ActiveState --value)" || return 1
+        if [[ "$state" != inactive && "$state" != failed ]]; then
+            echo "Stop $service before installing a core binary" >&2
+            return 1
+        fi
+    done
+}
+
+assert_stopped
+[[ -f "$target" && ! -L "$target" && "$(stat -c %u -- "$target")" == 0 ]] || { echo 'Expected root-owned regular binary' >&2; exit 1; }
+dir="$(dirname "$target")"
+[[ -d "$dir" && ! -L "$dir" && "$(stat -c %u -- "$dir")" == 0 ]] || { echo 'Expected root-owned core directory' >&2; exit 1; }
+dir_mode="$(stat -c %a -- "$dir")"
+(( (8#$dir_mode & 022) == 0 )) || { echo 'Core directory is writable by other users' >&2; exit 1; }
+if ! private_directory /etc/vasmax || ! private_directory "$flow_dir"; then
+    echo 'VasmaX and flow control directories must be root-owned and private' >&2
     exit 1
 fi
-[[ -f "$target" && ! -L "$target" ]] || { echo 'Expected existing regular binary' >&2; exit 1; }
-dir="$(dirname "$target")"
-[[ -d /etc/vasmax && ! -L /etc/vasmax ]] || { echo 'Expected VasmaX configuration directory' >&2; exit 1; }
-if [[ ! -e "$flow_dir" ]]; then
-    install -d -m 700 -- "$flow_dir"
-fi
-[[ -d "$flow_dir" && ! -L "$flow_dir" ]] || { echo 'Invalid flow control directory' >&2; exit 1; }
-if [[ "$(stat -c %u "$flow_dir")" != 0 ]] || [[ -n "$(find "$flow_dir" -maxdepth 0 -perm /077 -print)" ]]; then
-    echo 'Flow control directory must be root-owned and private' >&2
+stamp="$flow_dir/binary.sha256"
+if [[ -L "$stamp" || ( -e "$stamp" && ! -f "$stamp" ) ]]; then
+    echo 'Invalid installed core hash path' >&2
     exit 1
 fi
 tmp="$(mktemp "$dir/.vasmax2-core.XXXXXXXX")"
+stamp_tmp=""
+trap 'rm -f -- "$tmp" "${stamp_tmp:-}"' EXIT
 stamp_tmp="$(mktemp "$flow_dir/.binary-sha256.XXXXXXXX")"
-trap 'rm -f -- "$tmp" "$stamp_tmp"' EXIT
 asset="VasmaX2_flow_${1}_linux_${arch}"
 url="https://github.com/${repo}/releases/download/${2}/${asset}"
 if [[ -n "${VASMAX_CORE_ARTIFACT_DIR:-}" ]]; then
@@ -60,14 +96,18 @@ fi
 actual="$(sha256sum "$tmp" | awk '{print tolower($1)}')"
 expected="$(printf '%s' "$3" | tr '[:upper:]' '[:lower:]')"
 [[ "$actual" == "$expected" ]] || { echo 'SHA256 mismatch, installation cancelled' >&2; exit 1; }
-backup="${target}.before-vasmax2-$(date -u +%Y%m%dT%H%M%SZ)"
-[[ ! -e "$backup" ]] || { echo 'Backup path already exists' >&2; exit 1; }
+assert_stopped
+backup="$(mktemp "${target}.before-vasmax2-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX")"
 cp -p -- "$target" "$backup"
+if [[ -f "$stamp" ]]; then
+    install -m 600 -- "$stamp" "${backup}.sha256"
+fi
+printf 'Previous binary saved at %s\n' "$backup"
 printf '%s\n' "$expected" > "$stamp_tmp"
 chmod 600 "$stamp_tmp"
 chmod 755 "$tmp"
 mv -f -- "$tmp" "$target"
-if ! mv -fT -- "$stamp_tmp" "$flow_dir/binary.sha256"; then
+if ! mv -fT -- "$stamp_tmp" "$stamp"; then
     if cp -p -- "$backup" "$tmp" && mv -f -- "$tmp" "$target"; then
         echo 'Could not install the hash file; restored the previous binary' >&2
     else

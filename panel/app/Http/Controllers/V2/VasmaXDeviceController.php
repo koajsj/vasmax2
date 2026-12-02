@@ -31,7 +31,8 @@ final class VasmaXDeviceController extends Controller
         );
 
         return $this->success([
-            'items' => $this->telemetry->forDevices($page->items(), $request->route('userId') !== null),
+            'items' => $this->telemetry->forDevices($page->items(), includeNodes: $request->route('userId') !== null,
+                includePeer: $request->route('userId') === null),
             'page' => $page->currentPage(),
             'per_page' => $page->perPage(),
             'has_more' => $page->hasMorePages(),

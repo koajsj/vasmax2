@@ -1,0 +1,52 @@
+# Include this file in the nginx http context and replace the example host and TLS paths.
+# This example assumes nginx is the only trusted edge and the panel uses the loopback Compose port.
+log_format vasmax_panel_safe '$remote_addr [$time_iso8601] $request_method $status $body_bytes_sent $request_time';
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name panel.example.invalid;
+    access_log /var/log/nginx/vasmax-panel-access.log vasmax_panel_safe;
+    error_log /dev/null crit;
+    return 308 https://panel.example.invalid$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name panel.example.invalid;
+
+    ssl_certificate /etc/ssl/vasmax/fullchain.pem;
+    ssl_certificate_key /etc/ssl/vasmax/private.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    access_log /var/log/nginx/vasmax-panel-access.log vasmax_panel_safe;
+    # Upstream errors can include the original path or query, which can contain subscription credentials.
+    error_log /dev/null crit;
+    client_max_body_size 4m;
+
+    location ~* ^/theme/(?![A-Za-z0-9_-]+/assets/) {
+        return 404;
+    }
+
+    location ~* ^/(?:theme|plugins)/.*(?:\.(?:php[0-9]*|phtml|phar)(?:[./]|$)|/\.) {
+        return 404;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:7001;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host panel.example.invalid;
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Host panel.example.invalid;
+        proxy_set_header X-Forwarded-Port 443;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Prefix "";
+        proxy_cache off;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 65s;
+    }
+}

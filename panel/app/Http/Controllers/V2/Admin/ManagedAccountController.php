@@ -26,7 +26,7 @@ class ManagedAccountController extends Controller
             'email' => ['nullable', 'string', 'email:strict', 'max:64', Rule::unique('v2_user')],
             'password' => WebCredentials::passwordRules(),
             'force_password_change' => ['sometimes', 'boolean'],
-            'plan_id' => ['nullable', 'integer', Rule::exists('v2_plan', 'id')],
+            'plan_id' => ['nullable', 'integer', Rule::exists('v2_plan', 'id')->whereNull('archived_at')],
             'expired_at' => ['nullable', 'integer', 'min:1'],
             'transfer_enable' => ['sometimes', 'integer', 'min:0'],
             'speed_limit' => ['nullable', 'integer', 'min:0', 'max:100000'],

@@ -25,7 +25,7 @@ final class FlowPolicy
     public function offer(VasmaXNodeCredential $node, string $core, string $journalId, int $now): array
     {
         $serverId = (int) $node->server_id;
-        $server = Server::query()->findOrFail($serverId);
+        $server = Server::query()->lockForUpdate()->findOrFail($serverId);
         abort_unless(self::requiredCore($server) === $core, 422, 'Core does not support this node protocol');
 
         $scope = ['server_id' => $serverId, 'core' => $core];
@@ -177,7 +177,7 @@ final class FlowPolicy
         }
 
         // Ledger ingestion, account resets and device changes use this same user row lock.
-        $users = User::query()->whereIntegerInRaw('id', $candidates->all())->orderBy('id')->lockForUpdate()->get()
+        $users = User::query()->with('plan:id,archived_at,allowed_protocols,allowed_node_ids,speed_limit,upload_mbps,download_mbps')->whereIntegerInRaw('id', $candidates->all())->orderBy('id')->lockForUpdate()->get()
             ->filter(fn (User $user): bool => $this->eligible($user, $server, $now))->values();
         if ($users->isEmpty()) {
             return [];
@@ -218,10 +218,7 @@ final class FlowPolicy
             $slotCount = max(1, $nodes->filter(fn (Server $candidate): bool => $this->eligible($user, $candidate, $now))->count());
             $userLeases = $leases->get($userId, collect())->groupBy('subject');
             $userRates = $userLeases->get('', collect());
-            $rates = $this->allocateRates($userRates, $identity, [
-                'upload_mbps' => (int) $user->upload_mbps,
-                'download_mbps' => (int) $user->download_mbps,
-                'total_mbps' => (int) $user->speed_limit,
+            $rates = $this->allocateRates($userRates, $identity, AccountPolicy::rateLimits($user) + [
                 'connection_limit' => (int) $user->connection_limit,
             ], $slotCount);
             if ($rates === null) {
@@ -437,7 +434,7 @@ final class FlowPolicy
 
     private function eligible(User $user, Server $server, int $now): bool
     {
-        return !$user->proxyAccessBlocked() && ($user->expired_at === null || (int) $user->expired_at > $now + self::CLOCK_MARGIN)
+        return $server->vasmax_drained_at === null && !$user->proxyAccessBlocked() && ($user->expired_at === null || (int) $user->expired_at > $now + self::CLOCK_MARGIN)
             && $user->group_id !== null && in_array((int) $user->group_id, array_map('intval', $server->group_ids ?? []), true)
             && AccountPolicy::permits($user, $server);
     }

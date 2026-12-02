@@ -33,23 +33,25 @@ COPY --from=web /source/public/build /www/public/build
 
 COPY .docker/supervisor/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 
-RUN composer install --no-cache --no-dev \
+RUN mkdir -p /data storage/app/public storage/framework/cache/data storage/framework/sessions \
+        storage/framework/views storage/logs/supervisor storage/theme bootstrap/cache public/theme public/plugins \
+    && composer install --no-cache --no-dev \
     && php artisan storage:link \
     && cp -r plugins/ /opt/default-plugins/ \
-    && mkdir -p /data storage/logs/supervisor bootstrap/cache public/theme \
-    && chown -R www:www storage bootstrap/cache plugins theme public/theme \
+    && chown -R www:www storage bootstrap/cache public/theme public/plugins \
     && chown redis:redis /data \
     && chmod 750 /data
 
 ENV ENABLE_WEB=true \
     ENABLE_HORIZON=true \
+    ENABLE_SCHEDULER=true \
     ENABLE_REDIS=false \
     ENABLE_WS_SERVER=false
 
 EXPOSE 7001
 CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/conf.d/supervisord.conf"]
 
-# Default deployment supervises only the web workers and uses external Redis.
+# Default deployment runs web, queue and scheduler workers as www and uses external Redis.
 FROM legacy AS panel
 ARG VASMAX_PRODUCT_VERSION
 ARG VASMAX_PANEL_REVISION

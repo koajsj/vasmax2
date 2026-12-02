@@ -31,3 +31,4 @@ bun.lockb
 compose.yaml
 .scribe
 /public/build
+/storage/database.sqlite*

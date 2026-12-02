@@ -60,27 +60,19 @@ class CheckCommission extends Command
 
     public function autoPayCommission()
     {
-        $orders = Order::where('commission_status', 1)
-            ->where('invite_user_id', '!=', NULL)
-            ->get();
-        foreach ($orders as $order) {
-            try{
-                DB::beginTransaction();
-                if (!$this->payHandle($order->invite_user_id, $order)) {
-                    DB::rollBack();
-                    continue;
-                }
-                $order->commission_status = 2;
-                if (!$order->save()) {
-                    DB::rollBack();
-                    continue;
-                }
-                DB::commit();
-            } catch (\Exception $e){
-                DB::rollBack();
-                throw $e;
-            }
-        }
+        Order::where('commission_status', 1)->whereNotNull('invite_user_id')->lazyById(200)
+            ->each(function (Order $candidate): void {
+                DB::transaction(function () use ($candidate): void {
+                    $order = Order::lockForUpdate()->find($candidate->id);
+                    if (!$order || $order->commission_status !== 1 || !$order->invite_user_id
+                        || $order->status !== Order::STATUS_COMPLETED) {
+                        return;
+                    }
+                    $this->payHandle($order->invite_user_id, $order);
+                    $order->commission_status = 2;
+                    $order->saveOrFail();
+                }, 3);
+            });
     }
 
     public function payHandle($inviteUserId, Order $order)
@@ -107,10 +99,6 @@ class CheckCommission extends Command
                 $inviter->increment('balance', $commissionBalance);
             } else {
                 $inviter->increment('commission_balance', $commissionBalance);
-            }
-            if (!$inviter->save()) {
-                DB::rollBack();
-                return false;
             }
             CommissionLog::create([
                 'invite_user_id' => $inviteUserId,

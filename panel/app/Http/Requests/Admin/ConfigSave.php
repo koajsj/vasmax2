@@ -26,8 +26,8 @@ class ConfigSave extends FormRequest
         'force_https' => '',
         'app_name' => '',
         'app_description' => '',
-        'app_url' => 'nullable|url',
-        'subscribe_url' => 'nullable',
+        'app_url' => 'nullable|url:http,https|max:2048',
+        'subscribe_url' => 'nullable|string|max:4096',
         'try_out_enable' => '',
         'try_out_plan_id' => 'integer',
         'try_out_hour' => 'numeric',
@@ -44,9 +44,9 @@ class ConfigSave extends FormRequest
         'change_order_event_id' => '',
         'show_info_to_server_enable' => '',
         'show_protocol_to_server_enable' => '',
-        'subscribe_path' => '',
+        'subscribe_path' => 'sometimes|required|string|max:64|regex:/\A[A-Za-z0-9_-]+\z/i',
         // server
-        'server_token' => 'nullable|min:16',
+        'server_token' => 'nullable|string|min:16|max:512',
         'server_api_prefix' => 'nullable|regex:/^[a-zA-Z0-9_\-\/]+$/',
         'server_pull_interval' => 'integer',
         'server_push_interval' => 'integer',
@@ -60,17 +60,17 @@ class ConfigSave extends FormRequest
         'frontend_theme_color' => 'nullable|in:default,darkblue,black,green',
         'frontend_background_url' => 'nullable|url',
         // email
-        'email_template' => '',
-        'email_host' => '',
-        'email_port' => '',
+        'email_template' => 'sometimes|required|string|max:64|regex:/\A[A-Za-z0-9_-]+\z/',
+        'email_host' => 'nullable|string|max:253|regex:/\A[A-Za-z0-9.:-]+\z/',
+        'email_port' => 'nullable|integer|between:1,65535',
         'email_username' => '',
-        'email_password' => '',
-        'email_encryption' => '',
-        'email_from_address' => '',
+        'email_password' => 'nullable|string|max:4096',
+        'email_encryption' => 'nullable|in:ssl,tls',
+        'email_from_address' => 'nullable|email:strict|max:254',
         'remind_mail_enable' => '',
         // telegram
         'telegram_bot_enable' => '',
-        'telegram_bot_token' => '',
+        'telegram_bot_token' => 'nullable|string|max:128|regex:/\A[0-9]+:[A-Za-z0-9_-]+\z/',
         'telegram_webhook_url' => 'nullable|url',
         'telegram_discuss_id' => '',
         'telegram_channel_id' => '',
@@ -86,15 +86,15 @@ class ConfigSave extends FormRequest
         'email_whitelist_enable' => 'boolean',
         'email_whitelist_suffix' => 'nullable|array',
         'email_gmail_limit_enable' => 'boolean',
-        'captcha_enable' => '',
+        'captcha_enable' => 'nullable|in:0,1,2,3,true,false',
         'captcha_type' => 'in:recaptcha,turnstile,recaptcha-v3',
         'recaptcha_enable' => 'boolean',
-        'recaptcha_key' => '',
+        'recaptcha_key' => 'nullable|string|max:4096',
         'recaptcha_site_key' => '',
-        'recaptcha_v3_secret_key' => '',
+        'recaptcha_v3_secret_key' => 'nullable|string|max:4096',
         'recaptcha_v3_site_key' => '',
         'recaptcha_v3_score_threshold' => 'numeric|min:0|max:1',
-        'turnstile_secret_key' => '',
+        'turnstile_secret_key' => 'nullable|string|max:4096',
         'turnstile_site_key' => '',
         'email_verify' => 'bool',
         // 本地验证码设置
@@ -108,7 +108,7 @@ class ConfigSave extends FormRequest
         'register_limit_by_ip_enable' => 'boolean',
         'register_limit_count' => 'integer',
         'register_limit_expire' => 'integer',
-        'secure_path' => 'min:8|regex:/^[\w-]*$/',
+        'secure_path' => 'sometimes|required|string|min:8|max:80|regex:/\A[A-Za-z0-9_-]+\z/',
         'password_limit_enable' => 'boolean',
         'password_limit_count' => 'integer',
         'password_limit_expire' => 'integer',
@@ -126,6 +126,13 @@ class ConfigSave extends FormRequest
      *
      * @return array
      */
+    protected function prepareForValidation(): void
+    {
+        if (is_bool($this->input('captcha_enable'))) {
+            $this->merge(['captcha_enable' => (int) $this->input('captcha_enable')]);
+        }
+    }
+
     public function rules()
     {
         return self::RULES;

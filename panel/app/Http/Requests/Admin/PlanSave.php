@@ -3,6 +3,8 @@
 namespace App\Http\Requests\Admin;
 
 use App\Models\Plan;
+use App\Services\VasmaX\AccountPolicy;
+use Illuminate\Validation\Rule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -23,97 +25,30 @@ class PlanSave extends FormRequest
     public function rules(): array
     {
         return [
-            'id' => 'nullable|integer',
+            'id' => ['nullable', 'integer', 'min:1'],
             'name' => 'required|string|max:255',
-            'content' => 'nullable|string',
-            'reset_traffic_method' => 'integer|nullable',
-            'transfer_enable' => 'integer|required|min:1',
-            'prices' => 'nullable|array',
-            'prices.*' => 'nullable|numeric|min:0',
-            'group_id' => 'integer|nullable',
-            'speed_limit' => 'integer|nullable|min:0',
-            'device_limit' => 'integer|nullable|min:0',
-            'capacity_limit' => 'integer|nullable|min:0',
-            'tags' => 'array|nullable',
+            'content' => ['nullable', 'string', 'max:16000'],
+            'reset_traffic_method' => ['nullable', Rule::in([0, 1, 2, 3, 4])],
+            'transfer_enable' => 'integer|required|between:1,8388607',
+            'prices' => ['nullable', 'array:' . implode(',', array_keys(Plan::getAvailablePeriods()))],
+            'prices.*' => ['nullable', 'numeric', 'between:0,21474836.47', 'decimal:0,2'],
+            'group_id' => ['required', 'integer', Rule::exists('v2_server_group', 'id')],
+            'speed_limit' => 'integer|nullable|between:0,100000',
+            'upload_mbps' => 'integer|nullable|between:0,100000',
+            'download_mbps' => 'integer|nullable|between:0,100000',
+            'device_limit' => 'integer|nullable|between:0,10000',
+            'capacity_limit' => 'integer|nullable|between:0,2147483647',
+            'tags' => ['nullable', 'list', 'max:30'],
+            'tags.*' => ['string', 'max:64'],
+            'show' => ['sometimes', 'boolean'],
+            'sell' => ['sometimes', 'boolean'],
+            'renew' => ['sometimes', 'boolean'],
+            'force_update' => ['sometimes', 'boolean'],
+            'allowed_protocols' => ['sometimes', 'nullable', 'list', 'max:12'],
+            'allowed_protocols.*' => ['distinct', Rule::in(AccountPolicy::PROTOCOLS)],
+            'allowed_node_ids' => ['sometimes', 'nullable', 'list', 'max:500'],
+            'allowed_node_ids.*' => ['integer', 'distinct', Rule::exists('v2_server', 'id')],
         ];
-    }
-
-    /**
-     * Configure the validator instance.
-     */
-    public function withValidator(Validator $validator): void
-    {
-        $validator->after(function (Validator $validator) {
-            $this->validatePrices($validator);
-        });
-    }
-
-    /**
-     * 验证价格配置
-     */
-    protected function validatePrices(Validator $validator): void
-    {
-        $prices = $this->input('prices', []);
-        
-        if (empty($prices)) {
-            return;
-        }
-
-        // 获取所有有效的周期
-        $validPeriods = array_keys(Plan::getAvailablePeriods());
-        
-        foreach ($prices as $period => $price) {
-            // 验证周期是否有效
-            if (!in_array($period, $validPeriods)) {
-                $validator->errors()->add(
-                    "prices.{$period}", 
-                    "不支持的订阅周期: {$period}"
-                );
-                continue;
-            }
-
-            // 价格可以为 null、空字符串或大于 0 的数字
-            if ($price !== null && $price !== '') {
-                // 转换为数字进行验证
-                $numericPrice = is_numeric($price) ? (float) $price : null;
-                
-                if ($numericPrice === null) {
-                    $validator->errors()->add(
-                        "prices.{$period}", 
-                        "价格必须是数字格式"
-                    );
-                } elseif ($numericPrice < 0) {
-                    $validator->errors()->add(
-                        "prices.{$period}", 
-                        "价格必须大于等于 0（如不需要此周期请留空）"
-                    );
-                }
-            }
-        }
-    }
-
-    /**
-     * 处理验证后的数据
-     */
-    protected function passedValidation(): void
-    {
-        // 清理和格式化价格数据
-        $prices = $this->input('prices', []);
-        $cleanedPrices = [];
-
-        foreach ($prices as $period => $price) {
-            // 只保留有效的正数价格
-            if ($price !== null && $price !== '' && is_numeric($price)) {
-                $numericPrice = (float) $price;
-                if ($numericPrice > 0) {
-                    // 转换为浮点数并保留两位小数
-                    $cleanedPrices[$period] = round($numericPrice, 2);
-                }
-            }
-        }
-
-        // 更新请求中的价格数据
-        $this->merge(['prices' => $cleanedPrices]);
     }
 
     /**

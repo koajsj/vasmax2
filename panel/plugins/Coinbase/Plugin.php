@@ -5,6 +5,8 @@ namespace Plugin\Coinbase;
 use App\Services\Plugin\AbstractPlugin;
 use App\Contracts\PaymentInterface;
 use App\Exceptions\ApiException;
+use App\Services\PaymentGatewayHttp;
+use App\Services\PaymentService;
 
 class Plugin extends AbstractPlugin implements PaymentInterface
 {
@@ -62,77 +64,44 @@ class Plugin extends AbstractPlugin implements PaymentInterface
             ],
         ];
 
-        $params_string = http_build_query($params);
-        $ret_raw = $this->curlPost($this->getConfig('coinbase_url'), $params_string);
-        $ret = @json_decode($ret_raw, true);
-
-        if (empty($ret['data']['hosted_url'])) {
-            throw new ApiException("error!");
-        }
-        
-        return [
-            'type' => 1,
-            'data' => $ret['data']['hosted_url'],
-        ];
-    }
-
-    public function notify($params): array
-    {
-        $payload = trim(request()->getContent());
-        $json_param = json_decode($payload, true);
-
-        $headerName = 'X-Cc-Webhook-Signature';
-        $headers = getallheaders();
-        $signatureHeader = isset($headers[$headerName]) ? $headers[$headerName] : '';
-        $computedSignature = \hash_hmac('sha256', $payload, $this->getConfig('coinbase_webhook_key'));
-
-        if (!$this->hashEqual($signatureHeader, $computedSignature)) {
-            throw new ApiException('HMAC signature does not match', 400);
+        $result = PaymentGatewayHttp::request((string) $this->getConfig('coinbase_url'), [
+            'X-CC-Api-Key: ' . $this->getConfig('coinbase_api_key'),
+            'X-CC-Version: 2018-03-22',
+            'Content-Type: application/json',
+        ], json_encode($params, JSON_THROW_ON_ERROR));
+        if (!is_string($result['data']['hosted_url'] ?? null)) {
+            throw new ApiException('Payment gateway response was invalid', 503);
         }
 
-        $out_trade_no = $json_param['event']['data']['metadata']['outTradeNo'];
-        $pay_trade_no = $json_param['event']['id'];
-        
-        return [
-            'trade_no' => $out_trade_no,
-            'callback_no' => $pay_trade_no
-        ];
+        return ['type' => 1, 'data' => $result['data']['hosted_url']];
     }
 
-    private function curlPost($url, $params = false)
+    public function notify($params): array|bool
     {
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $url);
-        curl_setopt($ch, CURLOPT_HEADER, false);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 300);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $params);
-        curl_setopt(
-            $ch,
-            CURLOPT_HTTPHEADER,
-            array('X-CC-Api-Key:' . $this->getConfig('coinbase_api_key'), 'X-CC-Version: 2018-03-22')
-        );
-        $result = curl_exec($ch);
-        curl_close($ch);
-        return $result;
-    }
-
-    private function hashEqual($str1, $str2)
-    {
-        if (function_exists('hash_equals')) {
-            return \hash_equals($str1, $str2);
-        }
-
-        if (strlen($str1) != strlen($str2)) {
+        $payload = request()->getContent();
+        $signature = request()->header('X-CC-Webhook-Signature');
+        $secret = (string) $this->getConfig('coinbase_webhook_key');
+        if (!is_string($signature) || $secret === '' || !hash_equals(hash_hmac('sha256', $payload, $secret), $signature)) {
             return false;
-        } else {
-            $res = $str1 ^ $str2;
-            $ret = 0;
-
-            for ($i = strlen($res) - 1; $i >= 0; $i--) {
-                $ret |= ord($res[$i]);
-            }
-            return !$ret;
         }
+        $event = json_decode($payload, true)['event'] ?? null;
+        if (!is_array($event)) {
+            return false;
+        }
+        if (($event['type'] ?? null) !== 'charge:confirmed') {
+            return ['ignored' => true];
+        }
+        $price = $event['data']['pricing']['local'] ?? [];
+        $amount = PaymentService::minorUnits($price['amount'] ?? null);
+        if (($price['currency'] ?? null) !== 'CNY' || $amount === null) {
+            return false;
+        }
+
+        // Keep the existing event reference so historical confirmed deliveries remain idempotent.
+        return [
+            'trade_no' => $event['data']['metadata']['outTradeNo'] ?? null,
+            'callback_no' => $event['id'] ?? null,
+            'amount_minor' => $amount,
+        ];
     }
-} 
+}

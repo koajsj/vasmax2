@@ -53,7 +53,7 @@ class OrderController extends Controller
             return $this->fail([400, __('Subscription plan does not exist')]);
         }
         if ($order->surplus_order_ids) {
-            $order['surplus_orders'] = Order::whereIn('id', $order->surplus_order_ids)->get();
+            $order['surplus_orders'] = Order::where('user_id', $request->user()->id)->whereIn('id', $order->surplus_order_ids)->get();
         }
         return $this->success(OrderResource::make($order));
     }
@@ -117,47 +117,54 @@ class OrderController extends Controller
 
     public function checkout(Request $request)
     {
-        $tradeNo = $request->input('trade_no');
-        $method = $request->input('method');
-        $order = Order::where('trade_no', $tradeNo)
-            ->where('user_id', $request->user()->id)
-            ->where('status', 0)
-            ->first();
-        if (!$order) {
-            return $this->fail([400, __('Order does not exist or has been paid')]);
+        $data = $request->validate([
+            'trade_no' => ['required', 'string', 'max:36'],
+            'method' => ['nullable', 'integer', 'min:1'],
+            'token' => ['nullable', 'string', 'max:2048'],
+        ]);
+        $methods = isset($data['method']) ? PaymentService::getAllPaymentMethodNames() : [];
+        [$order, $payment] = DB::transaction(function () use ($request, $data, $methods): array {
+            $order = Order::where('trade_no', $data['trade_no'])->where('user_id', $request->user()->id)
+                ->where('status', Order::STATUS_PENDING)->lockForUpdate()->first();
+            if (!$order) {
+                throw new ApiException(__('Order does not exist or has been paid'));
+            }
+            if ($order->total_amount === 0) {
+                return [$order, null];
+            }
+            $method = (int) ($data['method'] ?? 0);
+            if ($method <= 0 || ($order->payment_id !== null && $order->payment_id !== $method)) {
+                throw new ApiException('请选择此订单已选的支付方式，或取消订单后重新下单。', 409);
+            }
+            $payment = Payment::lockForUpdate()->find($method);
+            if (!$payment || !$payment->enable || !in_array($payment->payment, $methods, true)) {
+                throw new ApiException(__('Payment method is not available'));
+            }
+            if ($order->payment_id === null) {
+                $order->payment_id = $method;
+                $order->handling_amount = (int) round(
+                    ($order->total_amount * ((float) $payment->handling_fee_percent / 100)) + (int) $payment->handling_fee_fixed
+                );
+                $order->saveOrFail();
+            }
+            return [$order, $payment];
+        }, 3);
+
+        if (!$payment) {
+            if (!(new OrderService($order))->paid($order->trade_no)) {
+                return $this->fail([409, '订单已发生变化，无需重复付款。']);
+            }
+            return response(['type' => -1, 'data' => true])->header('Cache-Control', 'no-store');
         }
-        // free process
-        if ($order->total_amount <= 0) {
-            $orderService = new OrderService($order);
-            if (!$orderService->paid($order->trade_no))
-                return $this->fail([400, '支付失败']);
-            return response([
-                'type' => -1,
-                'data' => true
-            ]);
-        }
-        $payment = Payment::find($method);
-        if (!$payment || !$payment->enable) {
-            return $this->fail([400, __('Payment method is not available')]);
-        }
+
         $paymentService = new PaymentService($payment->payment, $payment->id);
-        $order->handling_amount = NULL;
-        if ($payment->handling_fee_fixed || $payment->handling_fee_percent) {
-            $order->handling_amount = (int) round(($order->total_amount * ($payment->handling_fee_percent / 100)) + $payment->handling_fee_fixed);
-        }
-        $order->payment_id = $method;
-        if (!$order->save())
-            return $this->fail([400, __('Request failed, please try again later')]);
         $result = $paymentService->pay([
-            'trade_no' => $tradeNo,
-            'total_amount' => isset($order->handling_amount) ? ($order->total_amount + $order->handling_amount) : $order->total_amount,
+            'trade_no' => $order->trade_no,
+            'total_amount' => $order->total_amount + ($order->handling_amount ?? 0),
             'user_id' => $order->user_id,
-            'stripe_token' => $request->input('token')
+            'stripe_token' => $data['token'] ?? null,
         ]);
-        return response([
-            'type' => $result['type'],
-            'data' => $result['data']
-        ]);
+        return response(['type' => $result['type'], 'data' => $result['data']])->header('Cache-Control', 'no-store');
     }
 
     public function check(Request $request)
@@ -183,6 +190,7 @@ class OrderController extends Controller
             'handling_fee_percent'
         ])
             ->where('enable', 1)
+            ->whereIn('payment', PaymentService::getAllPaymentMethodNames())
             ->orderBy('sort', 'ASC')
             ->get();
 

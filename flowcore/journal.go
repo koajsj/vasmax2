@@ -46,15 +46,16 @@ type registeredGrant struct {
 }
 
 type checkpoint struct {
-	ID      string                     `json:"id"`
-	Next    int64                      `json:"next"`
-	Acked   int64                      `json:"acked"`
-	Version int64                      `json:"version"`
-	Spent   map[string]int64           `json:"spent"`
-	Pending map[string]intentRecord    `json:"pending"`
-	Open    map[string]journalEntry    `json:"open"`
-	Grants  map[string]registeredGrant `json:"grants,omitempty"`
-	Entries []journalEntry             `json:"entries"`
+	GrantDayFloor int64                      `json:"grant_day_floor,omitempty"`
+	ID            string                     `json:"id"`
+	Next          int64                      `json:"next"`
+	Acked         int64                      `json:"acked"`
+	Version       int64                      `json:"version"`
+	Spent         map[string]int64           `json:"spent"`
+	Pending       map[string]intentRecord    `json:"pending"`
+	Open          map[string]journalEntry    `json:"open"`
+	Grants        map[string]registeredGrant `json:"grants,omitempty"`
+	Entries       []journalEntry             `json:"entries"`
 }
 
 type record struct {
@@ -68,20 +69,21 @@ type record struct {
 }
 
 type journal struct {
-	file    *os.File
-	lock    *os.File
-	path    string
-	size    int64
-	id      string
-	next    int64
-	acked   int64
-	version int64
-	entries []journalEntry
-	intents map[string]intentRecord
-	spent   map[string]int64
-	open    map[string]journalEntry
-	grants  map[string]registeredGrant
-	broken  bool
+	file          *os.File
+	lock          *os.File
+	path          string
+	size          int64
+	id            string
+	next          int64
+	acked         int64
+	version       int64
+	entries       []journalEntry
+	intents       map[string]intentRecord
+	spent         map[string]int64
+	open          map[string]journalEntry
+	grants        map[string]registeredGrant
+	broken        bool
+	grantDayFloor int64
 }
 
 func openPrivateFile(path string, flags int) (*os.File, error) {
@@ -185,7 +187,7 @@ func (j *journal) recover() error {
 
 func (j *journal) view() checkpoint {
 	return checkpoint{
-		ID: j.id, Next: j.next, Acked: j.acked, Version: j.version,
+		ID: j.id, Next: j.next, Acked: j.acked, Version: j.version, GrantDayFloor: j.grantDayFloor,
 		Spent: j.spent, Pending: j.intents, Open: j.open, Entries: j.entries, Grants: j.grants,
 	}
 }
@@ -200,6 +202,9 @@ func (j *journal) compact() error {
 	defer os.Remove(temp.Name())
 	view := j.view()
 	data, err := json.Marshal(record{Checkpoint: &view})
+	if err == nil && len(data)+1 > maxWAL {
+		err = ErrStore
+	}
 	if err == nil {
 		_, err = temp.Write(append(data, '\n'))
 	}
@@ -237,6 +242,9 @@ func (j *journal) write(rec record) error {
 		}
 	}
 	data, err := json.Marshal(rec)
+	if err == nil && j.size+int64(len(data)+1) > maxWAL {
+		err = ErrStore
+	}
 	if err == nil {
 		_, err = j.file.Write(append(data, '\n'))
 	}
@@ -258,10 +266,17 @@ func (j *journal) apply(rec record) error {
 	switch {
 	case rec.Checkpoint != nil:
 		c := rec.Checkpoint
-		if j.id != "" || c.ID == "" || c.Next <= c.Acked || c.Spent == nil || c.Pending == nil || c.Open == nil {
+		if j.id != "" || c.ID == "" || c.Next <= c.Acked || c.Spent == nil || c.Pending == nil || c.Open == nil ||
+			c.GrantDayFloor < 0 || len(c.Pending) > maxInFlight || len(c.Grants) > maxGrants {
 			return ErrStore
 		}
 		j.id, j.next, j.acked, j.version = c.ID, c.Next, c.Acked, c.Version
+		for id, intent := range c.Pending {
+			if !connectionIDPattern.MatchString(id) || id != intent.ID || intent.Entry.Bytes < 0 || intent.Entry.Bytes > maxTransfer {
+				return ErrStore
+			}
+		}
+		j.grantDayFloor = c.GrantDayFloor
 		j.spent, j.intents, j.open, j.entries = c.Spent, c.Pending, c.Open, c.Entries
 		if c.Grants != nil {
 			j.grants = c.Grants
@@ -270,7 +285,7 @@ func (j *journal) apply(rec record) error {
 		return ErrStore
 	case rec.Intent != nil:
 		pending := *rec.Intent
-		if pending.ID == "" || pending.Entry.Bytes < 0 || pending.Entry.Bytes > maxTransfer {
+		if !connectionIDPattern.MatchString(pending.ID) || pending.Entry.Bytes < 0 || pending.Entry.Bytes > maxTransfer || len(j.intents) >= maxInFlight {
 			return ErrStore
 		}
 		if _, exists := j.intents[pending.ID]; exists {
@@ -305,8 +320,12 @@ func (j *journal) apply(rec record) error {
 				if !exists || grant.Sealed || grant.UserID != entry.UserID || entry.RecordedAt/86400 <= grant.Day {
 					return ErrStore
 				}
-				grant.Sealed = true
-				j.grants[entry.GrantID] = grant
+				if grant.Day < j.grantDayFloor {
+					delete(j.grants, entry.GrantID)
+				} else {
+					grant.Sealed = true
+					j.grants[entry.GrantID] = grant
+				}
 				delete(j.spent, entry.GrantID)
 			default:
 				return ErrStore
@@ -331,7 +350,7 @@ func (j *journal) apply(rec record) error {
 		}
 		j.version = *rec.Version
 		for id, grant := range rec.Grants {
-			if _, exists := j.grants[id]; exists {
+			if _, exists := j.grants[id]; exists || grant.Day < j.grantDayFloor {
 				return ErrStore
 			}
 			j.grants[id] = grant
@@ -363,14 +382,32 @@ func (j *journal) commit(intentID string, entry journalEntry) error {
 }
 
 func (j *journal) sealPastGrants(now time.Time, limit int) {
-	if limit <= 0 || j.broken {
+	if j.broken {
+		return
+	}
+	day := now.Unix() / 86400
+	// Advance the persisted floor before discarding a sealed grant. Even
+	// a clock rollback cannot reopen a grant from an earlier UTC day.
+	if day > j.grantDayFloor {
+		j.grantDayFloor = day
+		for id, grant := range j.grants {
+			if grant.Sealed && grant.Day < day {
+				delete(j.grants, id)
+			}
+		}
+		// Store the floor in the checkpoint, using a format that older
+		// readers can replay without dropping any unacknowledged events.
+		if err := j.compact(); err != nil {
+			return
+		}
+	}
+	if limit <= 0 {
 		return
 	}
 	busy := make(map[string]bool, len(j.intents))
 	for _, intent := range j.intents {
 		busy[intent.Entry.GrantID] = true
 	}
-	day := now.Unix() / 86400
 	for id, grant := range j.grants {
 		if grant.Sealed || grant.Day >= day || busy[id] {
 			continue

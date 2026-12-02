@@ -43,7 +43,7 @@ class ServerService
     public static function getAvailableServers(User $user): array
     {
         $query = Server::whereJsonContains('group_ids', (string) $user->group_id)
-            ->where('show', true)
+            ->where('show', true)->whereNull('vasmax_drained_at')
             ->orderBy('sort', 'ASC');
         $flowNodes = null;
         if (config('vasmax.require_flow_core')) {
@@ -81,7 +81,7 @@ class ServerService
      */
     public static function getAvailableUsers(Server $node, bool $signedFlow = false)
     {
-        if (config('vasmax.require_flow_core') && !$signedFlow) {
+        if ($node->vasmax_drained_at !== null || (config('vasmax.require_flow_core') && !$signedFlow)) {
             return collect();
         }
         $users = User::query()
@@ -94,8 +94,10 @@ class ServerService
             ->where('banned', 0)
             ->whereNull('suspended_at')
             ->whereNull('closed_at')
+            ->with('plan:id,archived_at,allowed_protocols,allowed_node_ids,speed_limit,upload_mbps,download_mbps')
             ->select([
                 'id',
+                'plan_id',
                 'uuid',
                 'speed_limit',
                 'device_limit',
@@ -104,7 +106,11 @@ class ServerService
             ])
             ->get()
             ->filter(fn (User $user) => AccountPolicy::permits($user, $node))
-            ->map(fn (User $user) => (object) $user->only(['id', 'uuid', 'speed_limit', 'device_limit']))
+            ->map(function (User $user): object {
+                $data = $user->only(['id', 'uuid', 'speed_limit', 'device_limit']);
+                $data['speed_limit'] = AccountPolicy::rateLimits($user)['total_mbps'] ?: null;
+                return (object) $data;
+            })
             ->values();
         return HookManager::filter('server.users.get', $users, $node);
     }

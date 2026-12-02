@@ -3,6 +3,7 @@
 namespace App\Services\Plugin;
 
 use App\Models\Plugin;
+use Composer\InstalledVersions;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -10,6 +11,7 @@ use Illuminate\Support\Facades\View;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class PluginManager
@@ -17,6 +19,8 @@ class PluginManager
     protected string $pluginPath;
     protected array $loadedPlugins = [];
     protected bool $pluginsInitialized = false;
+    private array $activePlugins = [];
+    private array $runtimeErrors = [];
     protected array $configTypesCache = [];
 
     public function __construct()
@@ -37,7 +41,140 @@ class PluginManager
      */
     public function getPluginPath(string $pluginCode): string
     {
+        if (!preg_match('/\A[a-z][a-z0-9]*(?:_[a-z0-9]+)*\z/', $pluginCode) || strlen($pluginCode) > 64) {
+            throw new \InvalidArgumentException('Invalid plugin code');
+        }
         return $this->pluginPath . '/' . Str::studly($pluginCode);
+    }
+
+    public function manifest(string $pluginCode): ?array
+    {
+        $root = $this->getPluginPath($pluginCode);
+        $file = $root . '/config.json';
+        if (!is_dir($root) || is_link($root) || !is_file($file) || is_link($file) || filesize($file) > 262144) {
+            return null;
+        }
+        $config = json_decode(File::get($file), true, 24);
+        return is_array($config) && $this->validateConfig($config) && $config['code'] === $pluginCode ? $config : null;
+    }
+
+    public function deployedManifests(): array
+    {
+        $manifests = [];
+        foreach (File::directories($this->pluginPath) as $root) {
+            $file = $root . '/config.json';
+            if (is_link($root) || !is_file($file) || is_link($file) || filesize($file) > 262144) {
+                continue;
+            }
+            $config = json_decode(File::get($file), true, 24);
+            $code = $config['code'] ?? null;
+            if (is_string($code) && $this->validateConfig($config) && $this->getPluginPath($code) === $root) {
+                $manifests[$code] = $config;
+            }
+        }
+        return $manifests;
+    }
+
+    public function runtimeStatus(string $code, bool $installed, bool $enabled): array
+    {
+        if ($enabled) {
+            $this->initializeEnabledPlugins();
+        }
+        $active = isset($this->activePlugins[$code]);
+        $error = $this->runtimeErrors[$code] ?? null;
+        if ($this->manifest($code) === null) {
+            return ['runtime_status' => 'unavailable', 'runtime_error' => 'MANIFEST_UNAVAILABLE'];
+        }
+
+        return [
+            'runtime_status' => match (true) {
+                !$installed => 'not_installed',
+                !$enabled => 'disabled',
+                $active => 'active',
+                default => 'failed',
+            },
+            'runtime_error' => $enabled && !$active ? ($error ?? 'BOOT_FAILED') : null,
+        ];
+    }
+
+    public function dependencies(array $manifest): array
+    {
+        $result = [];
+        foreach (($manifest['require'] ?? []) as $name => $constraint) {
+            $version = match (true) {
+                $name === 'xboard' => (string) config('app.version', ''),
+                $name === 'php' => PHP_VERSION,
+                str_starts_with($name, 'ext-') => phpversion(substr($name, 4)),
+                InstalledVersions::isInstalled($name) => InstalledVersions::getVersion($name),
+                default => null,
+            };
+            $result[] = [
+                'name' => $name,
+                'constraint' => $constraint,
+                'satisfied' => is_string($version) && self::matchesRequirement($version, $constraint),
+            ];
+        }
+        return $result;
+    }
+
+    private static function matchesRequirement(string $version, string $constraint): bool
+    {
+        if ($constraint === '*') {
+            return $version !== '';
+        }
+        if (!preg_match('/\A(>=|<=|>|<|=|\^|~)?\s*(\d+)\.(\d+)(?:\.(\d+))?\z/', $constraint, $parts)) {
+            return false;
+        }
+        $minimum = $parts[2] . '.' . $parts[3] . '.' . ($parts[4] ?? '0');
+        $operator = $parts[1] ?: '=';
+        if ($operator === '^') {
+            $ceiling = match (true) {
+                (int) $parts[2] > 0 => ((int) $parts[2] + 1) . '.0.0',
+                (int) $parts[3] > 0 => '0.' . ((int) $parts[3] + 1) . '.0',
+                default => '0.0.' . ((int) ($parts[4] ?? 0) + 1),
+            };
+        } elseif ($operator === '~') {
+            $ceiling = isset($parts[4])
+                ? $parts[2] . '.' . ((int) $parts[3] + 1) . '.0' : ((int) $parts[2] + 1) . '.0.0';
+        } else {
+            return version_compare($version, $minimum, $operator);
+        }
+        return version_compare($version, $minimum, '>=') && version_compare($version, $ceiling, '<');
+    }
+
+    private function validatedPackage(string $pluginCode): array
+    {
+        $manifest = $this->manifest($pluginCode);
+        $root = $this->getPluginPath($pluginCode);
+        $entry = $root . '/Plugin.php';
+        if ($manifest === null || !is_file($entry) || is_link($entry)) {
+            throw new \RuntimeException('Invalid deployed plugin');
+        }
+
+        $count = $size = 0;
+        $files = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::SELF_FIRST,
+        );
+        foreach ($files as $file) {
+            if ($file->isLink() || (!$file->isFile() && !$file->isDir())) {
+                throw new \RuntimeException('Plugin files are invalid');
+            }
+            $size += $file->isFile() ? $file->getSize() : 0;
+            if (++$count > 3000 || $size > 64 * 1024 * 1024) {
+                throw new \RuntimeException('Plugin files are invalid');
+            }
+            $relative = substr($file->getPathname(), strlen($root) + 1);
+            if ($file->isFile() && str_starts_with($relative, 'resources/assets/')
+                && preg_match('/(?:^|[\/.])(?:php\d*|phtml|pht|phar|htaccess|user\.ini)(?:[.\/]|$)/i', $relative)) {
+                throw new \RuntimeException('Executable plugin assets cannot be published');
+            }
+        }
+
+        if (collect($this->dependencies($manifest))->contains('satisfied', false)) {
+            throw new \RuntimeException('Plugin dependencies are not satisfied');
+        }
+        return $manifest;
     }
 
     /**
@@ -50,26 +187,19 @@ class PluginManager
         }
 
         $pluginClass = $this->getPluginNamespace($pluginCode) . '\\Plugin';
-
-        if (!class_exists($pluginClass)) {
-            $pluginFile = $this->getPluginPath($pluginCode) . '/Plugin.php';
-            if (!File::exists($pluginFile)) {
-                Log::warning("Plugin class file not found: {$pluginFile}");
-                Plugin::query()->where('code', $pluginCode)->delete();
-                return null;
-            }
-            require_once $pluginFile;
-        }
-
-        if (!class_exists($pluginClass)) {
-            Log::error("Plugin class not found: {$pluginClass}");
+        $pluginFile = $this->getPluginPath($pluginCode) . '/Plugin.php';
+        if ($this->manifest($pluginCode) === null || !is_file($pluginFile) || is_link($pluginFile)) {
             return null;
         }
 
-        $plugin = new $pluginClass($pluginCode);
-        $this->loadedPlugins[$pluginCode] = $plugin;
+        if (!class_exists($pluginClass, false)) {
+            require_once $pluginFile;
+        }
+        if (!is_subclass_of($pluginClass, AbstractPlugin::class)) {
+            return null;
+        }
 
-        return $plugin;
+        return $this->loadedPlugins[$pluginCode] = new $pluginClass($pluginCode);
     }
 
     /**
@@ -130,8 +260,8 @@ class PluginManager
         try {
             // 调用插件的命令注册方法
             $pluginInstance->registerCommands();
-        } catch (\Exception $e) {
-            Log::error("Failed to register commands for plugin '{$pluginCode}': " . $e->getMessage());
+        } catch (\Throwable $error) {
+            Log::warning('Plugin command registration failed', ['code' => $pluginCode, 'exception' => $error::class]);
         }
     }
 
@@ -140,25 +270,14 @@ class PluginManager
      */
     public function install(string $pluginCode): bool
     {
-        $configFile = $this->getPluginPath($pluginCode) . '/config.json';
-
-        if (!File::exists($configFile)) {
-            throw new \Exception('Plugin config file not found');
-        }
-
-        $config = json_decode(File::get($configFile), true);
-        if (!$this->validateConfig($config)) {
-            throw new \Exception('Invalid plugin config');
+        $config = $this->validatedPackage($pluginCode);
+        if ($this->loadPlugin($pluginCode) === null) {
+            throw new \RuntimeException('Plugin entry class is invalid');
         }
 
         // 检查插件是否已安装
         if (Plugin::where('code', $pluginCode)->exists()) {
             throw new \Exception('Plugin already installed');
-        }
-
-        // 检查依赖
-        if (!$this->checkDependencies($config['require'] ?? [])) {
-            throw new \Exception('Dependencies not satisfied');
         }
 
         // 运行数据库迁移
@@ -193,7 +312,7 @@ class PluginManager
 
             DB::commit();
             return true;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             if (DB::transactionLevel() > 0) {
                 DB::rollBack();
             }
@@ -226,11 +345,11 @@ class PluginManager
     {
         $migrationsPath = $this->getPluginPath($pluginCode) . '/database/migrations';
 
-        if (File::exists($migrationsPath)) {
-            Artisan::call('migrate', [
-                '--path' => "plugins/" . Str::studly($pluginCode) . "/database/migrations",
-                '--force' => true
-            ]);
+        if (is_dir($migrationsPath) && Artisan::call('migrate', [
+            '--path' => "plugins/" . Str::studly($pluginCode) . "/database/migrations",
+            '--force' => true,
+        ]) !== 0) {
+            throw new \RuntimeException('Plugin migrations failed');
         }
     }
 
@@ -241,11 +360,11 @@ class PluginManager
     {
         $migrationsPath = $this->getPluginPath($pluginCode) . '/database/migrations';
 
-        if (File::exists($migrationsPath)) {
-            Artisan::call('migrate:rollback', [
-                '--path' => "plugins/" . Str::studly($pluginCode) . "/database/migrations",
-                '--force' => true
-            ]);
+        if (is_dir($migrationsPath) && Artisan::call('migrate:rollback', [
+            '--path' => "plugins/" . Str::studly($pluginCode) . "/database/migrations",
+            '--force' => true,
+        ]) !== 0) {
+            throw new \RuntimeException('Plugin migrations rollback failed');
         }
     }
 
@@ -258,7 +377,9 @@ class PluginManager
         if (File::exists($assetsPath)) {
             $publishPath = public_path('plugins/' . $pluginCode);
             File::ensureDirectoryExists($publishPath);
-            File::copyDirectory($assetsPath, $publishPath);
+            if (!File::copyDirectory($assetsPath, $publishPath)) {
+                throw new \RuntimeException('Failed to publish plugin assets');
+            }
         }
     }
 
@@ -267,38 +388,24 @@ class PluginManager
      */
     protected function validateConfig(array $config): bool
     {
-        $requiredFields = [
-            'name',
-            'code',
-            'version',
-            'description',
-            'author'
-        ];
-
-        foreach ($requiredFields as $field) {
-            if (!isset($config[$field]) || empty($config[$field])) {
+        foreach (['name', 'code', 'version', 'description', 'author'] as $field) {
+            if (!is_string($config[$field] ?? null) || $config[$field] === '' || strlen($config[$field]) > 4096) {
                 return false;
             }
         }
-
-        // 验证插件代码格式
-        if (!preg_match('/^[a-z0-9_]+$/', $config['code'])) {
+        if (strlen($config['name']) > 255 || strlen($config['code']) > 64 || strlen($config['version']) > 50
+            || !preg_match('/\A[a-z][a-z0-9]*(?:_[a-z0-9]+)*\z/', $config['code'])
+            || !preg_match('/\A\d+\.\d+\.\d+\z/', $config['version'])
+            || !in_array($config['type'] ?? Plugin::TYPE_FEATURE, [Plugin::TYPE_FEATURE, Plugin::TYPE_PAYMENT], true)
+            || !is_array($config['config'] ?? []) || !is_array($config['require'] ?? [])) {
             return false;
         }
 
-        // 验证版本号格式
-        if (!preg_match('/^\d+\.\d+\.\d+$/', $config['version'])) {
-            return false;
-        }
-
-        // 验证插件类型
-        if (isset($config['type'])) {
-            $validTypes = ['feature', 'payment'];
-            if (!in_array($config['type'], $validTypes)) {
+        foreach (($config['require'] ?? []) as $name => $constraint) {
+            if (!is_string($name) || !is_string($constraint) || strlen($name) > 120 || strlen($constraint) > 80) {
                 return false;
             }
         }
-
         return true;
     }
 
@@ -307,44 +414,47 @@ class PluginManager
      */
     public function enable(string $pluginCode): bool
     {
-        $plugin = $this->loadPlugin($pluginCode);
-
-        if (!$plugin) {
-            Plugin::where('code', $pluginCode)->delete();
-            throw new \Exception('Plugin not found: ' . $pluginCode);
+        $this->validatedPackage($pluginCode);
+        $row = Plugin::query()->where('code', $pluginCode)->firstOrFail();
+        if (!isset($this->activePlugins[$pluginCode])) {
+            $this->bootPlugin($row);
         }
-
-        // 获取插件配置
-        $dbPlugin = Plugin::query()
-            ->where('code', $pluginCode)
-            ->first();
-
-        if ($dbPlugin && !empty($dbPlugin->config)) {
-            $values = json_decode($dbPlugin->config, true) ?: [];
-            $values = $this->castConfigValuesByType($pluginCode, $values);
-            $plugin->setConfig($values);
-        }
-
-        // 注册服务提供者
-        $this->registerServiceProvider($pluginCode);
-
-        // 加载路由
-        $this->loadRoutes($pluginCode);
-
-        // 加载视图
-        $this->loadViews($pluginCode);
-
-        // 更新数据库状态
-        Plugin::query()
-            ->where('code', $pluginCode)
-            ->update([
-                'is_enabled' => true,
-                'updated_at' => now(),
-            ]);
-        // 初始化插件
-        $plugin->boot();
-
+        $row->is_enabled = true;
+        $row->saveOrFail();
         return true;
+    }
+
+    private function bootPlugin(Plugin $row): void
+    {
+        $code = $row->code;
+        $manifest = $this->manifest($code);
+        $failure = match (true) {
+            $manifest === null => 'MANIFEST_UNAVAILABLE',
+            $manifest['version'] !== $row->version => 'VERSION_MISMATCH',
+            collect($this->dependencies($manifest))->contains('satisfied', false) => 'DEPENDENCIES_UNAVAILABLE',
+            default => null,
+        };
+        if ($failure !== null) {
+            $this->runtimeErrors[$code] = $failure;
+            throw new \RuntimeException('Plugin cannot initialize');
+        }
+        $plugin = $this->loadPlugin($code);
+        if ($plugin === null) {
+            $this->runtimeErrors[$code] = 'ENTRYPOINT_UNAVAILABLE';
+            throw new \RuntimeException('Plugin entry class unavailable');
+        }
+
+        $values = $row->config ? json_decode($row->config, true, 16, JSON_THROW_ON_ERROR) : [];
+        $plugin->setConfig($this->castConfigValuesByType($code, $values));
+        HookManager::registerAtomically(function () use ($code, $plugin): void {
+            $this->registerServiceProvider($code);
+            $this->loadViews($code);
+            $plugin->boot();
+            $this->loadRoutes($code);
+            $this->registerPluginCommands($code, $plugin);
+        });
+        $this->activePlugins[$code] = $plugin;
+        unset($this->runtimeErrors[$code]);
     }
 
     /**
@@ -352,19 +462,13 @@ class PluginManager
      */
     public function disable(string $pluginCode): bool
     {
-        $plugin = $this->loadPlugin($pluginCode);
-        if (!$plugin) {
-            throw new \Exception('Plugin not found');
+        $row = Plugin::query()->where('code', $pluginCode)->firstOrFail();
+        if ($row->is_enabled && isset($this->activePlugins[$pluginCode])) {
+            $this->activePlugins[$pluginCode]->cleanup();
         }
-
-        Plugin::query()
-            ->where('code', $pluginCode)
-            ->update([
-                'is_enabled' => false,
-                'updated_at' => now(),
-            ]);
-
-        $plugin->cleanup();
+        $row->is_enabled = false;
+        $row->saveOrFail();
+        unset($this->activePlugins[$pluginCode]);
 
         return true;
     }
@@ -374,49 +478,11 @@ class PluginManager
      */
     public function uninstall(string $pluginCode): bool
     {
+        $this->validatedPackage($pluginCode);
         $this->disable($pluginCode);
         $this->runMigrationsRollback($pluginCode);
         Plugin::query()->where('code', $pluginCode)->delete();
 
-        return true;
-    }
-
-    /**
-     * 删除插件
-     *
-     * @param string $pluginCode
-     * @return bool
-     * @throws \Exception
-     */
-    public function delete(string $pluginCode): bool
-    {
-        // 先卸载插件
-        if (Plugin::where('code', $pluginCode)->exists()) {
-            $this->uninstall($pluginCode);
-        }
-
-        $pluginPath = $this->getPluginPath($pluginCode);
-        if (!File::exists($pluginPath)) {
-            throw new \Exception('插件不存在');
-        }
-
-        // 删除插件目录
-        File::deleteDirectory($pluginPath);
-
-        return true;
-    }
-
-    /**
-     * 检查依赖关系
-     */
-    protected function checkDependencies(array $requires): bool
-    {
-        foreach ($requires as $package => $version) {
-            if ($package === 'xboard') {
-                // 检查xboard版本
-                // 实现版本比较逻辑
-            }
-        }
         return true;
     }
 
@@ -434,16 +500,8 @@ class PluginManager
             throw new \Exception('Plugin not installed: ' . $pluginCode);
         }
 
-        // 获取插件配置文件中的最新版本
-        $configFile = $this->getPluginPath($pluginCode) . '/config.json';
-        if (!File::exists($configFile)) {
-            throw new \Exception('Plugin config file not found');
-        }
-
-        $config = json_decode(File::get($configFile), true);
-        if (!$config || !isset($config['version'])) {
-            throw new \Exception('Invalid plugin config or missing version');
-        }
+        $config = $this->validatedPackage($pluginCode);
+        $wasEnabled = (bool) $dbPlugin->is_enabled;
 
         $newVersion = $config['version'];
         $oldVersion = $dbPlugin->version;
@@ -456,100 +514,21 @@ class PluginManager
         $this->runMigrations($pluginCode);
 
         $plugin = $this->loadPlugin($pluginCode);
-            if ($plugin) {
-                if (!empty($dbPlugin->config)) {
-                    $values = json_decode($dbPlugin->config, true) ?: [];
-                    $values = $this->castConfigValuesByType($pluginCode, $values);
-                    $plugin->setConfig($values);
-                }
+        if ($plugin === null) {
+            throw new \RuntimeException('Plugin entry class unavailable');
+        }
+        $values = $dbPlugin->config ? json_decode($dbPlugin->config, true, 16, JSON_THROW_ON_ERROR) : [];
+        $plugin->setConfig($this->castConfigValuesByType($pluginCode, $values));
+        $plugin->update($oldVersion, $newVersion);
 
-                $plugin->update($oldVersion, $newVersion);
-            }
+        $dbPlugin->version = $newVersion;
+        $dbPlugin->saveOrFail();
 
-        $dbPlugin->update([
-            'version' => $newVersion,
-            'updated_at' => now(),
-        ]);
-
-        $this->enable($pluginCode);
+        if ($wasEnabled) {
+            $this->enable($pluginCode);
+        }
 
         return true;
-    }
-
-    /**
-     * 上传插件
-     *
-     * @param \Illuminate\Http\UploadedFile $file
-     * @return bool
-     * @throws \Exception
-     */
-    public function upload($file): bool
-    {
-        $tmpPath = storage_path('tmp/plugins');
-        if (!File::exists($tmpPath)) {
-            File::makeDirectory($tmpPath, 0755, true);
-        }
-
-        $extractPath = $tmpPath . '/' . bin2hex(random_bytes(16));
-        $zip = new \ZipArchive();
-
-        if ($zip->open($file->path()) !== true) {
-            throw new \Exception('无法打开插件包文件');
-        }
-
-        try {
-            \App\Support\SafeZip::extract($zip, $extractPath);
-
-            $configFile = File::glob($extractPath . '/*/config.json');
-            if (empty($configFile)) {
-                $configFile = File::glob($extractPath . '/config.json');
-            }
-
-            if (empty($configFile)) {
-                throw new \Exception('插件包格式错误：缺少配置文件');
-            }
-
-            $pluginPath = dirname(reset($configFile));
-            $config = json_decode(File::get($pluginPath . '/config.json'), true);
-
-            if (!is_array($config) || !$this->validateConfig($config) || !is_string($config['code'] ?? null)
-                || !preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\z/', $config['code'])) {
-                throw new \Exception('插件配置文件格式错误');
-            }
-
-            $targetPath = $this->pluginPath . '/' . Str::studly($config['code']);
-            if (File::exists($targetPath)) {
-                $installedConfigPath = $targetPath . '/config.json';
-                if (!File::exists($installedConfigPath)) {
-                    throw new \Exception('已安装插件缺少配置文件，无法判断是否可升级');
-                }
-                $installedConfig = json_decode(File::get($installedConfigPath), true);
-
-                $oldVersion = $installedConfig['version'] ?? null;
-                $newVersion = $config['version'] ?? null;
-                if (!$oldVersion || !$newVersion) {
-                    throw new \Exception('插件缺少版本号，无法判断是否可升级');
-                }
-                if (version_compare($newVersion, $oldVersion, '<=')) {
-                    throw new \Exception('上传插件版本不高于已安装版本，无法升级');
-                }
-
-                File::deleteDirectory($targetPath);
-            }
-
-            File::copyDirectory($pluginPath, $targetPath);
-
-            if (Plugin::where('code', $config['code'])->exists()) {
-                return $this->update($config['code']);
-            }
-
-            return true;
-        } finally {
-            $zip->close();
-            if (File::isDirectory($extractPath)) {
-                File::deleteDirectory($extractPath);
-            }
-        }
     }
 
     /**
@@ -562,37 +541,21 @@ class PluginManager
         if ($this->pluginsInitialized) {
             return;
         }
-
-        $enabledPlugins = Plugin::where('is_enabled', true)->get();
-
-        foreach ($enabledPlugins as $dbPlugin) {
-            try {
-                $pluginCode = $dbPlugin->code;
-
-                $pluginInstance = $this->loadPlugin($pluginCode);
-                if (!$pluginInstance) {
-                    continue;
-                }
-
-                if (!empty($dbPlugin->config)) {
-                    $values = json_decode($dbPlugin->config, true) ?: [];
-                    $values = $this->castConfigValuesByType($pluginCode, $values);
-                    $pluginInstance->setConfig($values);
-                }
-
-                $this->registerServiceProvider($pluginCode);
-                $this->loadRoutes($pluginCode);
-                $this->loadViews($pluginCode);
-                $this->registerPluginCommands($pluginCode, $pluginInstance);
-
-                $pluginInstance->boot();
-
-            } catch (\Exception $e) {
-                Log::error("Failed to initialize plugin '{$dbPlugin->code}': " . $e->getMessage());
-            }
+        $this->pluginsInitialized = true;
+        if (!Schema::hasTable((new Plugin())->getTable())) {
+            return;
         }
 
-        $this->pluginsInitialized = true;
+        foreach (Plugin::where('is_enabled', true)->get() as $row) {
+            try {
+                if (!isset($this->activePlugins[$row->code])) {
+                    $this->bootPlugin($row);
+                }
+            } catch (\Throwable $error) {
+                $this->runtimeErrors[$row->code] ??= 'BOOT_FAILED';
+                Log::warning('Plugin boot failed', ['code' => $row->code, 'exception' => $error::class]);
+            }
+        }
     }
 
     /**
@@ -608,19 +571,23 @@ class PluginManager
             ->get()
             ->each(function ($dbPlugin) use ($schedule) {
                 try {
-                    $pluginInstance = $this->loadPlugin($dbPlugin->code);
-                    if (!$pluginInstance) {
+                    $manifest = $this->manifest($dbPlugin->code);
+                    if ($manifest === null || $manifest['version'] !== $dbPlugin->version
+                        || collect($this->dependencies($manifest))->contains('satisfied', false)) {
                         return;
                     }
-                    if (!empty($dbPlugin->config)) {
-                        $values = json_decode($dbPlugin->config, true) ?: [];
-                        $values = $this->castConfigValuesByType($dbPlugin->code, $values);
-                        $pluginInstance->setConfig($values);
+                    $pluginInstance = $this->loadPlugin($dbPlugin->code);
+                    if ($pluginInstance === null) {
+                        return;
                     }
+                    $values = $dbPlugin->config ? json_decode($dbPlugin->config, true, 16, JSON_THROW_ON_ERROR) : [];
+                    $pluginInstance->setConfig($this->castConfigValuesByType($dbPlugin->code, $values));
                     $pluginInstance->schedule($schedule);
-
-                } catch (\Exception $e) {
-                    Log::error("Failed to register schedule for plugin '{$dbPlugin->code}': " . $e->getMessage());
+                } catch (\Throwable $error) {
+                    Log::warning('Plugin schedule registration failed', [
+                        'code' => $dbPlugin->code,
+                        'exception' => $error::class,
+                    ]);
                 }
             });
     }
@@ -641,7 +608,7 @@ class PluginManager
             ->pluck('code')
             ->all();
 
-        return array_intersect_key($this->loadedPlugins, array_flip($enabledPluginCodes));
+        return array_intersect_key($this->activePlugins, array_flip($enabledPluginCodes));
     }
 
     /**
@@ -656,7 +623,7 @@ class PluginManager
             ->pluck('code')
             ->all();
 
-        return array_intersect_key($this->loadedPlugins, array_flip($enabledPluginCodes));
+        return array_intersect_key($this->activePlugins, array_flip($enabledPluginCodes));
     }
 
     /**
@@ -716,9 +683,7 @@ class PluginManager
             return $this->configTypesCache[$pluginCode];
         }
         $types = [];
-        $configFile = $this->getPluginPath($pluginCode) . '/config.json';
-        if (File::exists($configFile)) {
-            $config = json_decode(File::get($configFile), true);
+        if ($config = $this->manifest($pluginCode)) {
             $fields = $config['config'] ?? [];
             foreach ($fields as $key => $meta) {
                 $types[$key] = is_array($meta) ? ($meta['type'] ?? 'string') : 'string';

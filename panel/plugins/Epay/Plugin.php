@@ -3,6 +3,7 @@
 namespace Plugin\Epay;
 
 use App\Services\Plugin\AbstractPlugin;
+use App\Services\PaymentService;
 use App\Contracts\PaymentInterface;
 
 class Plugin extends AbstractPlugin implements PaymentInterface
@@ -79,18 +80,25 @@ class Plugin extends AbstractPlugin implements PaymentInterface
 
     public function notify($params): array|bool
     {
-        $sign = $params['sign'];
+        $sign = $params['sign'] ?? null;
+        $key = (string) $this->getConfig('key');
+        if (!is_string($sign) || $key === '' || ($params['pid'] ?? null) !== (string) $this->getConfig('pid')
+            || ($params['trade_status'] ?? null) !== 'TRADE_SUCCESS'
+            || ($amount = PaymentService::minorUnits($params['money'] ?? null)) === null) {
+            return false;
+        }
         unset($params['sign'], $params['sign_type']);
         ksort($params);
         $str = stripslashes(urldecode(http_build_query($params))) . $this->getConfig('key');
 
-        if ($sign !== md5($str)) {
+        if (!hash_equals(md5($str), $sign)) {
             return false;
         }
 
         return [
-            'trade_no' => $params['out_trade_no'],
-            'callback_no' => $params['trade_no']
+            'trade_no' => $params['out_trade_no'] ?? null,
+            'callback_no' => $params['trade_no'] ?? null,
+            'amount_minor' => $amount
         ];
     }
 }

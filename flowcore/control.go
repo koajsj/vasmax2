@@ -347,6 +347,11 @@ func (c *control) state(w http.ResponseWriter, r *http.Request) {
 		if account.config.GrantBytes <= 0 {
 			continue
 		}
+		if grantDay != now.Unix()/86400 || grantDay < e.journal.grantDayFloor {
+			e.mu.Unlock()
+			http.Error(w, "policy references an expired grant period", http.StatusConflict)
+			return
+		}
 		published := registeredGrant{UserID: id, Day: grantDay}
 		if previous, exists := e.journal.grants[account.config.GrantID]; exists {
 			if previous != published {

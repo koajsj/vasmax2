@@ -5,6 +5,7 @@ namespace App\Services\VasmaX;
 use App\Models\VasmaXNodeCredential;
 use Closure;
 use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -62,6 +63,29 @@ final class SignedNodeRequest
 
             return $handle($credential, $body, $now);
         }, 3);
+    }
+
+    /** @param Closure(VasmaXNodeCredential, string, int): array $handle */
+    public function executeForJson(Request $request, int $maxBodyBytes, Closure $handle): JsonResponse
+    {
+        $result = $this->execute($request, $maxBodyBytes, function (VasmaXNodeCredential $node, string $body, int $now) use ($request, $handle): array {
+            $response = new JsonResponse(['data' => $handle($node, $body, $now)], 200, ['Cache-Control' => 'no-store']);
+            if ($request->headers->all('X-VasmaX-Response-Signing') === ['v1']) {
+                $canonical = implode("\n", [
+                    'vasmax-node-response-v1',
+                    $request->getRealMethod(),
+                    $request->getRequestUri(),
+                    $node->key_id,
+                    $request->header('X-VasmaX-Nonce'),
+                    hash('sha256', $response->getContent()),
+                ]);
+                $response->headers->set('X-VasmaX-Response-Signature', hash_hmac('sha256', $canonical, hex2bin($node->secret)));
+            }
+
+            return ['response' => $response];
+        });
+
+        return $result['response'];
     }
 
     private function readHeader(Request $request, string $name, string $pattern): string

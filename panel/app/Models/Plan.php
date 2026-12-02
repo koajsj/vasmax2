@@ -15,7 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property int $id
  * @property string $name 套餐名称
  * @property int|null $group_id 权限组ID
- * @property int $transfer_enable 流量(KB)
+ * @property int $transfer_enable 流量（GiB）
  * @property int|null $speed_limit 速度限制Mbps
  * @property bool $show 是否显示
  * @property bool $renew 是否允许续费
@@ -87,12 +87,22 @@ class Plan extends Model
         'capacity_limit',
         'sell',
         'device_limit',
-        'tags'
+        'tags',
+        'allowed_protocols',
+        'allowed_node_ids',
+        'upload_mbps',
+        'download_mbps',
     ];
 
     protected $casts = [
         'show' => 'boolean',
         'renew' => 'boolean',
+        'sell' => 'boolean',
+        'archived_at' => 'integer',
+        'allowed_protocols' => 'array',
+        'allowed_node_ids' => 'array',
+        'upload_mbps' => 'integer',
+        'download_mbps' => 'integer',
         'created_at' => 'timestamp',
         'updated_at' => 'timestamp',
         'group_id' => 'integer',

@@ -14,6 +14,10 @@ readonly CONFIG_FILE="${CONFIG_DIR}/config.yaml"
 readonly LOG_DIR="/var/log/vasmax"
 readonly SERVICE_FILE="/etc/systemd/system/VasmaX.service"
 readonly TLS_DIR="${CONFIG_DIR}/tls"
+readonly LOCK_DIR="/run/vasmax-installer"
+readonly CRON_FILE="/etc/cron.d/VasmaX-geodata"
+readonly MENU_PATH="/usr/local/bin/vasmax"
+readonly BACKUP_DIR="/var/backups/vasmax"
 readonly GITHUB_REPO="${VASMAX_RELEASE_REPOSITORY:-koajsj/vasmax2}"
 if [[ ! "$GITHUB_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
     printf '%s\n' 'Invalid VASMAX_RELEASE_REPOSITORY.' >&2
@@ -28,9 +32,8 @@ yellow() { echo -e "\033[33m$1\033[0m"; }
 # --- 系统检测 ---
 detect_os() {
     if [[ -f /etc/os-release ]]; then
-        # 用 grep 提取，避免 source 与脚本 readonly 变量冲突
-        OS_TYPE="$(grep -oP '^ID=\K\S+' /etc/os-release | tr -d '"')"
-        OS_VERSION="$(grep -oP '^VERSION_ID=\K\S+' /etc/os-release 2>/dev/null | tr -d '"' || echo "")"
+        OS_TYPE="$(awk -F= '$1 == "ID" {gsub(/"/, "", $2); print $2; exit}' /etc/os-release)"
+        OS_VERSION="$(awk -F= '$1 == "VERSION_ID" {gsub(/"/, "", $2); print $2; exit}' /etc/os-release)"
     elif command -v lsb_release &>/dev/null; then
         OS_TYPE="$(lsb_release -si | tr '[:upper:]' '[:lower:]')"
     else
@@ -67,9 +70,18 @@ install_deps() {
     esac
 }
 
-# --- 下载二进制 ---
-download_binary() {
-    local version="${1:-latest}"
+# --- 下载并校验，服务继续使用原有版本 ---
+stage_binary() {
+    local version="${VASMAX_NODE_RELEASE_TAG:-latest}"
+    local pinned_hash="${VASMAX_NODE_SHA256:-}"
+    if [[ "$version" != latest && ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+        red "节点发布标签格式无效"
+        return 1
+    fi
+    if [[ -n "$pinned_hash" && ! "$pinned_hash" =~ ^[A-Fa-f0-9]{64}$ ]]; then
+        red "独立节点 SHA256 格式无效"
+        return 1
+    fi
     local asset="${BINARY_NAME}_linux_${ARCH}"
     local artifact_dir="${VASMAX_NODE_ARTIFACT_DIR:-}"
     local download_url sha256_url
@@ -83,25 +95,25 @@ download_binary() {
     fi
 
     echo "下载 ${BINARY_NAME}..."
-    local tmp_file checksum_file expected_hash actual_hash
-    tmp_file="$(mktemp "$(dirname "${INSTALL_PATH}")/.vasmax-install.XXXXXXXX")"
+    local checksum_file expected_hash actual_hash
+    staged_binary="$(mktemp "$(dirname "${INSTALL_PATH}")/.vasmax-install.XXXXXXXX")"
     if ! checksum_file="$(mktemp)"; then
-        rm -f -- "${tmp_file}"
+        rm -f -- "${staged_binary}"
         return 1
     fi
     if [[ -n "${artifact_dir}" ]]; then
         if ! [[ -f "${artifact_dir}/${asset}" && -f "${artifact_dir}/${asset}.sha256" ]] ||
-            ! cp -- "${artifact_dir}/${asset}" "${tmp_file}" ||
+            ! cp -- "${artifact_dir}/${asset}" "${staged_binary}" ||
             ! head -c 8192 -- "${artifact_dir}/${asset}.sha256" > "${checksum_file}"; then
-            rm -f -- "${tmp_file}" "${checksum_file}"
+            rm -f -- "${staged_binary}" "${checksum_file}"
             red "本地节点工件及摘要不可读"
             return 1
         fi
     elif ! curl -fsSL --proto "=https" --proto-redir "=https" --connect-timeout 10 --max-time 180 --max-filesize 268435456 \
-        -o "${tmp_file}" "${download_url}" ||
+        -o "${staged_binary}" "${download_url}" ||
         ! curl -fsSL --proto "=https" --proto-redir "=https" --connect-timeout 10 --max-time 30 --max-filesize 8192 \
             -o "${checksum_file}" "${sha256_url}"; then
-        rm -f "${tmp_file}" "${checksum_file}"
+        rm -f "${staged_binary}" "${checksum_file}"
         red "节点工件或 SHA256 校验文件不可用，取消安装"
         return 1
     fi
@@ -109,32 +121,33 @@ download_binary() {
     expected_hash="$(awk 'NR == 1 {print tolower($1)}' "${checksum_file}")"
     rm -f "${checksum_file}"
     if ! [[ "${expected_hash}" =~ ^[0-9a-f]{64}$ ]] ||
-        ! actual_hash="$(sha256sum "${tmp_file}" | awk '{print $1}')" ||
-        [[ "${expected_hash}" != "${actual_hash}" ]]; then
-        rm -f "${tmp_file}"
+        ! actual_hash="$(sha256sum "${staged_binary}" | awk '{print $1}')" ||
+        [[ "${expected_hash}" != "${actual_hash}" ]] ||
+        [[ -n "$pinned_hash" && "$actual_hash" != "${pinned_hash,,}" ]]; then
+        rm -f "${staged_binary}"
         red "SHA256 校验失败，取消安装"
         return 1
     fi
     green "SHA256 校验通过"
 
-    # 安装二进制
-    if ! chmod 755 "${tmp_file}" || ! mv -f -- "${tmp_file}" "${INSTALL_PATH}"; then
-        rm -f -- "${tmp_file}"
-        return 1
-    fi
-    green "已安装到 ${INSTALL_PATH}"
+    chmod 755 "${staged_binary}"
+    "${staged_binary}" --version >/dev/null
 }
 
 install_self_script() {
-    local src="${BASH_SOURCE[0]}"
+    local src="${BASH_SOURCE[0]}" tmp_file
     if [[ "${src}" -ef "${INSTALLER_PATH}" ]]; then
         return
     fi
     if [[ -f "${src}" ]]; then
-        install -m 700 "${src}" "${INSTALLER_PATH}"
+        tmp_file="$(mktemp "$(dirname "${INSTALLER_PATH}")/.vasmax-script.XXXXXXXX")"
+        if ! install -m 700 "${src}" "$tmp_file" || ! mv -fT -- "$tmp_file" "$INSTALLER_PATH"; then
+            rm -f -- "$tmp_file"
+            return 1
+        fi
         green "安装脚本已保存到 ${INSTALLER_PATH}"
     else
-        yellow "无法保存安装脚本自身，请保留当前 install.sh 以便后续更新/卸载"
+        yellow "请保留当前 install.sh 以便后续更新和卸载"
     fi
 }
 
@@ -146,24 +159,92 @@ write_config_reference() {
     fi
 }
 
-# --- systemd 服务 ---
-setup_service() {
-    # Alpine 使用 OpenRC，不支持 systemd
-    if [[ "${OS_TYPE}" == "alpine" ]]; then
-        yellow "Alpine 系统检测到，跳过 systemd 配置"
-        yellow "请手动配置 OpenRC 服务或直接运行: /usr/local/bin/VasmaX -c /etc/vasmax/config.yaml"
+private_directory() {
+    local path="$1" mode
+    if [[ ! -e "$path" && ! -L "$path" ]]; then
+        install -d -m 0700 -- "$path" || return 1
+    fi
+    [[ -d "$path" && ! -L "$path" && "$(stat -c %u -- "$path")" == 0 ]] || return 1
+    mode="$(stat -c %a -- "$path")" || return 1
+    (( (8#$mode & 077) == 0 ))
+}
 
-        # 仍然安装 vasmax 命令别名
-        cat > /usr/local/bin/vasmax << 'ALIAS'
-#!/usr/bin/env bash
-/usr/local/bin/VasmaX --menu "$@"
-ALIAS
-        chmod 755 /usr/local/bin/vasmax
-        return
+lock_installation() {
+    if ! command -v flock >/dev/null || ! private_directory "$LOCK_DIR"; then
+        red "需要 flock 和安全的 ${LOCK_DIR} 以锁定安装"
+        return 1
+    fi
+    exec 9>"$LOCK_DIR/lock"
+    if ! flock -n 9; then
+        red "已存在 VasmaX 安装、升级或卸载操作"
+        return 1
+    fi
+}
+
+find_node_service() {
+    node_service=0
+    [[ "$OS_TYPE" != alpine ]] || return 0
+
+    local unit_path command
+    unit_path="$(systemctl show VasmaX.service --property=FragmentPath --value)" || return 1
+    if [[ -z "$unit_path" && ! -e "$SERVICE_FILE" && ! -L "$SERVICE_FILE" ]]; then
+        return 0
+    fi
+    if [[ "$unit_path" != "$SERVICE_FILE" || ! -f "$unit_path" || -L "$unit_path" ]] ||
+        [[ "$(stat -c %u -- "$unit_path")" != 0 ]] ||
+        ! grep -Eq '^ExecStart=/usr/local/bin/VasmaX([[:space:]]|$)' "$unit_path"; then
+        red "无法确认 VasmaX.service 属于此安装，保留原服务"
+        return 1
+    fi
+    command="$(systemctl show VasmaX.service --property=ExecStart --value)" || return 1
+    if [[ "$command" != *'path=/usr/local/bin/VasmaX ;'* ]]; then
+        red "VasmaX.service 实际启动命令与安装路径不符"
+        return 1
+    fi
+    node_service=1
+}
+
+check_install_paths() {
+    local file
+    for file in "$INSTALL_PATH" "$INSTALLER_PATH" "$MENU_PATH" "$CRON_FILE"; do
+        if [[ -L "$file" || ( -e "$file" && ( ! -f "$file" || "$(stat -c %u -- "$file")" != 0 ) ) ]]; then
+            red "保留未确认归属的路径：$file"
+            return 1
+        fi
+    done
+    if [[ -e "$INSTALLER_PATH" ]] && ! grep -Fq '# VasmaX 部署脚本' "$INSTALLER_PATH"; then
+        red "保留非 VasmaX 安装脚本：$INSTALLER_PATH"
+        return 1
+    fi
+    if [[ -e "$MENU_PATH" ]] && ! grep -Fxq '/usr/local/bin/VasmaX --menu "$@"' "$MENU_PATH"; then
+        red "保留非 VasmaX 菜单：$MENU_PATH"
+        return 1
+    fi
+    if [[ -e "$CRON_FILE" ]] && ! grep -Fq '/usr/local/bin/VasmaX -c /etc/vasmax/config.yaml --update-geodata' "$CRON_FILE"; then
+        red "保留非 VasmaX 计划任务：$CRON_FILE"
+        return 1
+    fi
+    find_node_service
+    if [[ -f "$INSTALL_PATH" && "$node_service" -eq 0 && ! -f "$INSTALLER_PATH" && ! -f "$MENU_PATH" ]]; then
+        red "无法确认现有二进制属于 VasmaX：$INSTALL_PATH"
+        return 1
+    fi
+}
+
+setup_service() {
+    if [[ "$OS_TYPE" == alpine ]]; then
+        yellow "Alpine 的 OpenRC 服务由部署者管理"
+        return 0
+    fi
+    if [[ "$node_service" -eq 1 ]]; then
+        yellow "保留现有 ${SERVICE_FILE}"
+        return 0
     fi
 
-    echo "配置 systemd 服务..."
-    cat > "${SERVICE_FILE}" << 'EOF'
+    local unit_tmp
+    unit_tmp="$(mktemp "$(dirname "$SERVICE_FILE")/.vasmax-unit.XXXXXXXX")"
+    cat > "$unit_tmp" << 'EOF'
+# Managed by VasmaX.
 [Unit]
 Description=VasmaX - Proxy Node Manager
 After=network.target
@@ -177,81 +258,29 @@ Restart=on-failure
 RestartSec=10
 UMask=0027
 NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
 LimitNOFILE=65535
 
 [Install]
 WantedBy=multi-user.target
 EOF
-
+    chmod 0644 "$unit_tmp"
+    mv -fT -- "$unit_tmp" "$SERVICE_FILE"
+    created_service=1
     systemctl daemon-reload
-    systemctl enable VasmaX
+    systemctl enable VasmaX.service
+}
 
-    # 安装 vasmax 命令别名（小写命令指向大写二进制）
-    cat > /usr/local/bin/vasmax << 'ALIAS'
+install_menu_alias() {
+    if [[ ! -f "$MENU_PATH" ]]; then
+        cat > "$MENU_PATH" << 'ALIAS'
 #!/usr/bin/env bash
 /usr/local/bin/VasmaX --menu "$@"
 ALIAS
-    chmod 755 /usr/local/bin/vasmax
-
-    green "systemd 服务已配置"
-}
-
-enable_bbr_fq_if_supported() {
-    if [[ "${OS_TYPE}" == "alpine" ]]; then
-        yellow "Alpine 环境跳过自动启用 BBR + FQ"
-        return 0
-    fi
-    if ! command -v sysctl &>/dev/null; then
-        yellow "未找到 sysctl，跳过自动启用 BBR + FQ"
-        return 0
-    fi
-
-    modprobe tcp_bbr 2>/dev/null || true
-    modprobe sch_fq 2>/dev/null || true
-
-    local available_cc
-    available_cc="$(sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null || true)"
-    if ! echo " ${available_cc} " | grep -qw "bbr"; then
-        yellow "当前内核未暴露 bbr 支持，跳过自动启用 BBR + FQ"
-        return 0
-    fi
-
-    cat > /etc/sysctl.d/99-vasmax-bbr.conf << 'EOF'
-net.core.default_qdisc=fq
-net.ipv4.tcp_congestion_control=bbr
-EOF
-
-    if ! sysctl -p /etc/sysctl.d/99-vasmax-bbr.conf >/dev/null 2>&1; then
-        yellow "自动应用 BBR + FQ 失败，请安装完成后在 vasmax 菜单中手动检查"
-        return 0
-    fi
-
-    local default_iface=""
-    if command -v ip &>/dev/null; then
-        default_iface="$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')"
-    fi
-    if [[ -n "${default_iface}" && -x "$(command -v tc 2>/dev/null)" ]]; then
-        if ! tc qdisc replace dev "${default_iface}" root fq >/dev/null 2>&1; then
-            yellow "BBR 已写入，但默认网卡 ${default_iface} 的 fq qdisc 即时应用失败；请在 vasmax 健康检查中确认"
-        fi
-    else
-        yellow "无法找到 ip/tc 或默认网卡，BBR+FQ 已写入 sysctl，但当前网卡 qdisc 未确认"
-    fi
-
-    local current_cc
-    local current_qdisc
-    local device_qdisc=""
-    current_cc="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || true)"
-    current_qdisc="$(sysctl -n net.core.default_qdisc 2>/dev/null || true)"
-    if [[ -n "${default_iface}" ]] && command -v tc &>/dev/null; then
-        device_qdisc="$(tc qdisc show dev "${default_iface}" 2>/dev/null | awk '/qdisc/{print $2; exit}')"
-    fi
-    if [[ "${current_cc}" == "bbr" && "${current_qdisc}" == "fq" && "${device_qdisc}" == "fq" ]]; then
-        green "已自动启用 BBR + FQ（默认网卡 ${default_iface} 已应用 fq）"
-    elif [[ "${current_cc}" == "bbr" && "${current_qdisc}" == "fq" ]]; then
-        yellow "BBR + FQ sysctl 已启用，但默认网卡 qdisc 为 ${device_qdisc:-unknown}，请在 vasmax 菜单中检查"
-    else
-        yellow "BBR + FQ 配置已写入，但当前状态为 ${current_cc:-unknown} + ${current_qdisc:-unknown}，请在 vasmax 菜单中检查"
+        chmod 755 "$MENU_PATH"
     fi
 }
 
@@ -264,15 +293,18 @@ install_geodata_cron() {
         yellow "未找到 ${INSTALL_PATH}，跳过 GeoData 自动更新 cron"
         return 0
     fi
-    cat > /etc/cron.d/VasmaX-geodata << 'EOF'
+    if [[ -f "$CRON_FILE" ]]; then
+        return 0
+    fi
+    local cron_tmp
+    cron_tmp="$(mktemp /etc/cron.d/.vasmax-cron.XXXXXXXX)"
+    cat > "$cron_tmp" << 'EOF'
 SHELL=/bin/sh
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 0 4 * * * root /usr/local/bin/VasmaX -c /etc/vasmax/config.yaml --update-geodata >> /var/log/vasmax/geodata-update.log 2>&1
 EOF
-    chmod 644 /etc/cron.d/VasmaX-geodata
-    if command -v systemctl &>/dev/null; then
-        systemctl enable --now cron 2>/dev/null || systemctl enable --now crond 2>/dev/null || true
-    fi
+    chmod 644 "$cron_tmp"
+    mv -fT -- "$cron_tmp" "$CRON_FILE"
     green "已安装 GeoData 自动更新任务（每天 04:00）"
 }
 
@@ -315,83 +347,26 @@ YAML
 
 # --- 初始化目录 ---
 init_dirs() {
-    mkdir -p "${CONFIG_DIR}" "${CONFIG_DIR}/xray/conf" "${CONFIG_DIR}/sing-box/conf/config"
+    if ! private_directory "$CONFIG_DIR" || ! private_directory "$LOG_DIR"; then
+        red "配置和日志目录必须归 root 所有且不可由其他账号读取"
+        return 1
+    fi
+    mkdir -p "${CONFIG_DIR}/xray/conf" "${CONFIG_DIR}/sing-box/conf/config"
     mkdir -p "${CONFIG_DIR}/subscribe" "${CONFIG_DIR}/subscribe_local" "${CONFIG_DIR}/subscribe_remote"
-    mkdir -p "${CONFIG_DIR}/cache" "${CONFIG_DIR}/tls"
-    mkdir -p "${LOG_DIR}"
-    chmod 700 "${CONFIG_DIR}"
-    chmod 700 "${TLS_DIR}" "${CONFIG_DIR}/cache" "${LOG_DIR}"
+    if ! private_directory "$TLS_DIR" || ! private_directory "${CONFIG_DIR}/cache"; then
+        red "TLS 与计量缓存目录必须归 root 所有且不可由其他账号读取"
+        return 1
+    fi
 
-    # 配置文件处理
-    if [[ -f "${CONFIG_FILE}" ]]; then
-        yellow "检测到已有配置文件: ${CONFIG_FILE}"
-        echo "1) 保留当前配置（推荐。新版本可能会自动补全默认值）"
-        echo "2) 备份当前配置并重置为默认"
-        echo "3) 查看当前配置"
-        read -rp "请选择 [1-3]（默认 1）: " config_choice
-        case "${config_choice}" in
-            2)
-                local backup_file="${CONFIG_FILE}.bak.$(date +%Y%m%d%H%M%S)"
-                install -m 600 -- "${CONFIG_FILE}" "${backup_file}"
-                green "已备份到 ${backup_file}"
-                write_default_config
-                green "配置已重置为默认"
-                ;;
-            3)
-                echo "─────────────────────────────"
-                yellow "配置可能含凭证，请在授权的本地编辑器中查看。"
-                echo "─────────────────────────────"
-                read -rp "是否重置为默认配置? [y/N]: " reset_choice
-                case "${reset_choice}" in
-                    [yY]|[yY][eE][sS])
-                        local backup_file="${CONFIG_FILE}.bak.$(date +%Y%m%d%H%M%S)"
-                        install -m 600 -- "${CONFIG_FILE}" "${backup_file}"
-                        green "已备份到 ${backup_file}"
-                        write_default_config
-                        green "配置已重置为默认"
-                        ;;
-                    *)
-                        green "保留当前配置"
-                        ;;
-                esac
-                ;;
-            *)
-                green "保留当前配置"
-                ;;
-        esac
+    if [[ -L "$CONFIG_FILE" || ( -e "$CONFIG_FILE" && ! -f "$CONFIG_FILE" ) ]]; then
+        red "保留非普通配置文件：$CONFIG_FILE"
+        return 1
+    fi
+    if [[ -f "$CONFIG_FILE" ]]; then
+        yellow "保留当前配置 ${CONFIG_FILE}"
     else
         write_default_config
     fi
-}
-
-# --- Nginx 安装 ---
-install_nginx() {
-    if command -v nginx &>/dev/null; then
-        green "Nginx 已安装"
-        return
-    fi
-
-    echo "安装 Nginx..."
-    case "${OS_TYPE}" in
-        debian|ubuntu)
-            apt-get install -y nginx
-            ;;
-        centos|rhel|fedora|rocky|almalinux)
-            yum install -y nginx
-            ;;
-        alpine)
-            apk add --no-cache nginx
-            ;;
-    esac
-
-    if [[ "${OS_TYPE}" == "alpine" ]]; then
-        rc-update add nginx default 2>/dev/null || true
-        rc-service nginx start 2>/dev/null || true
-    else
-        systemctl enable nginx
-        systemctl start nginx
-    fi
-    green "Nginx 已安装并启动"
 }
 
 cleanup_vasmax_nginx_configs() {
@@ -401,7 +376,7 @@ cleanup_vasmax_nginx_configs() {
     local removed=0
     shopt -s nullglob
     for conf in "${conf_dir}"/*.conf; do
-        if grep -Fxq -- "# Managed by VasmaX. Safe to remove when uninstalling VasmaX." "${conf}" 2>/dev/null; then
+        if [[ -f "$conf" && ! -L "$conf" ]] && grep -Fxq -- "# Managed by VasmaX. Safe to remove when uninstalling VasmaX." "${conf}" 2>/dev/null; then
             rm -f -- "${conf}"
             removed=$((removed + 1))
         fi
@@ -434,77 +409,104 @@ cleanup_vasmax_iptables_rules() {
 }
 
 remove_managed_core() {
-    local unit="$1" executable="$2" unit_path
-    unit_path="$(systemctl show "$unit" --property=FragmentPath --value 2>/dev/null)" || return 0
-    if [[ "$unit_path" != "/etc/systemd/system/$unit" ]] || [[ -L "$unit_path" ]] ||
+    local unit="$1" executable="$2" unit_path command
+    unit_path="$(systemctl show "$unit" --property=FragmentPath --value)" || return 1
+    [[ -n "$unit_path" ]] || return 0
+    command="$(systemctl show "$unit" --property=ExecStart --value)" || return 1
+    if [[ "$unit_path" != "/etc/systemd/system/$unit" || ! -f "$unit_path" || -L "$unit_path" ]] ||
+        [[ "$(stat -c %u -- "$unit_path")" != 0 ]] ||
+        [[ "$command" != *"path=$executable ;"* ]] ||
         ! { grep -Fq -- "ExecStart=$executable run " "$unit_path" || grep -Fq -- "ExecStart=\"$executable\" run " "$unit_path"; }; then
         yellow "保留未确认属于 VasmaX 的核心服务：$unit"
-        return
+        return 0
     fi
     systemctl stop "$unit"
     systemctl disable "$unit"
-    rm -f -- "$unit_path" "$executable" "$executable.bak"
+    rm -f -- "$unit_path" "$executable"
+}
+
+archive_default_data() {
+    local backup name
+    local -a paths=()
+    for name in "${CONFIG_DIR#/}" "${LOG_DIR#/}"; do
+        if [[ -d "/$name" && ! -L "/$name" ]]; then
+            paths+=("$name")
+        elif [[ -e "/$name" || -L "/$name" ]]; then
+            red "保留非普通项目目录：/$name"
+            return 1
+        fi
+    done
+    [[ "${#paths[@]}" -gt 0 ]] || return 0
+
+    if ! private_directory "$BACKUP_DIR"; then
+        red "恢复目录无效：$BACKUP_DIR"
+        return 1
+    fi
+    backup="$(mktemp "$BACKUP_DIR/node-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX")"
+    chmod 0600 "$backup"
+    if ! tar -C / -czf "$backup" "${paths[@]}" || ! tar -tzf "$backup" >/dev/null; then
+        rm -f -- "$backup"
+        red "恢复归档失败，保留节点数据"
+        return 1
+    fi
+    (cd -- "$BACKUP_DIR" && sha256sum -- "${backup##*/}" > "${backup##*/}.sha256")
+    chmod 0600 "${backup}.sha256"
+    sync "$backup" "${backup}.sha256" "$BACKUP_DIR"
+    green "已保留权限受限的节点恢复归档：$backup"
 }
 
 # --- 卸载 ---
 uninstall() {
-    yellow "开始卸载 VasmaX..."
-
-    # 检测系统类型（卸载 Nginx 需要）
     detect_os
-
-    # 停止 VasmaX 服务
-    systemctl stop VasmaX 2>/dev/null || true
-    systemctl disable VasmaX 2>/dev/null || true
-    systemctl reset-failed VasmaX 2>/dev/null || true
-
-    remove_managed_core xray.service /usr/local/xray-core/xray
-    remove_managed_core sing-box.service /usr/local/sing-box/sing-box
-
-    # 删除 VasmaX 文件
-    rm -f "${INSTALL_PATH}"
-    rm -f "${SERVICE_FILE}"
-    rm -f /usr/local/bin/vasmax
-    rm -f "${INSTALLER_PATH}"
-    rm -f /etc/cron.d/VasmaX-geodata
-
-    # 清理 BBR/sysctl 配置文件
-    rm -f /etc/sysctl.d/99-vasmax-bbr.conf
-    rm -f /etc/sysctl.d/99-vasmax-optimize.conf
-    rm -f /etc/sysctl.d/99-vasmax-ipv6.conf
-    rm -f /etc/sysctl.d/99-vasmax-conntrack.conf
-
-    # 检测是否安装了非原装内核
-    local current_kernel
-    current_kernel="$(uname -r)"
-    if echo "${current_kernel}" | grep -qiE "bbrplus|xanmod|zen|lotserver|liquorix"; then
-        yellow "检测到非原装内核: ${current_kernel}"
-        yellow "该内核可能是通过 VasmaX BBR 菜单安装的"
-        yellow "为安全起见，不会自动卸载内核（卸载运行中的内核会导致系统崩溃）"
-        yellow "如需恢复原装内核，请手动操作："
-        yellow "  1. 安装原装内核: apt install linux-image-amd64"
-        yellow "  2. 重启后删除第三方内核: dpkg --purge <内核包名>"
-    else
-        green "当前内核为原装内核（${current_kernel}），BBR 配置已清理"
+    check_install_paths
+    if [[ "${1:-}" == --purge && "$OS_TYPE" == alpine ]]; then
+        red "请先由部署者停止 OpenRC 中的相关进程，再单独备份和清理节点数据"
+        return 1
     fi
 
-    # 清理 VasmaX 生成的 Nginx/iptables 配置。不会删除其他站点或其他 NAT 规则。
+    if [[ "${1:-}" == --purge ]]; then
+        if ! command -v findmnt >/dev/null || ! findmnt -rn -o TARGET |
+            awk -v conf="$CONFIG_DIR" -v logs="$LOG_DIR" '
+                $0 == conf || $0 == logs || index($0, conf "/") == 1 || index($0, logs "/") == 1 { found = 1 }
+                END { exit found }
+            '; then
+            red "配置或日志目录含挂载点，须单独备份和清理"
+            return 1
+        fi
+    fi
+
+    if [[ "$node_service" -eq 1 ]]; then
+        systemctl stop VasmaX.service
+        systemctl disable VasmaX.service
+    fi
+    if [[ "$OS_TYPE" != alpine ]]; then
+        remove_managed_core xray.service /usr/local/xray-core/xray
+        remove_managed_core sing-box.service /usr/local/sing-box/sing-box
+    fi
+
+    if [[ "${1:-}" == --purge ]]; then
+        local unit state
+        for unit in xray.service sing-box.service; do
+            state="$(systemctl show "$unit" --property=ActiveState --value)"
+            if [[ "$state" != inactive && "$state" != failed ]]; then
+                red "无法确认 $unit 已停止，保留节点配置和 WAL"
+                return 1
+            fi
+        done
+        archive_default_data
+        rm -rf --one-file-system -- "$CONFIG_DIR" "$LOG_DIR"
+    else
+        yellow "保留配置、日志、WAL 和历史回滚文件"
+    fi
+
+    rm -f -- "$INSTALL_PATH" "$INSTALLER_PATH" "$MENU_PATH" "$CRON_FILE"
+    if [[ "$node_service" -eq 1 ]]; then
+        rm -f -- "$SERVICE_FILE"
+        systemctl daemon-reload
+    fi
     cleanup_vasmax_iptables_rules
     cleanup_vasmax_nginx_configs
-
-    # 删除配置和数据（需确认）
-    if [[ "${1:-}" == "--purge" ]]; then
-        rm -rf "${CONFIG_DIR}"
-        rm -rf "${LOG_DIR}"
-        green "配置和数据已清除"
-    else
-        yellow "配置保留在 ${CONFIG_DIR}，使用 --purge 完全清除"
-    fi
-
-    systemctl daemon-reload
-    green "VasmaX 已卸载并保留共享服务与未标记的网络规则。"
-    yellow "注意: acme.sh 证书配置未被移除"
-    yellow "如需清理请手动执行: ~/.acme.sh/acme.sh --uninstall"
+    green "已卸载 VasmaX 并保留共享服务、未标记规则和 sysctl 设置"
 }
 
 # --- 主菜单 ---
@@ -539,78 +541,103 @@ show_menu() {
 
 do_install() {
     detect_os
-    install_deps
-    install_nginx
-    init_dirs
-    install_self_script
-    download_binary
-    write_config_reference
-    setup_service
-    enable_bbr_fq_if_supported
-    install_geodata_cron
-    # 自动应用系统网络优化（conntrack/keepalive/连接数），失败只 WARN 不阻塞安装
-    if command -v sysctl &>/dev/null; then
-        green "正在应用系统网络优化..."
-        "${INSTALL_PATH}" --apply-optimize 2>/dev/null || \
-            yellow "系统优化应用失败，可稍后在菜单 → 系统工具中手动应用"
+    check_install_paths
+    if [[ -e "$INSTALL_PATH" ]]; then
+        if [[ "$OS_TYPE" != alpine && "$node_service" -ne 1 ]]; then
+            red "无法确认 VasmaX 的 systemd 服务，请先按部署文档核对"
+            return 1
+        fi
+        install_node_binary update
+    else
+        install_deps
+        install_node_binary install
     fi
-    if [[ "${OS_TYPE}" != "alpine" ]]; then
-        systemctl start VasmaX
-    fi
-    green "安装完成！运行 vasmax 打开管理菜单"
-    ${INSTALL_PATH} --version 2>/dev/null || true
 }
 
 do_update() {
     detect_os
-    install_self_script
-    local was_active=0
-    local backup_file=""
-    if [[ "${OS_TYPE}" != "alpine" ]] && systemctl is-active --quiet VasmaX 2>/dev/null; then
+    check_install_paths
+    if [[ ! -x "$INSTALL_PATH" ]]; then
+        red "找不到现有节点二进制，请选择安装"
+        return 1
+    fi
+    if [[ "$OS_TYPE" != alpine && "$node_service" -ne 1 ]]; then
+        red "无法确认 VasmaX 的 systemd 服务，请先按部署文档核对"
+        return 1
+    fi
+    install_node_binary update
+}
+
+install_node_binary() (
+    local action="$1" staged_binary="" backup_file="" was_active=0 stopped=0 replaced=0 created_service=0
+    finish_installation() {
+        local rc=$? restore error=0
+        trap - EXIT
+        if [[ "$rc" -ne 0 && ( "$stopped" -eq 1 || "$replaced" -eq 1 || "$created_service" -eq 1 ) ]]; then
+            red "安装未完成，正在恢复原状态"
+            if [[ "$OS_TYPE" != alpine && ( "$was_active" -eq 1 || "$created_service" -eq 1 ) ]]; then
+                systemctl stop VasmaX.service || error=1
+            fi
+            if [[ "$replaced" -eq 1 && "$error" -eq 0 ]]; then
+                if [[ -n "$backup_file" ]]; then
+                    if ! restore="$(mktemp "$(dirname "$INSTALL_PATH")/.vasmax-restore.XXXXXXXX")" ||
+                        ! { cp -p -- "$backup_file" "$restore" && mv -fT -- "$restore" "$INSTALL_PATH"; }; then
+                        [[ -z "${restore:-}" ]] || rm -f -- "$restore"
+                        error=1
+                    fi
+                else
+                    rm -f -- "$INSTALL_PATH" || error=1
+                fi
+            fi
+            if [[ "$created_service" -eq 1 && "$error" -eq 0 ]]; then
+                systemctl disable VasmaX.service &&
+                    rm -f -- "$SERVICE_FILE" &&
+                    systemctl daemon-reload || error=1
+            elif [[ "$was_active" -eq 1 && "$error" -eq 0 ]]; then
+                systemctl start VasmaX.service || error=1
+            fi
+            if [[ "$error" -ne 0 ]]; then
+                red "自动恢复未完成。请保留面板和节点账本并检查服务。原二进制备份：${backup_file:-无}"
+            else
+                yellow "已恢复旧二进制和原服务状态"
+            fi
+        fi
+        [[ -z "$staged_binary" ]] || rm -f -- "$staged_binary"
+        exit "$rc"
+    }
+    trap finish_installation EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    stage_binary
+    init_dirs
+    if [[ "$node_service" -eq 1 ]] && systemctl is-active --quiet VasmaX.service; then
         was_active=1
     fi
-    if [[ -f "${INSTALL_PATH}" ]]; then
-        backup_file="${INSTALL_PATH}.bak.$(date +%Y%m%d%H%M%S)"
-        cp -a "${INSTALL_PATH}" "${backup_file}"
-        green "已备份当前二进制: ${backup_file}"
+    if [[ -f "$INSTALL_PATH" ]]; then
+        backup_file="$(mktemp "${INSTALL_PATH}.bak.$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")"
+        cp -p -- "$INSTALL_PATH" "$backup_file"
+        green "已备份旧二进制：$backup_file"
     fi
-
-    update_failed() {
-        local rc=$?
-        trap - ERR
-        red "更新失败，正在尝试回滚"
-        if [[ -n "${backup_file}" && -f "${backup_file}" ]]; then
-            cp -a "${backup_file}" "${INSTALL_PATH}"
-            chmod 755 "${INSTALL_PATH}"
-            yellow "已恢复旧二进制"
-        fi
-        if [[ "${OS_TYPE}" != "alpine" && "${was_active}" -eq 1 ]]; then
-            systemctl start VasmaX 2>/dev/null || true
-        fi
-        exit "${rc}"
-    }
-    trap update_failed ERR
-
-    if [[ "${OS_TYPE}" != "alpine" ]]; then
-        systemctl stop VasmaX 2>/dev/null || true
+    if [[ "$was_active" -eq 1 ]]; then
+        stopped=1
+        systemctl stop VasmaX.service
     fi
-    download_binary
+    replaced=1
+    mv -fT -- "$staged_binary" "$INSTALL_PATH"
+    if [[ "$action" == install ]]; then
+        setup_service
+    fi
+    if [[ "$OS_TYPE" != alpine && ( "$was_active" -eq 1 || "$created_service" -eq 1 ) ]]; then
+        systemctl start VasmaX.service
+        systemctl is-active --quiet VasmaX.service
+    fi
+    install_self_script
+    install_menu_alias
     write_config_reference
     install_geodata_cron
-    "${INSTALL_PATH}" --version >/dev/null
-    # 升级也应用最新的系统网络优化参数（conntrack/keepalive 等），失败只 WARN
-    if command -v sysctl &>/dev/null; then
-        green "正在应用系统网络优化..."
-        "${INSTALL_PATH}" --apply-optimize 2>/dev/null || \
-            yellow "系统优化应用失败，可稍后在菜单 → 系统工具中手动应用"
-    fi
-    if [[ "${OS_TYPE}" != "alpine" ]]; then
-        systemctl start VasmaX
-    fi
-    trap - ERR
-    green "更新完成"
-    ${INSTALL_PATH} --version 2>/dev/null || true
-}
+    green "节点二进制已安装或更新，原停止状态保持不变"
+)
 
 # --- 入口 ---
 main() {
@@ -618,6 +645,8 @@ main() {
         red "请使用 root 用户运行此脚本"
         exit 1
     fi
+
+    lock_installation
 
     case "${1:-}" in
         install) do_install ;;

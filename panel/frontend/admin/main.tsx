@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Button } from "./components/ui/button";
+import { AdminRoles } from "./AdminRoles";
+import { NodeDetails } from "./NodeDetails";
+import { OrdersPage, PlansPage } from "./Commerce";
+import { PaymentsPage, PluginsPage, SystemConfigPage } from "./SettingsPages";
 import "./admin.css";
 
 declare global {
@@ -11,6 +15,12 @@ declare global {
 }
 type RecordValue = Record<string, any>;
 type Section =
+    | "administrators"
+    | "plans"
+    | "orders"
+    | "payments"
+    | "plugins"
+    | "config"
     | "overview"
     | "users"
     | "traffic"
@@ -42,15 +52,21 @@ try {
 const labels: Record<Section, string> = {
     overview: "系统总览",
     users: "用户管理",
-    traffic: "流量分析",
-    online: "在线监控",
-    nodes: "节点管理",
     devices: "设备管理",
+    plans: "套餐管理",
+    orders: "订单管理",
+    payments: "支付管理",
     subscriptions: "订阅管理",
-    security: "安全管理",
-    audit: "访问审计",
+    nodes: "节点管理",
+    online: "在线监控",
+    audit: "网站访问审计",
+    traffic: "流量分析",
+    plugins: "插件管理",
+    administrators: "管理员管理",
+    security: "安全设置",
+    config: "系统配置",
     operations: "操作日志",
-    settings: "审计设置",
+    settings: "保留期设置",
 };
 const number = (v: unknown) =>
     v == null ? "—" : Number(v).toLocaleString("zh-CN");
@@ -114,6 +130,10 @@ async function request(
         throw new Error(payload.message || `请求失败 (${response.status})`);
     return payload.data;
 }
+const adminRequest = (path: string, init?: RequestInit) => request(`${prefix}/${path}`, init);
+
+type AdminSession = { role: string; sections: Section[] | null };
+
 const send = (
     url: string,
     body: object,
@@ -1035,7 +1055,16 @@ function OnlineConnections({
 
 function App() {
     const [logged, setLogged] = useState(!!sessionStorage.getItem(sessionKey));
-    const [section, setSection] = useState<Section>("overview");
+    const [requestedSection, setSection] = useState<Section>("overview");
+    const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
+    const [adminSessionError, setAdminSessionError] = useState("");
+    const [sessionRetry, setSessionRetry] = useState(0);
+    const allowedSections = adminSession?.sections ?? (adminSession?.role === "full" ? (Object.keys(labels) as Section[]) : []);
+    const section = allowedSections.includes(requestedSection) ? requestedSection : allowedSections[0];
+    const fullAccess = adminSession?.role === "full";
+    const [nodeDetailsId, setNodeDetailsId] = useState<number | null>(null);
+    const [nodeSearch, setNodeSearch] = useState("");
+    const [nodePage, setNodePage] = useState(1);
     const [connectionTarget, setConnectionTarget] = useState("");
     const [connectionBatch, setConnectionBatch] =
         useState<DisconnectBatch | null>(null);
@@ -1084,7 +1113,9 @@ function App() {
     const [directoryPage, setDirectoryPage] = useState(1);
     const [directory, setDirectory] = useState<RecordValue | null>(null);
     const [directoryUser, setDirectoryUser] = useState("");
-    const [operations, setOperations] = useState<RecordValue[]>([]);
+    const [operations, setOperations] = useState<RecordValue | null>(null);
+    const [logPage, setLogPage] = useState(1);
+    const [logFilter, setLogFilter] = useState({ q: "", method: "", direction: "desc" });
     const [settings, setSettings] = useState<RecordValue | null>(null);
     const [nodeKey, setNodeKey] = useState<{ key: string; id: string } | null>(
         null,
@@ -1148,8 +1179,21 @@ function App() {
             setDeviceTraffic({});
         }
     }, []);
+    const loadNodes = useCallback(async () => {
+        const result = await adminRequest("vasmax/nodes");
+        setNodes(Array.isArray(result) ? result : result.items || []);
+    }, []);
     useEffect(() => {
         if (!logged) return;
+        const controller = new AbortController();
+        setAdminSessionError("");
+        void adminRequest("vasmax/admin-session", { signal: controller.signal })
+            .then((value) => { if (!controller.signal.aborted) setAdminSession(value); })
+            .catch((err: Error) => { if (!controller.signal.aborted) setAdminSessionError(err.message); });
+        return () => controller.abort();
+    }, [logged, sessionRetry]);
+    useEffect(() => {
+        if (!logged || !section) return;
         void run(async () => {
             if (
                 (section === "overview" || section === "traffic") &&
@@ -1164,10 +1208,7 @@ function App() {
                 await loadUsers();
                 setOptions(await request(`${prefix}/vasmax/options`));
             }
-            if (section === "nodes") {
-                const result = await request(`${prefix}/vasmax/nodes`);
-                setNodes(Array.isArray(result) ? result : result.items || []);
-            }
+            if (section === "nodes") await loadNodes();
             if (section === "devices" || section === "security") {
                 const params = new URLSearchParams({
                     page: String(directoryPage),
@@ -1178,10 +1219,8 @@ function App() {
                 );
             }
             if (section === "operations") {
-                const result = await request(`${prefix}/vasmax/operations`);
-                setOperations(
-                    Array.isArray(result) ? result : result.items || [],
-                );
+                const params = new URLSearchParams({ page: String(logPage), ...logFilter });
+                setOperations(await adminRequest(`vasmax/operations?${params}`));
             }
             if (section === "settings")
                 setSettings(await request(`${prefix}/vasmax/settings`));
@@ -1193,9 +1232,12 @@ function App() {
         end,
         logged,
         loadUsers,
+        loadNodes,
         run,
         directoryPage,
         directoryUser,
+        logPage,
+        logFilter,
     ]);
     async function action(
         url: string,
@@ -1267,7 +1309,24 @@ function App() {
             if (detail) await run(() => loadDetail(detail.id));
         }
     }
+    const clearLogin = () => {
+        sessionStorage.removeItem(sessionKey);
+        localStorage.removeItem("XBOARD_ACCESS_TOKEN");
+        window.location.reload();
+    };
     if (!logged) return <Login onLogin={() => setLogged(true)} />;
+    if (!adminSession || !section) {
+        return <div className="login-screen"><section className="panel">
+            <h1>管理中心</h1>
+            {adminSessionError || adminSession ? <>
+                <p role="alert">{adminSessionError || "当前账号没有管理页面权限。"}</p>
+                <div className="inline-actions">
+                    <Button variant="outline" onClick={() => setSessionRetry((value) => value + 1)}>重试</Button>
+                    <Button onClick={clearLogin}>返回登录</Button>
+                </div>
+            </> : <p role="status">正在验证管理权限…</p>}
+        </section></div>;
+    }
     const stateLabel = (v: string) =>
         (
             ({
@@ -1286,11 +1345,14 @@ function App() {
         setDirectoryUser("");
         setDirectory(null);
         setSection(s);
+        setNodeDetailsId(null);
         setDetail(null);
         setForm(null);
         setError("");
         setMessage("");
     };
+    const visibleNodes = nodes.filter((item) => `${item.name} ${item.id} ${item.type}`.toLowerCase().includes(nodeSearch.trim().toLowerCase()));
+    const currentNodePage = Math.min(nodePage, Math.max(1, Math.ceil(visibleNodes.length / 20)));
     return (
         <div className="shell">
             <aside className="sidebar">
@@ -1302,10 +1364,11 @@ function App() {
                     </span>
                 </div>
                 <nav aria-label="管理导航">
-                    {(Object.keys(labels) as Section[]).map((s) => (
+                    {allowedSections.map((s) => (
                         <button
                             key={s}
                             className={section === s ? "active" : ""}
+                            aria-current={section === s ? "page" : undefined}
                             onClick={() => changeSection(s)}
                         >
                             {labels[s]}
@@ -1313,18 +1376,17 @@ function App() {
                     ))}
                 </nav>
                 <div className="sidebar-foot">
-                    {window.VASMAX_LEGACY_ADMIN && (
+                    {fullAccess && window.VASMAX_LEGACY_ADMIN && (
                         <a href={window.VASMAX_LEGACY_ADMIN}>原管理后台 ↗</a>
                     )}
                     <button
                         onClick={() =>
                             void run(async () => {
-                                await send("/api/v1/passport/auth/logout", {});
-                                sessionStorage.removeItem(sessionKey);
-                                localStorage.removeItem("XBOARD_ACCESS_TOKEN");
-                                setLogged(false);
-                                setConnectionBatch(null);
-                                setConnectionTarget("");
+                                try {
+                                    await send("/api/v1/passport/auth/logout", {});
+                                } finally {
+                                    clearLogin();
+                                }
                             })
                         }
                     >
@@ -1354,6 +1416,27 @@ function App() {
                     <div className="progress" role="status">
                         正在处理…
                     </div>
+                )}
+                {section === "administrators" && <AdminRoles request={adminRequest} />}
+                {section === "plans" && <PlansPage request={adminRequest} />}
+                {section === "orders" && <OrdersPage request={adminRequest} canAssign={fullAccess} />}
+                {section === "payments" && <PaymentsPage request={adminRequest} editableConfig={fullAccess} />}
+                {section === "plugins" && <PluginsPage request={adminRequest} />}
+                {section === "config" && <SystemConfigPage request={adminRequest} />}
+                {(section === "overview" || section === "traffic") && overview?.managed_traffic && (
+                    <section className="panel">
+                        <h2>托管核心流量（UTC）</h2>
+                        <p>已确认字节来自核心转发。未确认字节单列显示，未采集日期没有记录。</p>
+                        {overview.managed_traffic.rows.length ? <div className="table-wrap">
+                            <table>
+                                <thead><tr><th>日期</th><th>上行</th><th>下行</th><th>未确认上界</th></tr></thead>
+                                <tbody>{overview.managed_traffic.rows.map((row: RecordValue) => <tr key={row.day}>
+                                    <td>{row.day}</td><td>{bytes(row.upload_bytes)}</td>
+                                    <td>{bytes(row.download_bytes)}</td><td>{bytes(row.uncertain_bytes)}</td>
+                                </tr>)}</tbody>
+                            </table>
+                        </div> : <p className="empty">这个区间暂无托管核心计量。</p>}
+                    </section>
                 )}
                 {section === "overview" && overview && (
                     <>
@@ -1388,6 +1471,12 @@ function App() {
                                 </>
                             )}
                         </div>
+                        {overview.online_connections?.measurement_status === "partial" && (
+                            <p className="subtle">
+                                在线快照覆盖 {number(overview.online_connections.covered_nodes)} / {number(overview.online_connections.total_nodes)} 个节点。
+                                已观测 {number(overview.online_connections.observed_count)} 条连接，{number(overview.devices?.observed_online)} 台设备。
+                            </p>
+                        )}
                         <div className="metrics">
                             {[
                                 ["用户总数", overview.accounts?.count],
@@ -2299,6 +2388,10 @@ function App() {
                     />
                 )}
                 {section === "nodes" && <NodeShareLink />}
+                {section === "nodes" && nodeDetailsId !== null && <NodeDetails
+                    key={nodeDetailsId} id={nodeDetailsId} request={adminRequest} editable={fullAccess}
+                    onChanged={() => void run(loadNodes)} onClose={() => setNodeDetailsId(null)}
+                />}
                 {section === "nodes" && (
                     <section className="panel">
                         <div className="panel-head">
@@ -2308,21 +2401,13 @@ function App() {
                             </div>
                             <Button
                                 variant="outline"
-                                onClick={() =>
-                                    void run(async () => {
-                                        const value = await request(
-                                            `${prefix}/vasmax/nodes`,
-                                        );
-                                        setNodes(
-                                            Array.isArray(value)
-                                                ? value
-                                                : value.items || [],
-                                        );
-                                    })
-                                }
+                                onClick={() => void run(loadNodes)}
                             >
                                 刷新
                             </Button>
+                        </div>
+                        <div className="toolbar">
+                            <label>搜索节点 <input value={nodeSearch} onChange={(e) => { setNodeSearch(e.target.value); setNodePage(1); }} /></label>
                         </div>
                         <div className="table-wrap">
                             <table>
@@ -2336,7 +2421,7 @@ function App() {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {nodes.map((n) => (
+                                    {visibleNodes.slice((currentNodePage - 1) * 20, currentNodePage * 20).map((n) => (
                                         <tr key={n.id}>
                                             <td>
                                                 <strong>{n.name}</strong>
@@ -2354,7 +2439,8 @@ function App() {
                                             </td>
                                             <td>
                                                 <div className="inline-actions">
-                                                    <button
+                                                    <button onClick={() => setNodeDetailsId(n.id)}>详情</button>
+                                                    {fullAccess && <><button
                                                         onClick={() => {
                                                             const key =
                                                                 Array.from(
@@ -2411,16 +2497,19 @@ function App() {
                                                         }
                                                     >
                                                         撤销密钥
-                                                    </button>
+                                                    </button></>}
                                                 </div>
                                             </td>
                                         </tr>
                                     ))}
                                 </tbody>
                             </table>
-                            {!nodes.length && (
-                                <p className="empty">没有节点记录</p>
-                            )}
+                            {!visibleNodes.length && !busy && <p className="empty">没有匹配的节点</p>}
+                        </div>
+                        <div className="toolbar">
+                            <Button variant="outline" disabled={currentNodePage <= 1} onClick={() => setNodePage(currentNodePage - 1)}>上一页</Button>
+                            <span>第 {currentNodePage} 页</span>
+                            <Button variant="outline" disabled={currentNodePage * 20 >= visibleNodes.length} onClick={() => setNodePage(currentNodePage + 1)}>下一页</Button>
                         </div>
                     </section>
                 )}
@@ -2676,6 +2765,7 @@ function App() {
                             >
                                 查询
                             </Button>
+                            {fullAccess && (
                             <Button
                                 variant="outline"
                                 disabled={!auditServer}
@@ -2725,6 +2815,7 @@ function App() {
                             >
                                 导出 CSV
                             </Button>
+                            )}
                         </div>
                         <div className="table-wrap">
                             <table>
@@ -2906,6 +2997,21 @@ function App() {
                 {section === "operations" && (
                     <section className="panel">
                         <h2>操作日志</h2>
+                        <form className="toolbar wrap" onSubmit={(event) => {
+                            event.preventDefault();
+                            const form = new FormData(event.currentTarget);
+                            setLogFilter({ q: String(form.get("q") || ""), method: String(form.get("method") || ""), direction: String(form.get("direction") || "desc") });
+                            setLogPage(1);
+                        }}>
+                            <label>搜索操作 <input name="q" maxLength={100} defaultValue={logFilter.q} /></label>
+                            <label>方法 <select name="method" defaultValue={logFilter.method}>
+                                <option value="">全部</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option>
+                            </select></label>
+                            <label>时间顺序 <select name="direction" defaultValue={logFilter.direction}>
+                                <option value="desc">最新优先</option><option value="asc">最早优先</option>
+                            </select></label>
+                            <Button type="submit" disabled={busy}>查询</Button>
+                        </form>
                         <div className="table-wrap">
                             <table>
                                 <thead>
@@ -2917,7 +3023,7 @@ function App() {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {operations.map((o) => (
+                                    {operations?.items?.map((o: RecordValue) => (
                                         <tr key={o.id}>
                                             <td>{date(o.created_at)}</td>
                                             <td>{o.admin_id}</td>
@@ -2927,10 +3033,15 @@ function App() {
                                     ))}
                                 </tbody>
                             </table>
-                            {!operations.length && (
-                                <p className="empty">没有操作记录</p>
+                            {operations?.items?.length === 0 && !busy && (
+                                <p className="empty">没有匹配的操作记录</p>
                             )}
                         </div>
+                        {operations && <div className="toolbar">
+                            <Button variant="outline" disabled={busy || logPage <= 1} onClick={() => setLogPage(logPage - 1)}>上一页</Button>
+                            <span>第 {logPage} 页 · 共 {operations.total} 条</span>
+                            <Button variant="outline" disabled={busy || logPage * operations.per_page >= operations.total} onClick={() => setLogPage(logPage + 1)}>下一页</Button>
+                        </div>}
                     </section>
                 )}
                 {section === "settings" && settings && (

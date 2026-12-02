@@ -36,7 +36,7 @@ class ResetTraffic extends Command
     try {
       $result = $fixNull ? $this->performFix() : ($force ? $this->performForce() : $this->performReset());
       $this->displayResults($result, $fixNull || $force);
-      return self::SUCCESS;
+      return $result['error_count'] > 0 ? self::FAILURE : self::SUCCESS;
 
     } catch (\Exception $e) {
       $this->error("❌ 任务执行失败: {$e->getMessage()}");

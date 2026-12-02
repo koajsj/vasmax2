@@ -7,14 +7,17 @@ use Illuminate\Console\Command;
 use Illuminate\Encryption\Encrypter;
 use App\Models\User;
 use App\Utils\Helper;
+use Dotenv\Dotenv;
 use Illuminate\Support\Env;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Hash;
+use Throwable;
 use function Laravel\Prompts\confirm;
 use function Laravel\Prompts\text;
-use function Laravel\Prompts\note;
+use function Laravel\Prompts\password;
 use function Laravel\Prompts\select;
 use App\Models\Plugin;
 use Illuminate\Support\Str;
@@ -50,7 +53,7 @@ class XboardInstall extends Command
      *
      * @return mixed
      */
-    public function handle()
+    public function handle(): int
     {
         try {
             $isDocker = file_exists('/.dockerenv');
@@ -62,20 +65,14 @@ class XboardInstall extends Command
             $this->info(" \ \/ / | __ \ / _ \ / _` | '__/ _` | ");
             $this->info(" / /\ \ | |_) | (_) | (_| | | | (_| | ");
             $this->info("/_/  \_\|____/ \___/ \__,_|_|  \__,_| ");
-            if (
-                (File::exists(base_path() . '/.env') && $this->getEnvValue('INSTALLED'))
-                || (getenv('INSTALLED', false) && $isDocker)
-            ) {
-                $securePath = admin_setting('secure_path', admin_setting('frontend_admin_path', hash('crc32b', config('app.key'))));
-                $this->info("访问 http(s)://你的站点/{$securePath} 进入管理面板，你可以在用户中心修改你的密码。");
-                $this->warn("如需重新安装请清空目录下 .env 文件的内容（Docker安装方式不可以删除此文件）");
-                $this->warn("快捷清空.env命令：");
-                note('rm .env && touch .env');
-                return;
+            $envPath = app()->environmentFilePath();
+            if (is_link($envPath) || is_dir($envPath)) {
+                $this->error('环境配置必须是部署账号可写的普通文件。');
+                return self::FAILURE;
             }
-            if (is_dir(base_path() . '/.env')) {
-                $this->error('😔：安装失败，Docker环境下安装请保留空的 .env 文件');
-                return;
+            if ($this->getEnvValue('INSTALLED')) {
+                $this->warn('面板已安装。请保留现有环境文件和 APP_KEY，并使用升级命令。');
+                return self::FAILURE;
             }
             // 选择数据库类型
             $dbType = $enableSqlite ? 'sqlite' : select(
@@ -97,20 +94,21 @@ class XboardInstall extends Command
             };
 
             if (is_null($envConfig)) {
-                return; // 用户选择退出安装
+                return self::FAILURE;
             }
-            $envConfig['APP_KEY'] = 'base64:' . base64_encode(Encrypter::generateKey('AES-256-CBC'));
+            $envConfig['APP_KEY'] = $this->getEnvValue('APP_KEY')
+                ?: 'base64:' . base64_encode(Encrypter::generateKey('AES-256-CBC'));
             $isReidsValid = false;
             while (!$isReidsValid) {
                 // 判断是否为Docker环境
-                if ($isDocker == 'true' && ($enableRedis || confirm(label: '是否启用Docker内置的Redis', default: true, yes: '启用', no: '不启用'))) {
+                if ($isDocker && ($enableRedis || confirm(label: '是否启用Docker内置的Redis', default: true, yes: '启用', no: '不启用'))) {
                     $envConfig['REDIS_HOST'] = '/data/redis.sock';
                     $envConfig['REDIS_PORT'] = 0;
                     $envConfig['REDIS_PASSWORD'] = null;
                 } else {
                     $envConfig['REDIS_HOST'] = text(label: '请输入Redis地址', default: '127.0.0.1', required: true);
                     $envConfig['REDIS_PORT'] = text(label: '请输入Redis端口', default: '6379', required: true);
-                    $envConfig['REDIS_PASSWORD'] = text(label: '请输入redis密码(默认: null)', default: '');
+                    $envConfig['REDIS_PASSWORD'] = password(label: '输入 Redis 密码，可留空');
                 }
                 $redisConfig = [
                     'client' => 'phpredis',
@@ -127,34 +125,53 @@ class XboardInstall extends Command
                     $isReidsValid = true;
                 } catch (\Exception $e) {
                     // 连接失败，输出错误消息
-                    $this->error("redis连接失败：" . $e->getMessage());
+                    $this->error('无法验证 Redis 连接，请核对地址、TLS 和认证配置。');
                     $this->info("请重新输入REDIS配置");
                     $enableRedis = false;
                     sleep(1);
                 }
             }
 
-            if (!copy(base_path() . '/.env.example', base_path() . '/.env')) {
-                abort(500, '复制环境文件失败，请检查目录权限');
-            }
-            ;
             $email = !empty($adminAccount) ? $adminAccount : text(
-                label: '请输入管理员账号',
-                default: 'admin@demo.com',
+                label: '请输入管理员邮箱',
                 required: true,
-                validate: fn(string $email): ?string => match (true) {
-                    !filter_var($email, FILTER_VALIDATE_EMAIL) => '请输入有效的邮箱地址.',
-                    default => null,
-                }
+                validate: fn(string $email): ?string => filter_var($email, FILTER_VALIDATE_EMAIL)
+                    ? null : '请输入有效的邮箱地址。'
             );
-            $password = Helper::guid(false);
-            $this->saveToEnv($envConfig);
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                $this->error('管理员邮箱无效。');
+                return self::FAILURE;
+            }
+            $password = password(
+                label: '设置初始管理员密码',
+                required: true,
+                validate: fn (string $value): ?string => strlen($value) >= 12 && strlen($value) <= 128
+                    && preg_match('/[a-z]/', $value) && preg_match('/[A-Z]/', $value)
+                    && preg_match('/[0-9]/', $value) && preg_match('/[^A-Za-z0-9\s]/', $value)
+                        ? null : '请输入 12–128 字节，包含大小写字母、数字和标点的密码。'
+            );
 
-            $this->call('config:cache');
-            Artisan::call('cache:clear');
-            $this->info('正在导入数据库请稍等...');
-            Artisan::call("migrate", ['--force' => true]);
-            $this->info(Artisan::output());
+            $this->saveToEnv($envConfig);
+            Config::set('app.key', $envConfig['APP_KEY']);
+            foreach (['default', 'cache'] as $connection) {
+                Config::set("database.redis.{$connection}.host", $envConfig['REDIS_HOST']);
+                Config::set("database.redis.{$connection}.port", $envConfig['REDIS_PORT']);
+                Config::set("database.redis.{$connection}.password", $envConfig['REDIS_PASSWORD']);
+            }
+
+            $oldMask = umask(0077);
+            try {
+                if ($this->callSilent('config:cache') !== self::SUCCESS) {
+                    throw new \RuntimeException('Could not cache configuration');
+                }
+            } finally {
+                umask($oldMask);
+            }
+            $this->info('正在导入数据库，请稍等。');
+            if ($this->callSilent('migrate', ['--force' => true]) !== self::SUCCESS) {
+                $this->error('迁移未完成。保留配置和密钥，核对数据库后恢复。');
+                return self::FAILURE;
+            }
             $this->info('数据库导入完成');
             $this->info('开始注册管理员账号');
             if (!self::registerAdmin($email, $password)) {
@@ -167,62 +184,82 @@ class XboardInstall extends Command
 
             $this->info('🎉：一切就绪');
             $this->info("管理员邮箱：{$email}");
-            $this->info("管理员密码：{$password}");
 
             $defaultSecurePath = hash('crc32b', config('app.key'));
             $this->info("访问 http(s)://你的站点/{$defaultSecurePath} 进入管理面板，你可以在用户中心修改你的密码。");
-            $envConfig['INSTALLED'] = true;
-            $this->saveToEnv($envConfig);
-        } catch (\Exception $e) {
-            $this->error($e);
+            $this->saveToEnv(['INSTALLED' => true]);
+            return self::SUCCESS;
+        } catch (Throwable) {
+            $this->error('安装未完成。保留当前 APP_KEY 和数据库，按部署说明恢复。');
+            return self::FAILURE;
         }
     }
 
-    public static function registerAdmin($email, $password)
+    public static function registerAdmin(string $email, #[\SensitiveParameter] string $password): bool
     {
         $user = new User();
         $user->email = $email;
-        if (strlen($password) < 8) {
-            abort(500, '管理员密码长度最小为8位字符');
-        }
-        $user->password = password_hash($password, PASSWORD_DEFAULT);
+        $user->password = Hash::driver('argon2id')->make($password);
         $user->uuid = Helper::guid(true);
-        $user->token = Helper::guid();
+        $user->token = bin2hex(random_bytes(16));
         $user->is_admin = 1;
         return $user->save();
     }
 
-    private function set_env_var($key, $value)
+    private function saveToEnv(#[\SensitiveParameter] array $data): void
     {
-        $value = !strpos($value, ' ') ? $value : '"' . $value . '"';
-        $key = strtoupper($key);
-
-        $envPath = app()->environmentFilePath();
-        $contents = file_get_contents($envPath);
-
-        if (preg_match("/^{$key}=[^\r\n]*/m", $contents, $matches)) {
-            $contents = str_replace($matches[0], "{$key}={$value}", $contents);
-        } else {
-            $contents .= "\n{$key}={$value}\n";
+        $path = app()->environmentFilePath();
+        $oldMask = umask(0077);
+        try {
+            $handle = fopen($path, 'c+b');
+            if ($handle === false) {
+                throw new \RuntimeException('Cannot open environment file');
+            }
+            try {
+                if (!flock($handle, LOCK_EX) || !chmod($path, 0600)) {
+                    throw new \RuntimeException('Cannot secure environment file');
+                }
+                $contents = stream_get_contents($handle);
+                if ($contents === false) {
+                    throw new \RuntimeException('Cannot read environment file');
+                }
+                if (trim($contents) === '') {
+                    $contents = File::get(base_path('.env.example'));
+                }
+                foreach ($data as $key => $value) {
+                    $encoded = match ($value) {
+                        true => 'true',
+                        false => 'false',
+                        null => 'null',
+                        default => '"' . addcslashes((string) $value, '\"$') . '"',
+                    };
+                    $line = $key . '=' . $encoded;
+                    if (is_string($value) && (preg_match('/[\x00-\x1f\x7f]/', $value)
+                        || (Dotenv::parse($line)[$key] ?? null) !== $value)) {
+                        throw new \RuntimeException('Invalid environment value');
+                    }
+                    $pattern = '/^[ \t]*(?:export[ \t]+)?' . preg_quote($key, '/') . '[ \t]*=[^\r\n]*/m';
+                    $contents = preg_replace_callback($pattern, static fn (): string => $line, $contents, -1, $count);
+                    if ($count === 0) {
+                        $contents .= "\n" . $line . "\n";
+                    }
+                }
+                if (!rewind($handle) || fwrite($handle, $contents) !== strlen($contents)
+                    || !ftruncate($handle, strlen($contents)) || !fflush($handle) || !fsync($handle)) {
+                    throw new \RuntimeException('Cannot persist environment file');
+                }
+            } finally {
+                fclose($handle);
+            }
+        } finally {
+            umask($oldMask);
         }
-
-        return file_put_contents($envPath, $contents) !== false;
     }
 
-    private function saveToEnv($data = [])
+    private function getEnvValue(string $key): mixed
     {
-        foreach ($data as $key => $value) {
-            self::set_env_var($key, $value);
-        }
-        return true;
-    }
-
-    function getEnvValue($key, $default = null)
-    {
-        $dotenv = \Dotenv\Dotenv::createImmutable(base_path());
-        $dotenv->load();
-
-        return Env::get($key, $default);
+        Dotenv::createImmutable(base_path())->safeLoad();
+        return Env::get($key);
     }
 
     /**
@@ -232,11 +269,21 @@ class XboardInstall extends Command
      */
     private function configureSqlite(): ?array
     {
-        $sqliteFile = '.docker/.data/database.sqlite';
-        if (!file_exists(base_path($sqliteFile))) {
+        $legacyPath = base_path('.docker/.data/database.sqlite');
+        $sqliteFile = file_exists($legacyPath) ? $legacyPath : storage_path('database.sqlite');
+        if (is_link($sqliteFile) || (file_exists($sqliteFile) && !is_file($sqliteFile))) {
+            $this->error('SQLite 数据库必须是普通文件。');
+            return null;
+        }
+        if (!file_exists($sqliteFile)) {
             // 创建空文件
-            if (!touch(base_path($sqliteFile))) {
-                $this->info("sqlite创建成功: $sqliteFile");
+            $oldMask = umask(0077);
+            try {
+                if (!touch($sqliteFile)) {
+                    return null;
+                }
+            } finally {
+                umask($oldMask);
             }
         }
 
@@ -250,21 +297,16 @@ class XboardInstall extends Command
 
         try {
             Config::set("database.default", 'sqlite');
-            Config::set("database.connections.sqlite.database", base_path($envConfig['DB_DATABASE']));
+            Config::set("database.connections.sqlite.database", $sqliteFile);
             DB::purge('sqlite');
             DB::connection('sqlite')->getPdo();
 
             if (!blank(DB::connection('sqlite')->getPdo()->query("SELECT name FROM sqlite_master WHERE type='table'")->fetchAll(\PDO::FETCH_COLUMN))) {
-                if (confirm(label: '检测到数据库中已经存在数据，是否要清空数据库以便安装新的数据？', default: false, yes: '清空', no: '退出安装')) {
-                    $this->info('正在清空数据库请稍等');
-                    $this->call('db:wipe', ['--force' => true]);
-                    $this->info('数据库清空完成');
-                } else {
-                    return null;
-                }
+                $this->error('SQLite 数据库已有表。请使用升级流程或选择独立的空数据库。');
+                return null;
             }
         } catch (\Exception $e) {
-            $this->error("SQLite数据库连接失败：" . $e->getMessage());
+            $this->error('无法验证 SQLite 连接，请检查数据库配置。');
             return null;
         }
 
@@ -284,8 +326,8 @@ class XboardInstall extends Command
                 'DB_HOST' => text(label: "请输入MySQL数据库地址", default: '127.0.0.1', required: true),
                 'DB_PORT' => text(label: '请输入MySQL数据库端口', default: '3306', required: true),
                 'DB_DATABASE' => text(label: '请输入MySQL数据库名', default: 'xboard', required: true),
-                'DB_USERNAME' => text(label: '请输入MySQL数据库用户名', default: 'root', required: true),
-                'DB_PASSWORD' => text(label: '请输入MySQL数据库密码', required: false),
+                'DB_USERNAME' => text(label: '请输入MySQL数据库用户名', default: 'xboard', required: true),
+                'DB_PASSWORD' => password(label: '请输入 MySQL 数据库密码'),
             ];
 
             try {
@@ -299,19 +341,13 @@ class XboardInstall extends Command
                 DB::connection('mysql')->getPdo();
 
                 if (!blank(DB::connection('mysql')->select('SHOW TABLES'))) {
-                    if (confirm(label: '检测到数据库中已经存在数据，是否要清空数据库以便安装新的数据？', default: false, yes: '清空', no: '不清空')) {
-                        $this->info('正在清空数据库请稍等');
-                        $this->call('db:wipe', ['--force' => true]);
-                        $this->info('数据库清空完成');
-                        return $envConfig;
-                    } else {
-                        continue; // 重新输入配置
-                    }
+                    $this->warn('数据库已有表。请选择独立的空数据库，已有面板请使用升级流程。');
+                    continue;
                 }
 
                 return $envConfig;
             } catch (\Exception $e) {
-                $this->error("MySQL数据库连接失败：" . $e->getMessage());
+                $this->error('无法验证 MySQL 连接，请检查数据库配置。');
                 $this->info("请重新输入MySQL数据库配置");
             }
         }
@@ -330,8 +366,8 @@ class XboardInstall extends Command
                 'DB_HOST' => text(label: "请输入PostgreSQL数据库地址", default: '127.0.0.1', required: true),
                 'DB_PORT' => text(label: '请输入PostgreSQL数据库端口', default: '5432', required: true),
                 'DB_DATABASE' => text(label: '请输入PostgreSQL数据库名', default: 'xboard', required: true),
-                'DB_USERNAME' => text(label: '请输入PostgreSQL数据库用户名', default: 'postgres', required: true),
-                'DB_PASSWORD' => text(label: '请输入PostgreSQL数据库密码', required: false),
+                'DB_USERNAME' => text(label: '请输入PostgreSQL数据库用户名', default: 'xboard', required: true),
+                'DB_PASSWORD' => password(label: '请输入 PostgreSQL 数据库密码'),
             ];
 
             try {
@@ -347,19 +383,13 @@ class XboardInstall extends Command
                 // 检查PostgreSQL数据库是否有表
                 $tables = DB::connection('pgsql')->select("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
                 if (!blank($tables)) {
-                    if (confirm(label: '检测到数据库中已经存在数据，是否要清空数据库以便安装新的数据？', default: false, yes: '清空', no: '不清空')) {
-                        $this->info('正在清空数据库请稍等');
-                        $this->call('db:wipe', ['--force' => true]);
-                        $this->info('数据库清空完成');
-                        return $envConfig;
-                    } else {
-                        continue; // 重新输入配置
-                    }
+                    $this->warn('数据库已有表。请选择独立的空数据库，已有面板请使用升级流程。');
+                    continue;
                 }
 
                 return $envConfig;
             } catch (\Exception $e) {
-                $this->error("PostgreSQL数据库连接失败：" . $e->getMessage());
+                $this->error('无法验证 PostgreSQL 连接，请检查数据库配置。');
                 $this->info("请重新输入PostgreSQL数据库配置");
             }
         }
@@ -369,7 +399,7 @@ class XboardInstall extends Command
      * 还原内置受保护插件（可在安装和更新时调用）
      * Docker 部署时 plugins/ 目录被外部挂载覆盖，需要从镜像备份中还原默认插件
      */
-    public static function restoreProtectedPlugins(Command $console = null)
+    public static function restoreProtectedPlugins(?Command $console = null)
     {
         $backupBase = '/opt/default-plugins';
         $pluginsBase = base_path('plugins');
@@ -388,10 +418,20 @@ class XboardInstall extends Command
                 continue;
             }
 
-            // 先清除旧文件再复制，避免重命名后残留旧文件
-            File::deleteDirectory($target);
-            File::copyDirectory($source, $target);
-            $console?->info("已同步默认插件 [{$dirName}]");
+            if (File::exists($target) || is_link($target)) {
+                continue;
+            }
+            $staging = $pluginsBase . '/.install-' . Str::random(20);
+            try {
+                if (!File::copyDirectory($source, $staging) || !rename($staging, $target)) {
+                    throw new \RuntimeException('Could not restore bundled plugin: ' . $dirName);
+                }
+                $console?->info("已同步缺失的内置插件 [{$dirName}]");
+            } finally {
+                if (File::isDirectory($staging) && !is_link($staging)) {
+                    File::deleteDirectory($staging);
+                }
+            }
         }
     }
 }

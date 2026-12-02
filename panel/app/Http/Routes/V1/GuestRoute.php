@@ -19,7 +19,8 @@ class GuestRoute
             // Telegram
             $router->post('/telegram/webhook', [TelegramController::class, 'webhook']);
             // Payment
-            $router->match(['get', 'post'], '/payment/notify/{method}/{uuid}', [PaymentController::class, 'notify']);
+            $router->match(['get', 'post'], '/payment/notify/{method}/{uuid}', [PaymentController::class, 'notify'])
+                ->middleware('throttle:120,1,payment-callback');
             // Comm
             $router->get('/comm/config', [CommController::class, 'config']);
         });

@@ -28,6 +28,10 @@ class RequestLog
             $data = preg_match('~/(?:user/(?:create|generate|resetPassword|resetSecret|resetSubscription)|server/vasmax/credentials(?:/|$))~', $path)
                 ? array_intersect_key($request->all(), ['id' => true, 'username' => true])
                 : $this->redact($request->all());
+            if (preg_match('~/(?:payment|plugin|config|theme)(?:/|$)~', $path)) {
+                $data = array_intersect_key($request->all(), array_flip(['id', 'code', 'show', 'enable']));
+                $data = array_filter($data, fn ($value) => is_scalar($value) && strlen((string) $value) <= 80);
+            }
             if (str_ends_with($path, '/server/manage/parse-share-link')) {
                 $data = [];
             }

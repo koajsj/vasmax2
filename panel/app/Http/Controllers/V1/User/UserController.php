@@ -72,6 +72,21 @@ class UserController extends Controller
         return $this->success(['requires_login' => true])->header('Cache-Control', 'no-store');
     }
 
+    public function loginHistory(Request $request)
+    {
+        $data = $request->validate(['page' => ['sometimes', 'integer', 'between:1,10000']]);
+        $page = DB::table('v2_account_security_event')
+            ->where('user_id', $request->user()->id)
+            ->whereIn('action', ['login', 'password_changed', 'password_reset_by_admin', 'password_reset_via_email'])
+            ->orderByDesc('created_at')->orderByDesc('id')
+            ->simplePaginate(20, ['id', 'action', 'ip', 'created_at'], 'page', (int) ($data['page'] ?? 1));
+
+        return $this->success([
+            'items' => $page->items(),
+            'has_more' => $page->hasMorePages(),
+        ])->header('Cache-Control', 'no-store, private');
+    }
+
     public function info(Request $request)
     {
         $user = User::where('id', $request->user()->id)
@@ -149,15 +164,10 @@ class UserController extends Controller
         return $this->success($user)->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
     }
 
-    public function resetSecurity(Request $request)
+    public function resetSecurity()
     {
-        $user = $request->user();
-        $user->uuid = Helper::guid(true);
-        $user->token = Helper::guid();
-        if (!$user->save()) {
-            return $this->fail([400, __('Reset failed')]);
-        }
-        return $this->success(Helper::getSubscribeUrl($user->token));
+        return $this->fail([405, '请在账户中心确认当前密码后重置订阅链接。'])
+            ->header('Cache-Control', 'no-store')->header('Allow', 'POST');
     }
 
     public function update(UserUpdate $request)

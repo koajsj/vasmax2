@@ -4,7 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Crypt;
 
 /**
  * @property int $id
@@ -24,6 +24,10 @@ use Illuminate\Support\Facades\Log;
 class Plugin extends Model
 {
     protected $table = 'v2_plugins';
+
+    private const ENVELOPE = '_vasmax_encrypted_v1';
+
+    protected $hidden = ['config'];
 
     const TYPE_FEATURE = 'feature';
     const TYPE_PAYMENT = 'payment';
@@ -48,6 +52,30 @@ class Plugin extends Model
     protected $casts = [
         'is_enabled' => 'boolean',
     ];
+
+    public function getConfigAttribute(?string $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        $envelope = json_decode($value, true, flags: JSON_THROW_ON_ERROR);
+        return self::isEncryptedConfig($envelope) ? Crypt::decryptString($envelope[self::ENVELOPE]) : $value;
+    }
+
+    public function setConfigAttribute(#[\SensitiveParameter] ?string $value): void
+    {
+        $this->attributes['config'] = $value === null ? null : self::encryptConfig($value);
+    }
+
+    public static function isEncryptedConfig(mixed $config): bool
+    {
+        return is_array($config) && count($config) === 1 && is_string($config[self::ENVELOPE] ?? null);
+    }
+
+    public static function encryptConfig(#[\SensitiveParameter] string $value): string
+    {
+        return json_encode([self::ENVELOPE => Crypt::encryptString($value)], JSON_THROW_ON_ERROR);
+    }
 
     public function scopeByType(Builder $query, string $type): Builder
     {

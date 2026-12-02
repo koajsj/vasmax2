@@ -6,24 +6,12 @@ use Illuminate\Foundation\Http\FormRequest;
 
 class OrderUpdate extends FormRequest
 {
-    /**
-     * Get the validation rules that apply to the request.
-     *
-     * @return array
-     */
-    public function rules()
+    public function rules(): array
     {
         return [
-            'status' => 'in:0,1,2,3',
-            'commission_status' => 'in:0,1,3'
-        ];
-    }
-
-    public function messages()
-    {
-        return [
-            'status.in' => '销售状态格式不正确',
-            'commission_status.in' => '佣金状态格式不正确'
+            'trade_no' => ['required', 'string', 'max:36'],
+            'status' => ['prohibited'],
+            'commission_status' => ['required', 'integer', 'in:0,1,3'],
         ];
     }
 }

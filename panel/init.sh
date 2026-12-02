@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 027
 cd -- "$(dirname -- "$0")"
 
 command -v composer >/dev/null

@@ -22,11 +22,9 @@ final class VasmaXAuditController
 
     public function __invoke(Request $request): JsonResponse
     {
-        $data = $this->signedRequests->execute($request, 65536, function (VasmaXNodeCredential $credential, string $body, int $now): array {
+        return $this->signedRequests->executeForJson($request, 65536, function (VasmaXNodeCredential $credential, string $body, int $now): array {
             return $this->ingest((int) $credential->server_id, $this->events($body), $now);
         });
-
-        return new JsonResponse(['data' => $data], 200, ['Cache-Control' => 'no-store']);
     }
 
     private function ingest(int $serverId, array $events, int $now): array

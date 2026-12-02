@@ -27,6 +27,8 @@ class UserRoute
             // User
             $router->get('/resetSecurity', [UserController::class, 'resetSecurity']);
             $router->get('/info', [UserController::class, 'info']);
+            $router->get('/loginHistory', [UserController::class, 'loginHistory'])
+                ->middleware('throttle:30,1,user-login-history');
             $router->post('/changePassword', [UserController::class, 'changePassword'])->middleware('throttle:8,1,password-change');
             $router->post('/update', [UserController::class, 'update']);
             $router->get('/getSubscribe', [UserController::class, 'getSubscribe']);

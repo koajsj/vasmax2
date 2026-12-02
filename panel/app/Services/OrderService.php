@@ -50,12 +50,14 @@ class OrderService
         ?string $couponCode = null,
     ): Order {
         $userService = app(UserService::class);
-        $planService = new PlanService($plan);
-
-        $planService->validatePurchase($user, $period);
-        HookManager::call('order.create.before', [$user, $plan, $period, $couponCode]);
-
         return DB::transaction(function () use ($user, $plan, $period, $couponCode, $userService) {
+            $plan = Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($plan->id);
+            $user = User::lockForUpdate()->findOrFail($user->id);
+            if (!$user->allowsWebLogin() || $userService->isNotCompleteOrderByUserId($user->id)) {
+                throw new ApiException(__('You have an unpaid or pending order, please try again later or cancel it'), 409);
+            }
+            (new PlanService($plan))->validatePurchase($user, $period);
+            HookManager::call('order.create.before', [$user, $plan, $period, $couponCode]);
             $newPeriod = PlanService::getPeriodKey($period);
 
             $order = new Order([
@@ -63,7 +65,7 @@ class OrderService
                 'plan_id' => $plan->id,
                 'period' => $newPeriod,
                 'trade_no' => Helper::generateOrderNo(),
-                'total_amount' => (int) (optional($plan->prices)[$newPeriod] * 100),
+                'total_amount' => (int) round($plan->prices[$newPeriod] * 100),
             ]);
 
             $orderService = new self($order);
@@ -94,14 +96,15 @@ class OrderService
 
     public function open(): void
     {
-        $order = $this->order;
-        $plan = Plan::find($order->plan_id);
-
-        HookManager::call('order.open.before', $order);
-
-
-        DB::transaction(function () use ($order, $plan) {
-            $this->user = User::lockForUpdate()->find($order->user_id);
+        $order = DB::transaction(function (): ?Order {
+            $order = Order::lockForUpdate()->findOrFail($this->order->id);
+            if ($order->status !== Order::STATUS_PROCESSING) {
+                return null;
+            }
+            $this->order = $order;
+            $plan = Plan::findOrFail($order->plan_id);
+            $this->user = User::lockForUpdate()->findOrFail($order->user_id);
+            HookManager::call('order.open.before', $order);
 
             if ($order->refund_amount) {
                 $this->user->balance += $order->refund_amount;
@@ -129,10 +132,14 @@ class OrderService
             if (!$order->save()) {
                 throw new \RuntimeException('订单信息保存失败');
             }
+            return $order;
         });
+        if (!$order) {
+            return;
+        }
 
         $eventId = match ((int) $order->type) {
-            Order::STATUS_PROCESSING => admin_setting('new_order_event_id', 0),
+            Order::TYPE_NEW_PURCHASE => admin_setting('new_order_event_id', 0),
             Order::TYPE_RENEWAL => admin_setting('renew_order_event_id', 0),
             Order::TYPE_UPGRADE => admin_setting('change_order_event_id', 0),
             default => 0,
@@ -283,49 +290,95 @@ class OrderService
         }
     }
 
-    public function paid(string $callbackNo)
+    public function paid(string $callbackNo): bool
     {
-        $order = $this->order;
-        if ($order->status !== Order::STATUS_PENDING)
-            return true;
+        $status = DB::transaction(function () use ($callbackNo): string {
+            $order = Order::lockForUpdate()->findOrFail($this->order->id);
+            if ($order->status !== Order::STATUS_PENDING || $order->total_amount !== 0 || $order->payment_id !== null) {
+                return 'order_rejected';
+            }
+            $this->recordPaid($order, $callbackNo);
+            return 'accepted';
+        });
+        return $status === 'accepted' && $this->activate();
+    }
+
+    public function settleGateway(int $paymentId, string $reference, ?int $settledAmount): string
+    {
+        $status = DB::transaction(function () use ($paymentId, $reference, $settledAmount): string {
+            $order = Order::lockForUpdate()->findOrFail($this->order->id);
+            if ($order->payment_id !== $paymentId || $order->total_amount <= 0
+                || ($settledAmount !== null && $settledAmount !== $order->total_amount + ($order->handling_amount ?? 0))) {
+                return 'order_rejected';
+            }
+            if ($order->status !== Order::STATUS_PENDING) {
+                return $order->paid_at > 0 && hash_equals((string) $order->callback_no, $reference)
+                    ? 'duplicate' : 'order_rejected';
+            }
+
+            // Include existing historical orders before the unique transaction claim was introduced.
+            if (Order::where('payment_id', $paymentId)->where('callback_no', $reference)
+                ->where('id', '<>', $order->id)->exists()) {
+                return 'order_rejected';
+            }
+            $claim = ['payment_id' => $paymentId, 'reference_hash' => hash('sha256', $reference)];
+            if (DB::table('v2_payment_transactions')->insertOrIgnore($claim + ['order_id' => $order->id]) !== 1) {
+                return 'order_rejected';
+            }
+
+            $this->recordPaid($order, $reference);
+            return 'accepted';
+        }, 3);
+
+        return $status === 'accepted' && !$this->activate() ? 'gateway_error' : $status;
+    }
+
+    private function recordPaid(Order $order, string $reference): void
+    {
         $order->status = Order::STATUS_PROCESSING;
         $order->paid_at = time();
-        $order->callback_no = $callbackNo;
-        if (!$order->save())
-            return false;
+        $order->callback_no = $reference;
+        $order->saveOrFail();
+        $this->order = $order;
+    }
+
+    private function activate(): bool
+    {
         try {
-            OrderHandleJob::dispatchSync($order->trade_no);
-        } catch (\Exception $e) {
-            Log::error($e);
+            OrderHandleJob::dispatchSync($this->order->trade_no);
+            return true;
+        } catch (\Throwable $error) {
+            Log::error('Paid order activation failed', ['order_id' => $this->order->id, 'exception' => $error::class]);
             return false;
         }
-        return true;
     }
 
     public function cancel(): bool
     {
-        $order = $this->order;
-        HookManager::call('order.cancel.before', $order);
         try {
-            DB::beginTransaction();
-            $order->status = Order::STATUS_CANCELLED;
-            if (!$order->save()) {
-                throw new \Exception('Failed to save order status.');
-            }
-            if ($order->balance_amount) {
-                $userService = new UserService();
-                if (!$userService->addBalance($order->user_id, $order->balance_amount)) {
-                    throw new \Exception('Failed to add balance.');
+            $order = DB::transaction(function (): ?Order {
+                $order = Order::lockForUpdate()->findOrFail($this->order->id);
+                if ($order->status !== Order::STATUS_PENDING) {
+                    return null;
                 }
+                HookManager::call('order.cancel.before', $order);
+                $order->status = Order::STATUS_CANCELLED;
+                $order->saveOrFail();
+                if ($order->balance_amount && !app(UserService::class)->addBalance($order->user_id, $order->balance_amount)) {
+                    throw new \RuntimeException('Failed to release reserved balance');
+                }
+                return $order;
+            });
+            if (!$order) {
+                return false;
             }
-            DB::commit();
-            HookManager::call('order.cancel.after', $order);
-            return true;
-        } catch (\Exception $e) {
-            DB::rollBack();
-            Log::error($e);
+        } catch (\Throwable $error) {
+            Log::error('Order cancellation failed', ['order_id' => $this->order->id, 'exception' => $error::class]);
             return false;
         }
+        $this->order = $order;
+        HookManager::call('order.cancel.after', $order);
+        return true;
     }
 
     private function setSpeedLimit($speedLimit)

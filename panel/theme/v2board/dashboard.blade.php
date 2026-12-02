@@ -15,23 +15,23 @@
         'default' => '#0665d0',
         'green' => '#319795'
     ])
-    <meta name="theme-color" content="{{$colors[$theme_config['theme_color']]}}">
+    <meta name="theme-color" content="{{ $colors[$theme_config['theme_color'] ?? 'default'] ?? $colors['default'] }}">
 
     <title>{{$title}}</title>
     <!-- <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Nunito+Sans:300,400,400i,600,700"> -->
     <script>window.routerBase = "/";</script>
     <script>
         window.settings = {
-            title: '{{$title}}',
+            title: {{ \Illuminate\Support\Js::from($title) }},
             assets_path: '/theme/{{$theme}}/assets',
             theme: {
-                sidebar: '{{$theme_config['theme_sidebar']}}',
-                header: '{{$theme_config['theme_header']}}',
-                color: '{{$theme_config['theme_color']}}',
+                sidebar: {{ \Illuminate\Support\Js::from($theme_config['theme_sidebar'] ?? 'light') }},
+                header: {{ \Illuminate\Support\Js::from($theme_config['theme_header'] ?? 'dark') }},
+                color: {{ \Illuminate\Support\Js::from($theme_config['theme_color'] ?? 'default') }},
             },
-            version: '{{$version}}',
-            background_url: '{{$theme_config['background_url']}}',
-            description: '{{$description}}',
+            version: {{ \Illuminate\Support\Js::from($version) }},
+            background_url: {{ \Illuminate\Support\Js::from($theme_config['background_url'] ?? '') }},
+            description: {{ \Illuminate\Support\Js::from($description) }},
             i18n: [
                 'zh-CN',
                 'en-US',
@@ -41,7 +41,7 @@
                 'zh-TW',
                 'fa-IR'
             ],
-            logo: '{{$logo}}'
+            logo: {{ \Illuminate\Support\Js::from($logo) }}
         }
     </script>
     <script src="/theme/{{$theme}}/assets/i18n/zh-CN.js?v={{$version}}"></script>
@@ -56,7 +56,6 @@
 
 <body>
 <div id="root"></div>
-{!! $theme_config['custom_html'] !!}
 <script src="/theme/{{$theme}}/assets/vendors.async.js?v={{$version}}"></script>
 <script src="/theme/{{$theme}}/assets/components.async.js?v={{$version}}"></script>
 <script src="/theme/{{$theme}}/assets/umi.js?v={{$version}}"></script>

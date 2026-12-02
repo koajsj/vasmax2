@@ -42,7 +42,13 @@ class LoginService
             return [false, [400, __('Incorrect email or password')]];
         }
         if (!$user->allowsWebLogin()) {
-            return [false, [403, __('Your account has been suspended')]];
+            $message = match (true) {
+                $user->banned => '账号已被封禁。',
+                $user->closed_at !== null => '账号已关闭。',
+                $user->suspended_at !== null => '账号已停用。',
+                default => '账号已到期。',
+            };
+            return [false, [403, $message]];
         }
 
         RateLimiter::clear($key);

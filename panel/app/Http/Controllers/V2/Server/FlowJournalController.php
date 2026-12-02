@@ -17,7 +17,7 @@ final class FlowJournalController
 
     public function __invoke(Request $request, SignedNodeRequest $signed, FlowJournal $journal): JsonResponse
     {
-        $result = $signed->execute($request, 131072, function (VasmaXNodeCredential $credential, string $body, int $now) use ($journal): array {
+        return $signed->executeForJson($request, 131072, function (VasmaXNodeCredential $credential, string $body, int $now) use ($journal): array {
             $decoded = json_decode($body, true, 8);
             abort_unless(is_array($decoded) && count($decoded) === 4, 422, 'Invalid flow journal batch');
             $data = Validator::make($decoded, [
@@ -67,6 +67,5 @@ final class FlowJournalController
             unset($event);
             return $journal->ingest($credential, $data['core'], $data['journal_id'], $data['events'], $now);
         });
-        return new JsonResponse(['data' => $result], 200, ['Cache-Control' => 'no-store']);
     }
 }

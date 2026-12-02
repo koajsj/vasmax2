@@ -15,7 +15,7 @@ final class VasmaXHeartbeatController
 
     public function __invoke(Request $request): JsonResponse
     {
-        $data = $this->signedRequests->execute($request, 4096, function (VasmaXNodeCredential $credential, string $body, int $now): array {
+        return $this->signedRequests->executeForJson($request, 4096, function (VasmaXNodeCredential $credential, string $body, int $now): array {
             $credential->last_seen_at = max($credential->last_seen_at ?? 0, $now);
             $credential->capabilities = $this->capabilities($body);
             $credential->save();
@@ -25,8 +25,6 @@ final class VasmaXHeartbeatController
                 'last_seen_at' => $credential->last_seen_at,
             ];
         });
-
-        return new JsonResponse(['data' => $data], 200, ['Cache-Control' => 'no-store']);
     }
 
     private function capabilities(string $body): array

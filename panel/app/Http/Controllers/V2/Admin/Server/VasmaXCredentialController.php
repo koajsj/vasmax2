@@ -30,8 +30,9 @@ final class VasmaXCredentialController
             'Provide key as 64 lowercase hexadecimal characters');
 
         $credential = DB::transaction(function () use ($serverId, $secret): VasmaXNodeCredential {
+            $credential = VasmaXNodeCredential::query()->lockForUpdate()->find($serverId);
             $server = Server::query()->lockForUpdate()->findOrFail($serverId, ['id']);
-            $credential = VasmaXNodeCredential::query()->lockForUpdate()->find($server->id) ?? new VasmaXNodeCredential();
+            $credential ??= VasmaXNodeCredential::query()->lockForUpdate()->find($server->id) ?? new VasmaXNodeCredential();
             $credential->server_id = $server->id;
             $credential->key_id = Str::uuid()->toString();
             $credential->secret = $secret;
@@ -57,8 +58,8 @@ final class VasmaXCredentialController
     {
         $this->requireSecureRequest($request);
         $credential = DB::transaction(function () use ($serverId): VasmaXNodeCredential {
+            $credential = VasmaXNodeCredential::query()->lockForUpdate()->findOrFail($serverId);
             $server = Server::query()->lockForUpdate()->findOrFail($serverId, ['id']);
-            $credential = VasmaXNodeCredential::query()->lockForUpdate()->findOrFail($server->id);
             $credential->secret = null;
             $credential->revoked_at ??= now()->timestamp;
             $credential->save();

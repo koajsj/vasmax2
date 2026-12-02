@@ -40,7 +40,7 @@ final class FlowStateController
 
     public function acknowledge(Request $request): JsonResponse
     {
-        $result = $this->signed->execute($request, 1024, function (VasmaXNodeCredential $node, string $body, int $now): array {
+        return $this->signed->executeForJson($request, 1024, function (VasmaXNodeCredential $node, string $body, int $now): array {
             $payload = $this->decode($body);
             $keys = ['core', 'journal_id', 'version', 'status', 'pending_closures'];
             abort_unless(array_diff(array_keys($payload), $keys) === []
@@ -52,8 +52,6 @@ final class FlowStateController
 
             return $this->policy->acknowledge($node, $payload, $now);
         });
-
-        return new JsonResponse(['data' => $result], 200, self::CACHE_HEADERS);
     }
 
     private function decode(string $body): array

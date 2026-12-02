@@ -5,6 +5,7 @@ namespace App\Http\Controllers\V2\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ConfigSave;
 use App\Models\SubscribeTemplate;
+use App\Models\Setting;
 use App\Services\MailService;
 use App\Services\TelegramService;
 use App\Services\ThemeService;
@@ -35,6 +36,7 @@ class ConfigController extends Controller
 
     public function testSendMail(Request $request)
     {
+        abort_if(blank($request->user()->email), 422, '当前管理员未设置邮箱。');
         $mailLog = MailService::sendEmail([
             'email' => $request->user()->email,
             'subject' => 'This is xboard test email',
@@ -45,9 +47,8 @@ class ConfigController extends Controller
                 'url' => admin_setting('app_url')
             ]
         ]);
-        return response([
-            'data' => $mailLog,
-        ]);
+        abort_if($mailLog['error'] !== null, 502, '邮件发送失败，请核对 SMTP 配置。');
+        return $this->success(true)->header('Cache-Control', 'no-store');
     }
     public function setTelegramWebhook(Request $request)
     {
@@ -55,29 +56,31 @@ class ConfigController extends Controller
         if (blank($hookUrl)) {
             return $this->fail([422, 'Telegram Webhook地址未配置']);
         }
-        $hookUrl .= '?' . http_build_query([
-            'access_token' => md5(admin_setting('telegram_bot_token', $request->input('telegram_bot_token')))
-        ]);
-        $telegramService = new TelegramService($request->input('telegram_bot_token'));
+        $token = (string) admin_setting('telegram_bot_token', '');
+        abort_if($token === '', 422, '请先保存 Telegram 机器人密钥。');
+
+        $telegramService = new TelegramService();
         $telegramService->getMe();
-        $telegramService->setWebhook(url: $hookUrl);
+        $telegramService->setWebhook(url: $hookUrl . '?' . http_build_query(['access_token' => md5($token)]));
         $telegramService->registerBotCommands();
-        return $this->success([
-            'success' => true,
-            'webhook_url' => $hookUrl,
-            'webhook_base_url' => $this->getTelegramWebhookBaseUrl(),
-        ]);
+        return $this->success(['success' => true])->header('Cache-Control', 'no-store');
     }
 
     public function fetch(Request $request)
     {
         $key = $request->input('key');
         $configMappings = $this->getConfigMappings();
-        if ($key && isset($configMappings[$key])) {
-            return $this->success([$key => $configMappings[$key]]);
+        foreach ($configMappings as &$section) {
+            foreach (Setting::SECRET_NAMES as $name) {
+                if (array_key_exists($name, $section)) {
+                    $section['_configured'][$name] = (string) $section[$name] !== '';
+                    $section[$name] = null;
+                }
+            }
         }
-
-        return $this->success($configMappings);
+        unset($section);
+        return $this->success($key && isset($configMappings[$key]) ? [$key => $configMappings[$key]] : $configMappings)
+            ->header('Cache-Control', 'no-store, private');
     }
 
     /**
@@ -177,7 +180,7 @@ class ConfigController extends Controller
                 'email_whitelist_enable' => (bool) admin_setting('email_whitelist_enable', 0),
                 'email_whitelist_suffix' => admin_setting('email_whitelist_suffix', Dict::EMAIL_WHITELIST_SUFFIX_DEFAULT),
                 'email_gmail_limit_enable' => (bool) admin_setting('email_gmail_limit_enable', 0),
-                'captcha_enable' => (bool) admin_setting('captcha_enable', 0),
+                'captcha_enable' => (int) admin_setting('captcha_enable', 0),
                 'captcha_type' => admin_setting('captcha_type', 'recaptcha'),
                 'recaptcha_key' => admin_setting('recaptcha_key', ''),
                 'recaptcha_site_key' => admin_setting('recaptcha_site_key', ''),
@@ -218,6 +221,19 @@ class ConfigController extends Controller
     public function save(ConfigSave $request)
     {
         $data = $request->validated();
+        $adminPath = $data['secure_path'] ?? admin_setting('secure_path', admin_setting('frontend_admin_path'));
+        $subscribePath = $data['subscribe_path'] ?? admin_setting('subscribe_path', 's');
+        $reserved = ['account', 'register', 'build', 'assets', 'theme', 'plugins', 'api', 'horizon'];
+        if (array_key_exists('secure_path', $data) || array_key_exists('subscribe_path', $data)) {
+            abort_if($adminPath === $subscribePath || in_array(strtolower((string) $adminPath), $reserved, true)
+                || in_array(strtolower((string) $subscribePath), $reserved, true), 422, '管理路径和订阅路径必须独立且不能使用系统路由。');
+        }
+        foreach (Setting::SECRET_NAMES as $name) {
+            // Existing forms often resubmit a redacted or empty value.
+            if (array_key_exists($name, $data) && blank($data[$name])) {
+                unset($data[$name]);
+            }
+        }
 
         // Normalize boolean switch values to integers (frontend sends true/false for toggle switches)
         $boolToIntKeys = ['captcha_enable'];

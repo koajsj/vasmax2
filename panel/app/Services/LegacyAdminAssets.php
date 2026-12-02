@@ -4,6 +4,10 @@ namespace App\Services;
 
 final class LegacyAdminAssets
 {
+    private const KNOWN_UNSAFE_ASSETS = [
+        'e98cf0d5d490c6e14094a5b32f5501b5b4023c3b59e9cff079b460901801f39e',
+        'f04f09a95bfdb04fa5132e336bf87c364d4e360cb95774872ff18eb69e9bcd77',
+    ];
     public static function load(): ?array
     {
         $expected = config('vasmax.legacy_admin_manifest_sha256');
@@ -45,7 +49,8 @@ final class LegacyAdminAssets
         $files = $release['files'];
         foreach ($files as $name => $hash) {
             if (!is_string($name) || !preg_match('/\A(?:assets|locales)\/[A-Za-z0-9._-]+\.(?:js|css|woff2?|ttf|png|svg|webp)\z/D', $name)
-                || !is_string($hash) || !preg_match('/\A[0-9a-f]{64}\z/D', $hash)) {
+                || !is_string($hash) || !preg_match('/\A[0-9a-f]{64}\z/D', $hash)
+                || in_array($hash, self::KNOWN_UNSAFE_ASSETS, true)) {
                 return null;
             }
             $file = $directory . '/' . $name;

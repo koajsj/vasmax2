@@ -5,6 +5,7 @@ namespace App\Http\Controllers\V2\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\OrderAssign;
 use App\Http\Requests\Admin\OrderUpdate;
+use App\Models\AdminAuditLog;
 use App\Models\Order;
 use App\Models\Plan;
 use App\Models\User;
@@ -12,241 +13,219 @@ use App\Services\OrderService;
 use App\Services\PlanService;
 use App\Services\UserService;
 use App\Utils\Helper;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
 
 class OrderController extends Controller
 {
+    private const SORT_FIELDS = [
+        'id', 'trade_no', 'status', 'created_at', 'paid_at', 'total_amount', 'user_id', 'plan_id',
+        'payment_id', 'commission_status', 'commission_balance', 'type',
+    ];
+
+    private const FILTER_FIELDS = [
+        ...self::SORT_FIELDS, 'email', 'username', 'callback_no', 'invite_user_id',
+    ];
+
+    private const RELATIONS = [
+        'user:id,username,email', 'plan:id,name', 'payment:id,name,payment',
+    ];
 
     public function detail(Request $request)
     {
-        $order = Order::with(['user', 'plan', 'commission_log', 'invite_user'])->find($request->input('id'));
-        if (!$order)
-            return $this->fail([400202, '订单不存在']);
+        $data = $request->validate(['id' => ['required', 'integer', 'min:1']]);
+        $order = Order::with([...self::RELATIONS, 'commission_log', 'invite_user:id,username,email'])
+            ->findOrFail($data['id']);
+        $values = $this->present($order);
+        $values['callback_no'] = $order->callback_no;
         if ($order->surplus_order_ids) {
-            $order['surplus_orders'] = Order::whereIn('id', $order->surplus_order_ids)->get();
+            $values['surplus_orders'] = Order::where('user_id', $order->user_id)
+                ->whereIn('id', $order->surplus_order_ids)->get(['id', 'trade_no', 'status', 'total_amount']);
         }
-        $order['period'] = PlanService::getLegacyPeriod((string) $order->period);
-        return $this->success($order);
+        $values['admin_operations'] = AdminAuditLog::query()
+            ->whereIn('action', ['order.assign', 'order.cancel', 'order.update', 'order.paid'])
+            ->where('request_data->trade_no', $order->trade_no)->orderByDesc('id')->limit(40)
+            ->get(['id', 'action', 'admin_id', 'created_at']);
+        return $this->success($values)->header('Cache-Control', 'no-store, private');
     }
 
     public function fetch(Request $request)
     {
-        $current = $request->input('current', 1);
-        $pageSize = $request->input('pageSize', 10);
-        $orderModel = Order::with('plan:id,name');
-
+        $data = $request->validate([
+            'current' => ['sometimes', 'integer', 'between:1,10000'],
+            'pageSize' => ['sometimes', 'integer', 'between:1,100'],
+            'include_meta' => ['sometimes', 'boolean'],
+            'q' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', 'integer', 'between:0,4'],
+            'payment_status' => ['nullable', Rule::in(['paid', 'pending', 'cancelled', 'unknown'])],
+            'user_id' => ['nullable', 'integer', 'min:1'],
+            'payment_id' => ['nullable', 'integer', 'min:1'],
+            'plan_id' => ['nullable', 'integer', 'min:1'],
+            'filter' => ['sometimes', 'array', 'max:12'],
+            'filter.*' => ['required', 'array:id,value'],
+            'filter.*.id' => ['required', Rule::in(self::FILTER_FIELDS)],
+            'filter.*.value' => ['present', function ($attribute, $value, $fail): void {
+                $values = is_array($value) ? $value : [$value];
+                if (count($values) > 30 || collect($values)->contains(fn ($item) => !is_scalar($item) || strlen((string) $item) > 100)) {
+                    $fail('筛选条件格式无效。');
+                }
+            }],
+            'sort' => ['sometimes', 'array', 'max:3'],
+            'sort.*' => ['required', 'array:id,desc'],
+            'sort.*.id' => ['required', Rule::in(self::SORT_FIELDS)],
+            'sort.*.desc' => ['required', 'boolean'],
+        ]);
+        $query = Order::with(self::RELATIONS);
         if ($request->boolean('is_commission')) {
-            $orderModel->whereNotNull('invite_user_id')
-                ->whereNotIn('status', [0, 2])
-                ->where('commission_balance', '>', 0);
+            $query->whereNotNull('invite_user_id')->whereNotIn('status', [0, 2])->where('commission_balance', '>', 0);
+        }
+        foreach (['status', 'user_id', 'payment_id', 'plan_id'] as $field) {
+            if (isset($data[$field])) {
+                $query->where($field, $data[$field]);
+            }
+        }
+        $search = trim($data['q'] ?? '');
+        if ($search !== '') {
+            $term = $this->contains($search);
+            $query->where(fn (Builder $rows) => $rows->whereRaw("trade_no LIKE ? ESCAPE '!'", [$term])
+                ->orWhereHas('user', fn (Builder $users) => $users->whereRaw("username LIKE ? ESCAPE '!'", [$term])
+                    ->orWhereRaw("email LIKE ? ESCAPE '!'", [$term])));
+        }
+        match ($data['payment_status'] ?? null) {
+            'paid' => $query->whereNotNull('paid_at')->where('paid_at', '>', 0),
+            'pending' => $query->where('status', Order::STATUS_PENDING)->where(fn (Builder $rows) => $rows->whereNull('paid_at')->orWhere('paid_at', 0)),
+            'cancelled' => $query->where('status', Order::STATUS_CANCELLED)->where(fn (Builder $rows) => $rows->whereNull('paid_at')->orWhere('paid_at', 0)),
+            'unknown' => $query->whereNotIn('status', [Order::STATUS_PENDING, Order::STATUS_CANCELLED])
+                ->where(fn (Builder $rows) => $rows->whereNull('paid_at')->orWhere('paid_at', 0)),
+            default => null,
+        };
+        foreach ($data['filter'] ?? [] as ['id' => $field, 'value' => $value]) {
+            if (in_array($field, ['email', 'username'], true)) {
+                $query->whereHas('user', fn (Builder $users) => $this->filter($users, $field, $value));
+            } else {
+                $this->filter($query, $field, $value);
+            }
+        }
+        foreach ($data['sort'] ?? [] as $sort) {
+            $query->orderBy($sort['id'], $sort['desc'] ? 'desc' : 'asc');
         }
 
-        $this->applyFiltersAndSorts($request, $orderModel);
-
-        /** @var \Illuminate\Pagination\LengthAwarePaginator $paginatedResults */
-        $paginatedResults = $orderModel
-            ->latest('created_at')
-            ->paginate(
-                perPage: $pageSize,
-                page: $current
-            );
-
-        $paginatedResults->getCollection()->transform(function ($order) {
-            $orderArray = $order->toArray();
-            $orderArray['period'] = PlanService::getLegacyPeriod((string) $order->period);
-            return $orderArray;
-        });
-
-        return $this->paginate($paginatedResults);
+        $page = $query->orderByDesc('created_at')->orderByDesc('id')
+            ->paginate(perPage: (int) ($data['pageSize'] ?? 10), page: (int) ($data['current'] ?? 1));
+        $page->through(fn (Order $order) => $this->present($order));
+        $response = !empty($data['include_meta']) ? $this->success([
+            'items' => $page->items(), 'total' => $page->total(), 'current_page' => $page->currentPage(),
+            'per_page' => $page->perPage(), 'last_page' => $page->lastPage(),
+        ]) : $this->paginate($page);
+        return $response->header('Cache-Control', 'no-store, private');
     }
 
-    private function applyFiltersAndSorts(Request $request, Builder $builder): void
+    private function filter(Builder $query, string $field, mixed $value): void
     {
-        $this->applyFilters($request, $builder);
-        $this->applySorting($request, $builder);
-    }
-
-    private function applyFilters(Request $request, Builder $builder): void
-    {
-        if (!$request->has('filter')) {
-            return;
-        }
-
-        collect($request->input('filter'))->each(function ($filter) use ($builder) {
-            $field = $filter['id'];
-            $value = $filter['value'];
-
-            $builder->where(function ($query) use ($field, $value) {
-                $this->buildFilterQuery($query, $field, $value);
-            });
-        });
-    }
-
-    private function buildFilterQuery(Builder $query, string $field, mixed $value): void
-    {
-        // Handle array values for 'in' operations
         if (is_array($value)) {
             $query->whereIn($field, $value);
             return;
         }
-
-        // Handle operator-based filtering
-        if (!is_string($value) || !str_contains($value, ':')) {
-            $query->where($field, 'like', "%{$value}%");
+        [$prefix, $term] = array_pad(explode(':', (string) $value, 2), 2, null);
+        if ($term !== null) {
+            $compare = ['eq' => '=', 'gt' => '>', 'gte' => '>=', 'lt' => '<', 'lte' => '<='];
+            if (isset($compare[$prefix])) {
+                $query->where($field, $compare[$prefix], $term);
+                return;
+            }
+            if ($prefix === 'null' || $prefix === 'notnull') {
+                $query->whereNull($field, not: $prefix === 'notnull');
+                return;
+            }
+        }
+        if (!in_array($field, ['trade_no', 'callback_no', 'email', 'username'], true) && is_numeric($value)) {
+            $query->where($field, $value);
             return;
         }
-
-        [$operator, $filterValue] = explode(':', $value, 2);
-
-        // Convert numeric strings to appropriate type
-        if (is_numeric($filterValue)) {
-            $filterValue = strpos($filterValue, '.') !== false
-                ? (float) $filterValue
-                : (int) $filterValue;
-        }
-
-        // Apply operator
-        $query->where($field, match (strtolower($operator)) {
-            'eq' => '=',
-            'gt' => '>',
-            'gte' => '>=',
-            'lt' => '<',
-            'lte' => '<=',
-            'like' => 'like',
-            'notlike' => 'not like',
-            'null' => static fn($q) => $q->whereNull($field),
-            'notnull' => static fn($q) => $q->whereNotNull($field),
-            default => 'like'
-        }, match (strtolower($operator)) {
-            'like', 'notlike' => "%{$filterValue}%",
-            'null', 'notnull' => null,
-            default => $filterValue
-        });
+        $column = $query->getQuery()->getGrammar()->wrap($field);
+        $operation = $prefix === 'notlike' ? 'NOT LIKE' : 'LIKE';
+        $query->whereRaw("$column $operation ? ESCAPE '!'", [$this->contains($term ?? $prefix)]);
     }
 
-    private function applySorting(Request $request, Builder $builder): void
+    private function contains(string $value): string
     {
-        if (!$request->has('sort')) {
-            return;
-        }
-
-        collect($request->input('sort'))->each(function ($sort) use ($builder) {
-            $field = $sort['id'];
-            $direction = $sort['desc'] ? 'DESC' : 'ASC';
-            $builder->orderBy($field, $direction);
-        });
+        return '%' . strtr($value, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
     }
 
-    public function paid(Request $request)
+    private function present(Order $order): array
     {
-        $order = Order::where('trade_no', $request->input('trade_no'))
-            ->first();
-        if (!$order) {
-            return $this->fail([400202, '订单不存在']);
-        }
-        if ($order->status !== 0)
-            return $this->fail([400, '只能对待支付的订单进行操作']);
-
-        $orderService = new OrderService($order);
-        if (!$orderService->paid('manual_operation')) {
-            return $this->fail([500, '更新失败']);
-        }
-        return $this->success(true);
+        $values = $order->toArray();
+        unset($values['callback_no']);
+        $values['period'] = PlanService::getLegacyPeriod((string) $order->period);
+        $values['payment_source'] = match (true) {
+            !$order->paid_at => null,
+            $order->callback_no === 'manual_operation' => 'manual_legacy',
+            $order->payment_id !== null && $order->total_amount > 0 => 'gateway',
+            $order->balance_amount > 0 => 'balance',
+            $order->total_amount === 0 => 'free',
+            default => 'unrecorded',
+        };
+        $values['payment_status'] = match (true) {
+            $order->paid_at > 0 => 'paid',
+            $order->status === Order::STATUS_PENDING => 'pending',
+            $order->status === Order::STATUS_CANCELLED => 'cancelled',
+            default => 'unknown',
+        };
+        return $values;
     }
 
     public function cancel(Request $request)
     {
-        $order = Order::where('trade_no', $request->input('trade_no'))
-            ->first();
-        if (!$order) {
-            return $this->fail([400202, '订单不存在']);
-        }
-        if ($order->status !== 0)
-            return $this->fail([400, '只能对待支付的订单进行操作']);
-
-        $orderService = new OrderService($order);
-        if (!$orderService->cancel()) {
-            return $this->fail([400, '更新失败']);
-        }
+        $data = $request->validate(['trade_no' => ['required', 'string', 'max:36']]);
+        $order = Order::where('trade_no', $data['trade_no'])->firstOrFail();
+        abort_unless((new OrderService($order))->cancel(), 409, '只有待支付订单可以取消。');
         return $this->success(true);
     }
 
     public function update(OrderUpdate $request)
     {
-        $params = $request->only([
-            'commission_status'
-        ]);
-
-        $order = Order::where('trade_no', $request->input('trade_no'))
-            ->first();
-        if (!$order) {
-            return $this->fail([400202, '订单不存在']);
-        }
-
-        try {
-            $order->update($params);
-        } catch (\Exception $e) {
-            Log::error($e);
-            return $this->fail([500, '更新失败']);
-        }
-
+        $data = $request->validated();
+        DB::transaction(function () use ($data): void {
+            $order = Order::where('trade_no', $data['trade_no'])->lockForUpdate()->firstOrFail();
+            abort_if($order->status !== Order::STATUS_COMPLETED || !$order->invite_user_id
+                || $order->commission_status === 2, 409, '当前订单不可调整佣金状态。');
+            $order->commission_status = $data['commission_status'];
+            $order->saveOrFail();
+        });
         return $this->success(true);
     }
 
     public function assign(OrderAssign $request)
     {
-        $plan = Plan::find($request->input('plan_id'));
-        $user = User::where('email', $request->input('email'))->first();
-
-        if (!$user) {
-            return $this->fail([400202, '该用户不存在']);
-        }
-
-        if (!$plan) {
-            return $this->fail([400202, '该订阅不存在']);
-        }
-
-        $userService = new UserService();
-        if ($userService->isNotCompleteOrderByUserId($user->id)) {
-            return $this->fail([400, '该用户还有待支付的订单，无法分配']);
-        }
-
-        try {
-            DB::beginTransaction();
-            $order = new Order();
-            $orderService = new OrderService($order);
-            $order->user_id = $user->id;
-            $order->plan_id = $plan->id;
-            $period = $request->input('period');
-            $order->period = PlanService::getPeriodKey((string) $period);
-            $order->trade_no = Helper::guid();
-            $order->total_amount = $request->input('total_amount');
-
-            if (PlanService::getPeriodKey((string) $order->period) === Plan::PERIOD_RESET_TRAFFIC) {
-                $order->type = Order::TYPE_RESET_TRAFFIC;
-            } else if ($user->plan_id !== NULL && $order->plan_id !== $user->plan_id) {
-                $order->type = Order::TYPE_UPGRADE;
-            } else if ($user->expired_at > time() && $order->plan_id == $user->plan_id) {
-                $order->type = Order::TYPE_RENEWAL;
-            } else {
-                $order->type = Order::TYPE_NEW_PURCHASE;
-            }
-
-            $orderService->setInvite($user);
-
-            if (!$order->save()) {
-                DB::rollBack();
-                return $this->fail([500, '订单创建失败']);
-            }
-            DB::commit();
-        } catch (\Exception $e) {
-            DB::rollBack();
-            throw $e;
-        }
-
-        return $this->success($order->trade_no);
+        $data = $request->validated();
+        $tradeNo = DB::transaction(function () use ($data): string {
+            $plan = Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($data['plan_id']);
+            $user = User::query()->lockForUpdate()
+                ->when(isset($data['user_id']), fn ($query) => $query->whereKey($data['user_id']),
+                    fn ($query) => $query->where('email', $data['email']))
+                ->firstOrFail();
+            abort_if(!$user->allowsWebLogin(), 409, '该账号目前无法下单。');
+            abort_if(app(UserService::class)->isNotCompleteOrderByUserId($user->id), 409, '该用户仍有未完成的订单。');
+            (new PlanService($plan))->validatePurchase($user, $data['period']);
+            $period = PlanService::getPeriodKey($data['period']);
+            $order = new Order([
+                'user_id' => $user->id, 'plan_id' => $plan->id, 'period' => $period,
+                'trade_no' => Helper::generateOrderNo(), 'total_amount' => (int) $data['total_amount'],
+                'status' => Order::STATUS_PENDING,
+                'type' => match (true) {
+                    $period === Plan::PERIOD_RESET_TRAFFIC => Order::TYPE_RESET_TRAFFIC,
+                    $user->plan_id !== null && $plan->id !== $user->plan_id => Order::TYPE_UPGRADE,
+                    $plan->id === $user->plan_id && ($user->expired_at === null || $user->expired_at > time()) => Order::TYPE_RENEWAL,
+                    default => Order::TYPE_NEW_PURCHASE,
+                },
+            ]);
+            (new OrderService($order))->setInvite($user);
+            $order->saveOrFail();
+            return $order->trade_no;
+        }, 3);
+        app('request')->merge(['trade_no' => $tradeNo]);
+        return $this->success($tradeNo);
     }
 }

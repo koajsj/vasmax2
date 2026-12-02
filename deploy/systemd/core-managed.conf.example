@@ -1,0 +1,12 @@
+# Optional drop-in for a patched core on a dedicated managed node.
+# VasmaX and the core currently share root-owned, owner-only local sockets.
+# Apply separately to the owned xray.service or sing-box.service after validating the node configuration.
+[Service]
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictSUIDSGID=yes

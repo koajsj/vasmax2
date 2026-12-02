@@ -13,7 +13,7 @@ final class VasmaXTrafficController
 {
     public function __invoke(Request $request, SignedNodeRequest $signed, TrafficLedger $ledger): JsonResponse
     {
-        $result = $signed->execute($request, 131072, function (VasmaXNodeCredential $credential, string $body, int $now) use ($ledger): array {
+        return $signed->executeForJson($request, 131072, function (VasmaXNodeCredential $credential, string $body, int $now) use ($ledger): array {
             abort_if(config('vasmax.require_flow_core') || $credential->flow_journal_from !== null,
                 409, 'The flow journal is required');
             $decoded = json_decode($body, true);
@@ -41,6 +41,5 @@ final class VasmaXTrafficController
             $credential->saveOrFail();
             return $ledger->ingest((int) $credential->server_id, $data, $now);
         });
-        return new JsonResponse(['data' => $result], 200, ['Cache-Control' => 'no-store']);
     }
 }

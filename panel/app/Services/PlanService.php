@@ -24,7 +24,7 @@ class PlanService
      */
     public function getAvailablePlans(): Collection
     {
-        return Plan::where('show', true)
+        return Plan::whereNull('archived_at')->where('show', true)
             ->where('sell', true)
             ->orderBy('sort')
             ->get()
@@ -42,7 +42,7 @@ class PlanService
      */
     public function getAvailablePlan(int $planId): ?Plan
     {
-        return Plan::where('id', $planId)
+        return Plan::whereNull('archived_at')->where('id', $planId)
             ->where('sell', true)
             ->where('renew', true)
             ->first();
@@ -57,6 +57,10 @@ class PlanService
      */
     public function isPlanAvailableForUser(Plan $plan, User $user): bool
     {
+        if ($plan->archived_at !== null) {
+            return false;
+        }
+
         // 如果是续费
         if ($user->plan_id === $plan->id) {
             return $plan->renew;
@@ -68,7 +72,7 @@ class PlanService
 
     public function validatePurchase(User $user, string $period): void
     {
-        if (!$this->plan) {
+        if ($this->plan->archived_at !== null) {
             throw new ApiException(__('Subscription plan does not exist'));
         }
 
@@ -76,7 +80,7 @@ class PlanService
         $periodKey = self::getPeriodKey($period);
         $price = $this->plan->prices[$periodKey] ?? null;
 
-        if ($price === null) {
+        if (!is_numeric($price) || $price <= 0) {
             throw new ApiException(__('This payment period cannot be purchased, please choose another period'));
         }
 
@@ -149,7 +153,8 @@ class PlanService
 
     protected function validatePlanAvailability(User $user): void
     {
-        if ((!$this->plan->show && !$this->plan->renew) || (!$this->plan->show && $user->plan_id !== $this->plan->id)) {
+        if ((!$this->plan->sell && $user->plan_id !== $this->plan->id)
+            || (!$this->plan->show && !$this->plan->renew) || (!$this->plan->show && $user->plan_id !== $this->plan->id)) {
             throw new ApiException(__('This subscription has been sold out, please choose another subscription'));
         }
 

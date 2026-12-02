@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\V2\Admin;
 
+use App\Http\Controllers\V2\VasmaXConnectionController;
 use App\Models\StatServer;
 use App\Models\User;
 use App\Models\VasmaXAccessEvent;
@@ -17,7 +18,7 @@ final class VasmaXDashboardController
 {
     private const HEARTBEAT_FRESHNESS_SECONDS = 180;
 
-    public function __invoke(Request $request): JsonResponse
+    public function __invoke(Request $request, VasmaXConnectionController $connections): JsonResponse
     {
         $data = $request->validate([
             'days' => ['nullable', Rule::in(['1', '7', '30'])],
@@ -31,16 +32,36 @@ final class VasmaXDashboardController
         $last = isset($data['end']) ? CarbonImmutable::parse($data['end'], $today->tzName)->startOfDay() : $today;
         abort_if($last->greaterThan($today) || $last->greaterThanOrEqualTo($first->addDays(90)), 422, '日期范围应为过去 90 天以内的一段区间。');
 
+        $connection = $connections->inventory()['metrics'];
+        $managed = $this->flowTraffic($first->toDateString(), $last->toDateString());
         return new JsonResponse(['data' => [
             'generated_at' => $now->timestamp,
-            'accounts' => $this->accounts($now->timestamp),
-            'devices' => $this->devices(),
+            'accounts' => $this->accounts($now->timestamp) + [
+                'online' => $connection['online_users'], 'observed_online' => $connection['observed_users'],
+            ],
+            'devices' => $this->devices() + [
+                'online' => $connection['online_devices'], 'observed_online' => $connection['observed_devices'],
+            ],
             'nodes' => $this->nodes($now->timestamp),
             'traffic' => $this->traffic($today, $first, $last->addDay()),
-            'online_connections' => ['count' => null, 'measurement_status' => 'unavailable'],
-            'today_access_audit' => $this->todayAccessAudit($now->startOfDay()->timestamp, $now->timestamp),
-            'domain_traffic' => ['upload_bytes' => null, 'download_bytes' => null, 'measurement_status' => 'unavailable'],
+            'managed_traffic' => $managed,
+            'online_connections' => [
+                'count' => $connection['online_connections'], 'observed_count' => $connection['observed_connections'],
+                'covered_nodes' => $connection['covered_nodes'], 'total_nodes' => $connection['total_nodes'],
+                'measurement_status' => $connection['online_connections'] !== null ? 'observed'
+                    : ($connection['covered_nodes'] ? 'partial' : 'unavailable'),
+            ],
+            'today_access_audit' => $this->todayAccessAudit($today->timestamp, $now->timestamp),
         ]], 200, ['Cache-Control' => 'no-store']);
+    }
+
+    private function flowTraffic(string $from, string $through): array
+    {
+        $days = DB::table('v2_vasmax_flow_domain_days')->whereBetween('day', [$from, $through])
+            ->selectRaw('day, SUM(upload_bytes) AS upload_bytes, SUM(download_bytes) AS download_bytes,
+                SUM(uncertain_upload_bytes) + SUM(uncertain_download_bytes) AS uncertain_bytes')
+            ->groupBy('day')->orderBy('day')->get();
+        return ['from' => $from, 'through' => $through, 'rows' => $days];
     }
 
     private function accounts(int $now): array
@@ -63,7 +84,7 @@ final class VasmaXDashboardController
             $states[$state] = (int) $count;
         }
 
-        return ['count' => array_sum($states), 'states' => $states, 'online' => null];
+        return ['count' => array_sum($states), 'states' => $states];
     }
 
     private function devices(): array
@@ -74,7 +95,7 @@ final class VasmaXDashboardController
         $registered = (int) $counts->registered;
         $enabled = (int) $counts->enabled;
 
-        return ['registered' => $registered, 'enabled' => $enabled, 'disabled' => $registered - $enabled, 'online' => null];
+        return ['registered' => $registered, 'enabled' => $enabled, 'disabled' => $registered - $enabled];
     }
 
     private function nodes(int $now): array

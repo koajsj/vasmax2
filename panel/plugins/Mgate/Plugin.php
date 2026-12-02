@@ -5,7 +5,7 @@ namespace Plugin\Mgate;
 use App\Services\Plugin\AbstractPlugin;
 use App\Contracts\PaymentInterface;
 use App\Exceptions\ApiException;
-use Curl\Curl;
+use App\Services\PaymentGatewayHttp;
 
 class Plugin extends AbstractPlugin implements PaymentInterface
 {
@@ -71,54 +71,43 @@ class Plugin extends AbstractPlugin implements PaymentInterface
         $str = http_build_query($params) . $this->getConfig('mgate_app_secret');
         $params['sign'] = md5($str);
 
-        $curl = new Curl();
-        $curl->setUserAgent('MGate');
-        $curl->setOpt(CURLOPT_SSL_VERIFYPEER, 0);
-        $curl->post($this->getConfig('mgate_url') . '/v1/gateway/fetch', http_build_query($params));
-        $result = $curl->response;
-
-        if (!$result) {
-            throw new ApiException('网络异常');
+        $result = PaymentGatewayHttp::request(
+            rtrim((string) $this->getConfig('mgate_url'), '/') . '/v1/gateway/fetch',
+            ['Content-Type: application/x-www-form-urlencoded', 'User-Agent: MGate'],
+            http_build_query($params)
+        );
+        $payUrl = $result['data']['pay_url'] ?? null;
+        if (!is_string($payUrl) || empty($result['data']['trade_no'])) {
+            throw new ApiException('Payment gateway response was invalid', 503);
         }
-
-        if ($curl->error) {
-            if (isset($result->errors)) {
-                $errors = (array) $result->errors;
-                throw new ApiException($errors[array_keys($errors)[0]][0]);
-            }
-            if (isset($result->message)) {
-                throw new ApiException($result->message);
-            }
-            throw new ApiException('未知错误');
-        }
-
-        $curl->close();
-
-        if (!isset($result->data->trade_no)) {
-            throw new ApiException('接口请求失败');
-        }
-
-        return [
-            'type' => 1,
-            'data' => $result->data->pay_url
-        ];
+        return ['type' => 1, 'data' => $payUrl];
     }
 
     public function notify($params): array|bool
     {
-        $sign = $params['sign'];
+        $sign = $params['sign'] ?? null;
+        $secret = (string) $this->getConfig('mgate_app_secret');
+        if (!is_string($sign) || $secret === ''
+            || (isset($params['app_id']) && $params['app_id'] !== (string) $this->getConfig('mgate_app_id'))) {
+            return false;
+        }
         unset($params['sign']);
         ksort($params);
         reset($params);
         $str = http_build_query($params) . $this->getConfig('mgate_app_secret');
 
-        if ($sign !== md5($str)) {
+        if (!hash_equals(md5($str), $sign)) {
             return false;
         }
 
-        return [
-            'trade_no' => $params['out_trade_no'],
-            'callback_no' => $params['trade_no']
-        ];
+        $result = ['trade_no' => $params['out_trade_no'] ?? null, 'callback_no' => $params['trade_no'] ?? null];
+        if (array_key_exists('total_amount', $params)) {
+            $amount = $params['total_amount'];
+            if ((!is_int($amount) && !is_string($amount)) || !preg_match('/\A[0-9]{1,10}\z/', (string) $amount)) {
+                return false;
+            }
+            $result['amount_minor'] = (int) $amount;
+        }
+        return $result;
     }
 }

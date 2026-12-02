@@ -5,6 +5,8 @@ namespace Plugin\Btcpay;
 use App\Services\Plugin\AbstractPlugin;
 use App\Contracts\PaymentInterface;
 use App\Exceptions\ApiException;
+use App\Services\PaymentGatewayHttp;
+use App\Services\PaymentService;
 
 class Plugin extends AbstractPlugin implements PaymentInterface
 {
@@ -64,87 +66,52 @@ class Plugin extends AbstractPlugin implements PaymentInterface
             ]
         ];
 
-        $params_string = @json_encode($params);
-        $ret_raw = $this->curlPost($this->getConfig('btcpay_url') . 'api/v1/stores/' . $this->getConfig('btcpay_storeId') . '/invoices', $params_string);
-        $ret = @json_decode($ret_raw, true);
-
-        if (empty($ret['checkoutLink'])) {
-            throw new ApiException("error!");
+        $result = PaymentGatewayHttp::request($this->invoiceUrl(), $this->headers(), json_encode($params, JSON_THROW_ON_ERROR));
+        if (!is_string($result['checkoutLink'] ?? null)) {
+            throw new ApiException('Payment gateway response was invalid', 503);
         }
-        
-        return [
-            'type' => 1,
-            'data' => $ret['checkoutLink'],
-        ];
+
+        return ['type' => 1, 'data' => $result['checkoutLink']];
     }
 
     public function notify($params): array|bool
     {
-        $payload = trim(request()->getContent());
-        $headers = getallheaders();
-        $headerName = 'Btcpay-Sig';
-        $signraturHeader = isset($headers[$headerName]) ? $headers[$headerName] : '';
-        $json_param = json_decode($payload, true);
-
-        $computedSignature = "sha256=" . \hash_hmac('sha256', $payload, $this->getConfig('btcpay_webhook_key'));
-
-        if (!$this->hashEqual($signraturHeader, $computedSignature)) {
-            throw new ApiException('HMAC signature does not match', 400);
-        }
-
-        $context = stream_context_create(array(
-            'http' => array(
-                'method' => 'GET',
-                'header' => "Authorization:" . "token " . $this->getConfig('btcpay_api_key') . "\r\n"
-            )
-        ));
-
-        $invoiceDetail = file_get_contents($this->getConfig('btcpay_url') . 'api/v1/stores/' . $this->getConfig('btcpay_storeId') . '/invoices/' . $json_param['invoiceId'], false, $context);
-        $invoiceDetail = json_decode($invoiceDetail, true);
-
-        $out_trade_no = $invoiceDetail['metadata']["orderId"];
-        $pay_trade_no = $json_param['invoiceId'];
-        
-        return [
-            'trade_no' => $out_trade_no,
-            'callback_no' => $pay_trade_no
-        ];
-    }
-
-    private function curlPost($url, $params = false)
-    {
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $url);
-        curl_setopt($ch, CURLOPT_HEADER, false);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 300);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $params);
-        curl_setopt(
-            $ch,
-            CURLOPT_HTTPHEADER,
-            array('Authorization:' . 'token ' . $this->getConfig('btcpay_api_key'), 'Content-Type: application/json')
-        );
-        $result = curl_exec($ch);
-        curl_close($ch);
-        return $result;
-    }
-
-    private function hashEqual($str1, $str2)
-    {
-        if (function_exists('hash_equals')) {
-            return \hash_equals($str1, $str2);
-        }
-
-        if (strlen($str1) != strlen($str2)) {
+        $payload = request()->getContent();
+        $signature = request()->header('BTCPay-Sig');
+        $secret = (string) $this->getConfig('btcpay_webhook_key');
+        if (!is_string($signature) || $secret === ''
+            || !hash_equals('sha256=' . hash_hmac('sha256', $payload, $secret), $signature)) {
             return false;
-        } else {
-            $res = $str1 ^ $str2;
-            $ret = 0;
-
-            for ($i = strlen($res) - 1; $i >= 0; $i--) {
-                $ret |= ord($res[$i]);
-            }
-            return !$ret;
         }
+
+        $event = json_decode($payload, true);
+        if (!is_array($event) || ($event['storeId'] ?? null) !== (string) $this->getConfig('btcpay_storeId')) {
+            return false;
+        }
+        if (($event['type'] ?? null) !== 'InvoiceSettled') {
+            return ['ignored' => true];
+        }
+        $id = $event['invoiceId'] ?? null;
+        if (!is_string($id) || !preg_match('/\A[A-Za-z0-9_-]{1,100}\z/', $id)) {
+            return false;
+        }
+        $invoice = PaymentGatewayHttp::request($this->invoiceUrl() . '/' . rawurlencode($id), $this->headers());
+        $amount = PaymentService::minorUnits($invoice['amount'] ?? null);
+        if (($invoice['id'] ?? null) !== $id || ($invoice['status'] ?? null) !== 'Settled'
+            || ($invoice['currency'] ?? null) !== 'CNY' || $amount === null) {
+            return false;
+        }
+        return ['trade_no' => $invoice['metadata']['orderId'] ?? null, 'callback_no' => $id, 'amount_minor' => $amount];
     }
-} 
+
+    private function invoiceUrl(): string
+    {
+        return rtrim((string) $this->getConfig('btcpay_url'), '/') . '/api/v1/stores/'
+            . rawurlencode((string) $this->getConfig('btcpay_storeId')) . '/invoices';
+    }
+
+    private function headers(): array
+    {
+        return ['Authorization: token ' . $this->getConfig('btcpay_api_key'), 'Content-Type: application/json'];
+    }
+}

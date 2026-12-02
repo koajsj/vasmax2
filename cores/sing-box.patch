@@ -547,7 +547,7 @@ index 0000000..44b9ff2
 +		inbound:         conn,
 +		datagramTargets: metadata.Network == N.NetworkUDP && !metadata.UDPConnect && !metadata.FakeIP,
 +	}
-+	flow, err := r.flowEngine.Open(ctx, managedCredentialLabel(metadata), metadata.Network, domain, destinationIP, managed.abort)
++	flow, err := r.flowEngine.Open(ctx, managedCredentialLabel(metadata), metadata.Network, domain, destinationIP, metadata.Source.Addr.String(), managed.abort)
 +	if err != nil {
 +		stopRouter()
 +		cancel()

@@ -4,129 +4,111 @@ namespace App\Http\Controllers\V2\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\PlanSave;
+use App\Models\GiftCardTemplate;
 use App\Models\Order;
 use App\Models\Plan;
 use App\Models\User;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 
 class PlanController extends Controller
 {
-    public function fetch(Request $request)
+    public function fetch(): JsonResponse
     {
-        $plans = Plan::orderBy('sort', 'ASC')
-            ->with([
-                'group:id,name'
-            ])
+        $plans = Plan::whereNull('archived_at')->orderBy('sort')->orderBy('id')
+            ->with('group:id,name')
             ->withCount([
                 'users',
-                'users as active_users_count' => function ($query) {
-                    $query->where(function ($q) {
-                        $q->where('expired_at', '>', time())
-                          ->orWhereNull('expired_at');
-                    });
-                }
-            ])
-            ->get();
+                'order as orders_count',
+                'users as active_users_count' => fn ($query) => $query
+                    ->where('banned', false)->whereNull('suspended_at')->whereNull('closed_at')
+                    ->where(fn ($account) => $account->where('expired_at', '>', time())->orWhereNull('expired_at')),
+            ])->get();
 
-        return $this->success($plans);
+        return $this->success($plans)->header('Cache-Control', 'no-store, private');
     }
 
-    public function save(PlanSave $request)
+    public function save(PlanSave $request): JsonResponse
     {
         $params = $request->validated();
-        
-        if ($request->input('id')) {
-            $plan = Plan::find($request->input('id'));
-            if (!$plan) {
-                return $this->fail([400202, '该订阅不存在']);
+        $id = $params['id'] ?? null;
+        $force = (bool) ($params['force_update'] ?? false);
+        unset($params['id'], $params['force_update']);
+
+        DB::transaction(function () use ($id, $params, $force): void {
+            if ($id === null) {
+                Plan::create($params);
+                return;
             }
-            
-            DB::beginTransaction();
-            try {
-                if ($request->input('force_update')) {
-                    User::where('plan_id', $plan->id)->update([
-                        'group_id' => $params['group_id'],
-                        'transfer_enable' => $params['transfer_enable'] * 1073741824,
-                        'speed_limit' => $params['speed_limit'],
-                        'device_limit' => $params['device_limit'],
-                    ]);
-                }
-                $plan->update($params);
-                DB::commit();
-                return $this->success(true);
-            } catch (\Exception $e) {
-                DB::rollBack();
-                Log::error($e);
-                return $this->fail([500, '保存失败']);
+
+            $plan = Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($id);
+            $plan->fill($params)->saveOrFail();
+
+            if ($force) {
+                User::where('plan_id', $plan->id)->update([
+                    'group_id' => $plan->group_id,
+                    'transfer_enable' => $plan->transfer_enable * 1073741824,
+                    'speed_limit' => $plan->speed_limit,
+                    'device_limit' => $plan->device_limit,
+                ]);
             }
-        }
-        if (!Plan::create($params)) {
-            return $this->fail([500, '创建失败']);
-        }
-        return $this->success(true);
-    }
-
-    public function drop(Request $request)
-    {
-        if (Order::where('plan_id', $request->input('id'))->first()) {
-            return $this->fail([400201, '该订阅下存在订单无法删除']);
-        }
-        if (User::where('plan_id', $request->input('id'))->first()) {
-            return $this->fail([400201, '该订阅下存在用户无法删除']);
-        }
-        
-        $plan = Plan::find($request->input('id'));
-        if (!$plan) {
-            return $this->fail([400202, '该订阅不存在']);
-        }
-        
-        return $this->success($plan->delete());
-    }
-
-    public function update(Request $request)
-    {
-        $updateData = $request->only([
-            'show',
-            'renew',
-            'sell'
-        ]);
-
-        $plan = Plan::find($request->input('id'));
-        if (!$plan) {
-            return $this->fail([400202, '该订阅不存在']);
-        }
-
-        try {
-            $plan->update($updateData);
-        } catch (\Exception $e) {
-            Log::error($e);
-            return $this->fail([500, '保存失败']);
-        }
+        }, 3);
 
         return $this->success(true);
     }
 
-    public function sort(Request $request)
+    public function drop(Request $request): JsonResponse
     {
-        $params = $request->validate([
-            'ids' => 'required|array'
-        ]);
+        $data = $request->validate(['id' => ['required', 'integer', 'min:1']]);
+        DB::transaction(function () use ($data): void {
+            $plan = Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($data['id']);
+            abort_if(Order::where('plan_id', $plan->id)->exists(), 409, '该套餐存在关联订单。');
+            abort_if(User::where('plan_id', $plan->id)->exists(), 409, '该套餐存在关联用户。');
+            abort_if(GiftCardTemplate::where(fn ($query) => $query->where('rewards->plan_id', $plan->id)
+                ->orWhere('rewards->plan_id', (string) $plan->id))->exists(), 409, '该套餐存在关联礼品卡模板。');
 
-        try {
-            DB::beginTransaction();
-            foreach ($params['ids'] as $k => $v) {
-                if (!Plan::find($v)->update(['sort' => $k + 1])) {
-                    throw new \Exception();
-                }
+            $plan->fill(['show' => false, 'sell' => false, 'renew' => false]);
+            $plan->archived_at = time();
+            $plan->saveOrFail();
+        }, 3);
+
+        return $this->success(true);
+    }
+
+    public function update(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'id' => ['required', 'integer', 'min:1'],
+            'show' => ['sometimes', 'boolean'],
+            'renew' => ['sometimes', 'boolean'],
+            'sell' => ['sometimes', 'boolean'],
+        ]);
+        $id = $data['id'];
+        unset($data['id']);
+        abort_if($data === [], 422, '请选择需要更新的套餐状态。');
+        DB::transaction(fn () => Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($id)->update($data), 3);
+
+        return $this->success(true);
+    }
+
+    public function sort(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'ids' => ['required', 'list', 'max:1000'],
+            'ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+        ]);
+        $ids = $data['ids'];
+
+        DB::transaction(function () use ($ids): void {
+            $plans = Plan::whereNull('archived_at')->whereIntegerInRaw('id', $ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            abort_unless($plans->count() === count($ids), 409, '套餐已变化，请刷新后重新排序。');
+            foreach ($ids as $rank => $id) {
+                $plans[$id]->sort = $rank + 1;
+                $plans[$id]->saveOrFail();
             }
-            DB::commit();
-        } catch (\Exception $e) {
-            DB::rollBack();
-            Log::error($e);
-            return $this->fail([500, '保存失败']);
-        }
+        }, 3);
+
         return $this->success(true);
     }
 }

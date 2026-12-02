@@ -22,9 +22,9 @@ class Client
      */
     public function handle($request, Closure $next)
     {
+        abort_if(app()->environment('production') && !$request->isSecure(), 403, 'HTTPS required');
         $token = $request->route('token') ?? $request->input('token');
         if ($deviceId = $request->route('device')) {
-            abort_if(app()->environment('production') && !$request->isSecure(), 403);
             $device = VasmaXDevice::query()->whereNull('revoked_at')->whereNull('deleted_at')->find($deviceId);
             $user = $device ? User::find($device->user_id) : null;
             abort_unless($user && !$user->proxyAccessBlocked() && is_string($token)

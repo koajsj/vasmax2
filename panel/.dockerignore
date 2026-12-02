@@ -3,7 +3,8 @@
 /public/hot
 /public/storage
 /public/env.example.js
-/storage/*.key
+/storage
+/.docker/.data
 /vendor
 .env
 .env.backup
@@ -20,9 +21,6 @@ yarn.lock
 docker-compose.yml
 .DS_Store
 /docker
-storage/laravels.conf
-storage/laravels.pid
-storage/laravels-timer-process.pid
 /public/build
 /.git
 /.env.*

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 027
 cd -- "$(dirname -- "$0")"
 
 # Operators select and back up the intended revision before invoking this script.
