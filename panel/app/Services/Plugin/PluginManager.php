@@ -2,6 +2,7 @@
 
 namespace App\Services\Plugin;
 
+use App\Contracts\PaymentInterface;
 use App\Models\Plugin;
 use Composer\InstalledVersions;
 use Illuminate\Console\Scheduling\Schedule;
@@ -49,13 +50,17 @@ class PluginManager
 
     public function manifest(string $pluginCode): ?array
     {
+        if (in_array($pluginCode, Plugin::RETIRED_PAYMENT_PLUGINS, true)) {
+            return null;
+        }
         $root = $this->getPluginPath($pluginCode);
         $file = $root . '/config.json';
         if (!is_dir($root) || is_link($root) || !is_file($file) || is_link($file) || filesize($file) > 262144) {
             return null;
         }
         $config = json_decode(File::get($file), true, 24);
-        return is_array($config) && $this->validateConfig($config) && $config['code'] === $pluginCode ? $config : null;
+        return is_array($config) && ($config['type'] ?? Plugin::TYPE_FEATURE) === Plugin::TYPE_FEATURE
+            && $this->validateConfig($config) && $config['code'] === $pluginCode ? $config : null;
     }
 
     public function deployedManifests(): array
@@ -68,7 +73,9 @@ class PluginManager
             }
             $config = json_decode(File::get($file), true, 24);
             $code = $config['code'] ?? null;
-            if (is_string($code) && $this->validateConfig($config) && $this->getPluginPath($code) === $root) {
+            if (is_string($code) && !in_array($code, Plugin::RETIRED_PAYMENT_PLUGINS, true)
+                && ($config['type'] ?? Plugin::TYPE_FEATURE) === Plugin::TYPE_FEATURE
+                && $this->validateConfig($config) && $this->getPluginPath($code) === $root) {
                 $manifests[$code] = $config;
             }
         }
@@ -195,7 +202,7 @@ class PluginManager
         if (!class_exists($pluginClass, false)) {
             require_once $pluginFile;
         }
-        if (!is_subclass_of($pluginClass, AbstractPlugin::class)) {
+        if (!is_subclass_of($pluginClass, AbstractPlugin::class) || is_subclass_of($pluginClass, PaymentInterface::class)) {
             return null;
         }
 
@@ -416,6 +423,7 @@ class PluginManager
     {
         $this->validatedPackage($pluginCode);
         $row = Plugin::query()->where('code', $pluginCode)->firstOrFail();
+        abort_unless($row->isFeaturePlugin(), 403);
         if (!isset($this->activePlugins[$pluginCode])) {
             $this->bootPlugin($row);
         }
@@ -499,6 +507,7 @@ class PluginManager
         if (!$dbPlugin) {
             throw new \Exception('Plugin not installed: ' . $pluginCode);
         }
+        abort_unless($dbPlugin->isFeaturePlugin(), 403);
 
         $config = $this->validatedPackage($pluginCode);
         $wasEnabled = (bool) $dbPlugin->is_enabled;
@@ -546,7 +555,7 @@ class PluginManager
             return;
         }
 
-        foreach (Plugin::where('is_enabled', true)->get() as $row) {
+        foreach (Plugin::byType(Plugin::TYPE_FEATURE)->where('is_enabled', true)->get() as $row) {
             try {
                 if (!isset($this->activePlugins[$row->code])) {
                     $this->bootPlugin($row);
@@ -567,7 +576,7 @@ class PluginManager
      */
     public function registerPluginSchedules(Schedule $schedule): void
     {
-        Plugin::where('is_enabled', true)
+        Plugin::byType(Plugin::TYPE_FEATURE)->where('is_enabled', true)
             ->get()
             ->each(function ($dbPlugin) use ($schedule) {
                 try {

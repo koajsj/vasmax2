@@ -34,7 +34,7 @@ func (c *Config) Validate() error {
 	if !c.Standalone {
 		if c.APIHost == "" {
 			errs = append(errs, "api_host: must not be empty in managed mode")
-		} else if err := security.ValidateHTTPURL(c.APIHost); err != nil {
+		} else if err := security.ValidatePanelURL(c.APIHost, c.NodeHeartbeat != nil); err != nil {
 			errs = append(errs, fmt.Sprintf("api_host: %v", err))
 		}
 

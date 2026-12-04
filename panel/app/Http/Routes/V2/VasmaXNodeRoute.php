@@ -2,6 +2,7 @@
 
 namespace App\Http\Routes\V2;
 
+use App\Http\Controllers\VasmaXWebController;
 use App\Http\Controllers\V2\Admin\Server\VasmaXAuditController as AdminVasmaXAuditController;
 use App\Http\Controllers\V2\Admin\Server\VasmaXCredentialController;
 use App\Http\Controllers\V2\Server\VasmaXAuditController;
@@ -23,7 +24,7 @@ final class VasmaXNodeRoute
         $router->post('server/vasmax/connections', [VasmaXConnectionController::class, 'poll'])->middleware('throttle:240,1,vasmax-connections-node');
 
         $router->group([
-            'prefix' => admin_setting('secure_path', admin_setting('frontend_admin_path', hash('crc32b', config('app.key')))),
+            'prefix' => VasmaXWebController::adminPath(),
             'middleware' => ['admin', 'log'],
         ], function ($router) {
             $router->get('server/vasmax/audit', AdminVasmaXAuditController::class)->middleware('throttle:60,1,vasmax-audit-admin');

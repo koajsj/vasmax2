@@ -460,10 +460,10 @@ index c10f121..49ff10d 100644
  		}
 diff --git a/route/vasmax_flow.go b/route/vasmax_flow.go
 new file mode 100644
-index 0000000..44b9ff2
+index 0000000..32ad816
 --- /dev/null
 +++ b/route/vasmax_flow.go
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,204 @@
 +package route
 +
 +import (
@@ -482,8 +482,6 @@ index 0000000..44b9ff2
 +	N "github.com/sagernet/sing/common/network"
 +)
 +
-+const managedWriteSize = 64 << 10
-+
 +var errManagedRoute = errors.New("route is unavailable for managed flows")
 +
 +type managedFlowKey struct{}
@@ -493,9 +491,10 @@ index 0000000..44b9ff2
 +	inbound         io.Closer
 +	datagramTargets bool
 +
-+	mu      sync.Mutex
-+	remote  io.Closer
-+	aborted bool
++	mu        sync.Mutex
++	remote    io.Closer
++	aborted   bool
++	abortOnce sync.Once
 +}
 +
 +func managedFlowFromContext(ctx context.Context) *managedFlow {
@@ -575,19 +574,17 @@ index 0000000..44b9ff2
 +}
 +
 +func (f *managedFlow) abort() {
-+	f.mu.Lock()
-+	if f.aborted {
++	f.abortOnce.Do(func() {
++		f.mu.Lock()
++		f.aborted = true
++		remote := f.remote
 +		f.mu.Unlock()
-+		return
-+	}
-+	f.aborted = true
-+	remote := f.remote
-+	f.mu.Unlock()
 +
-+	if interrupt, ok := common.Cast[interface{ AbortManagedWrite() }](f.inbound); ok {
-+		interrupt.AbortManagedWrite()
-+	}
-+	_ = common.Close(remote, f.inbound)
++		if interrupt, ok := common.Cast[interface{ AbortManagedWrite() }](f.inbound); ok {
++			interrupt.AbortManagedWrite()
++		}
++		_ = common.Close(remote, f.inbound)
++	})
 +}
 +
 +type managedStreamWriter struct {
@@ -610,15 +607,16 @@ index 0000000..44b9ff2
 +func (w *managedStreamWriter) Write(payload []byte) (int, error) {
 +	var total int
 +	for len(payload) != 0 {
-+		chunk := payload[:min(len(payload), managedWriteSize)]
-+		n, err := w.flow.Transfer(w.ctx, w.upload, len(chunk), func() (int, error) {
-+			return w.writer.Write(chunk)
++		var attempted int
++		n, err := w.flow.TransferStream(w.ctx, w.upload, min(len(payload), flowcore.MaxWriteBytes), func(allowed int) (int, error) {
++			attempted = allowed
++			return w.writer.Write(payload[:allowed])
 +		})
 +		total += n
 +		if err != nil {
 +			return total, err
 +		}
-+		if n != len(chunk) {
++		if n != attempted {
 +			return total, io.ErrShortWrite
 +		}
 +		payload = payload[n:]
@@ -651,7 +649,7 @@ index 0000000..44b9ff2
 +	send := func() (int, error) {
 +		handedOff = true
 +		if writeErr := w.writer.WritePacket(buffer, destination); writeErr != nil {
-+			return 0, writeErr
++			return 0, errors.Join(flowcore.ErrWriteOutcomeUnknown, writeErr)
 +		}
 +		return length, nil
 +	}

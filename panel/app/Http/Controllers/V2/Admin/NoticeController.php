@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\V2\Admin;
 
-use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\NoticeSave;
 use App\Models\Notice;
@@ -17,61 +16,53 @@ class NoticeController extends Controller
             Notice::orderBy('sort', 'ASC')
                 ->orderBy('id', 'DESC')
                 ->get()
-        );
+        )->header('Cache-Control', 'no-store, private');
     }
 
     public function save(NoticeSave $request)
     {
-        $data = $request->only([
-            'title',
-            'content',
-            'img_url',
-            'tags',
-            'show',
-            'popup'
-        ]);
-        if (!$request->input('id')) {
-            if (!Notice::create($data)) {
-                return $this->fail([500, '保存失败']);
-            }
-        } else {
-            try {
-                Notice::find($request->input('id'))->update($data);
-            } catch (\Exception $e) {
-                return $this->fail([500, '保存失败']);
-            }
-        }
-        return $this->success(true);
-    }
+        $data = $request->validated();
+        $id = $data['id'] ?? null;
+        unset($data['id']);
+        $notice = $id === null ? new Notice() : Notice::findOrFail($id);
 
-
-
-    public function show(Request $request)
-    {
-        if (empty($request->input('id'))) {
-            return $this->fail([500, '公告ID不能为空']);
-        }
-        $notice = Notice::find($request->input('id'));
-        if (!$notice) {
-            return $this->fail([400202, '公告不存在']);
-        }
-        $notice->show = $notice->show ? 0 : 1;
-        if (!$notice->save()) {
+        if (!$notice->fill($data)->save()) {
             return $this->fail([500, '保存失败']);
         }
 
         return $this->success(true);
     }
 
+    public function update(Request $request)
+    {
+        $rules = NoticeSave::fieldRules();
+        foreach (['title', 'content', 'img_url', 'tags'] as $field) {
+            array_unshift($rules[$field], 'sometimes');
+        }
+        $data = $request->validate(['id' => ['required', 'integer', 'min:1'], ...$rules]);
+        $notice = Notice::findOrFail($data['id']);
+        unset($data['id']);
+        abort_if($data === [], 422, '请提供需要更新的公告字段');
+        $notice->fill($data)->saveOrFail();
+        return $this->success(true);
+    }
+
+    public function show(Request $request)
+    {
+        $data = $request->validate(['id' => ['required', 'integer', 'min:1']]);
+        DB::transaction(function () use ($data): void {
+            $notice = Notice::query()->lockForUpdate()->findOrFail($data['id']);
+            $notice->show = !$notice->show;
+            $notice->saveOrFail();
+        }, 3);
+
+        return $this->success(true);
+    }
+
     public function drop(Request $request)
     {
-        if (empty($request->input('id'))) {
-            return $this->fail([422, '公告ID不能为空']);
-        }
-        $notice = Notice::find($request->input('id'));
-        if (!$notice) {
-            return $this->fail([400202, '公告不存在']);
-        }
+        $data = $request->validate(['id' => ['required', 'integer', 'min:1']]);
+        $notice = Notice::findOrFail($data['id']);
         if (!$notice->delete()) {
             return $this->fail([500, '删除失败']);
         }
@@ -80,22 +71,20 @@ class NoticeController extends Controller
 
     public function sort(Request $request)
     {
-        $params = $request->validate([
-            'ids' => 'required|array'
+        $data = $request->validate([
+            'ids' => ['required', 'list', 'max:1000'],
+            'ids.*' => ['required', 'integer', 'min:1', 'distinct'],
         ]);
-
-        try {
-            DB::beginTransaction();
-            foreach ($params['ids'] as $k => $v) {
-                $notice = Notice::findOrFail($v);
-                $notice->update(['sort' => $k + 1]);
+        $ids = $data['ids'];
+        DB::transaction(function () use ($ids): void {
+            $notices = Notice::query()->whereIntegerInRaw('id', $ids)
+                ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            abort_unless($notices->count() === count($ids), 409, '公告已变化，请刷新后重新排序。');
+            foreach ($ids as $rank => $id) {
+                $notices[$id]->sort = $rank + 1;
+                $notices[$id]->saveOrFail();
             }
-            DB::commit();
-            return $this->success(true);
-        } catch (\Exception $e) {
-            DB::rollBack();
-            \Log::error($e);
-            return $this->fail([500, '排序保存失败']);
-        }
+        }, 3);
+        return $this->success(true);
     }
 }

@@ -38,7 +38,6 @@
     },
     "require-dev": {
         "barryvdh/laravel-debugbar": "^3.9",
-        "fakerphp/faker": "^1.9.1",
         "larastan/larastan": "^3.0",
         "nunomaduro/collision": "^8.0",
         "orangehill/iseed": "^3.0",
@@ -64,8 +63,7 @@
             "Plugin\\": "plugins/"
         },
         "classmap": [
-            "database/seeders",
-            "database/factories"
+            "database/seeders"
         ],
         "files": [
             "app/Helpers/Functions.php"

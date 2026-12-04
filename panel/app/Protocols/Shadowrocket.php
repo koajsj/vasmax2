@@ -361,10 +361,11 @@ class Shadowrocket extends AbstractProtocol
     }
 
     public static function buildSocks($password, $server)
-    {   
-        $protocol_settings = $server['protocol_settings'];
+    {
         $name = rawurlencode($server['name']);
-        $uri = "socks://" . base64_encode("{$password}:{$password}@{$server['host']}:{$server['port']}") . "?method=auto#{$name}";
+        $host = Helper::wrapIPv6($server['host']);
+        $username = $server['auth_username'] ?? $password;
+        $uri = "socks://" . base64_encode("{$username}:{$password}@{$host}:{$server['port']}") . "?method=auto#{$name}";
         $uri .= "\r\n";
         return $uri;
     }

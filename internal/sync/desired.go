@@ -40,7 +40,7 @@ func (l *Loop) pullDesiredState(ctx context.Context) error {
 			}
 		}
 		if l.desiredVersion != "" && !l.configDirty && (sameCredentials || (flowEnabled && subset)) {
-			if flowEnabled && (l.flowGate == nil || !l.flowGate.Confirms(expanded)) {
+			if flowEnabled && (l.flowGate == nil || !l.flowGate.Confirms(ctx, expanded)) {
 				return fmt.Errorf("waiting for applied node policy and connection closure")
 			}
 			l.userManager.UpdateUsers(state.Users)
@@ -57,15 +57,7 @@ func (l *Loop) pullDesiredState(ctx context.Context) error {
 				return fmt.Errorf("unknown configured protocol %s", name)
 			}
 		}
-		if err := l.collectCoreTraffic(); err != nil {
-			_ = l.desiredClient.Acknowledge(ctx, state.Version, "failed")
-			return fmt.Errorf("capture traffic before core restart: %w", err)
-		}
-		if err := l.regenerateConfigs(expanded); err != nil {
-			_ = l.desiredClient.Acknowledge(ctx, state.Version, "failed")
-			return fmt.Errorf("generate desired config: %w", err)
-		}
-		if err := l.reloadCores(); err != nil {
+		if err := l.applyManagedUsers(ctx, expanded); err != nil {
 			l.MarkConfigDirty("desired state core reload failed")
 			_ = l.desiredClient.Acknowledge(ctx, state.Version, "failed")
 			return fmt.Errorf("apply desired config: %w", err)
@@ -78,7 +70,7 @@ func (l *Loop) pullDesiredState(ctx context.Context) error {
 		l.configDirty = false
 		l.configDirtyWhy = ""
 	}
-	if flowEnabled && (l.flowGate == nil || !l.flowGate.Confirms(l.desiredPolicyUsers)) {
+	if flowEnabled && (l.flowGate == nil || !l.flowGate.Confirms(ctx, l.desiredPolicyUsers)) {
 		return fmt.Errorf("waiting for applied node policy and connection closure")
 	}
 	return l.desiredClient.Acknowledge(ctx, state.Version, "applied")

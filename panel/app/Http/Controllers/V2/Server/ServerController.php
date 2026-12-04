@@ -56,28 +56,11 @@ class ServerController extends Controller
 
         // hanle traffic data
         $traffic = $request->input('traffic');
-        if (is_array($traffic) && !empty($traffic)) {
-            $data = array_filter($traffic, function ($item) {
-                return is_array($item)
-                    && count($item) === 2
-                    && is_numeric($item[0])
-                    && is_numeric($item[1]);
-            });
-
-            if (!empty($data)) {
-                Cache::put(
-                    CacheKey::get('SERVER_' . strtoupper($nodeType) . '_ONLINE_USER', $nodeId),
-                    count($data),
-                    3600
-                );
-                Cache::put(
-                    CacheKey::get('SERVER_' . strtoupper($nodeType) . '_LAST_PUSH_AT', $nodeId),
-                    time(),
-                    3600
-                );
-                $userService = new UserService();
-                $userService->trafficFetch($node, $nodeType, $data);
-            }
+        if ($traffic !== null) {
+            abort_unless(is_array($traffic), 422, 'Invalid traffic data');
+            $accepted = app(UserService::class)->trafficFetch($node, $nodeType, $traffic);
+            Cache::put(CacheKey::get('SERVER_' . strtoupper($nodeType) . '_ONLINE_USER', $nodeId), $accepted, 3600);
+            Cache::put(CacheKey::get('SERVER_' . strtoupper($nodeType) . '_LAST_PUSH_AT', $nodeId), time(), 3600);
         }
 
         // handle alive data

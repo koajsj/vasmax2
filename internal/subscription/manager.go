@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"vasmax/internal/config"
@@ -24,26 +25,24 @@ type Manager struct {
 	config   *config.Config
 	registry *protocol.Registry
 	users    *user.Manager
-	salt     string
 	logger   *logrus.Logger
 }
 
 // NewManager 创建订阅管理器
-func NewManager(cfg *config.Config, reg *protocol.Registry, um *user.Manager, logger *logrus.Logger) (*Manager, error) {
-	salt, err := LoadOrCreateSalt("/etc/vasmax")
-	if err != nil {
-		logSubscriptionWarnf(logger, "failed to load/create salt: %v, using generated salt", err)
-	}
-	if cfg.Subscription.Salt != "" {
-		salt = cfg.Subscription.Salt
-	}
+func NewManager(cfg *config.Config, reg *protocol.Registry, um *user.Manager, logger *logrus.Logger) *Manager {
 	return &Manager{
 		config:   cfg,
 		registry: reg,
 		users:    um,
-		salt:     salt,
 		logger:   logger,
-	}, nil
+	}
+}
+
+func (m *Manager) Salt() (string, error) {
+	if m.config.Subscription.Salt != "" {
+		return m.config.Subscription.Salt, nil
+	}
+	return LoadOrCreateSalt("/etc/vasmax")
 }
 
 // GenerateAll 为所有用户生成所有格式订阅文件
@@ -54,30 +53,48 @@ func (m *Manager) GenerateAll() error {
 		m.logInfo("no users, skipping subscription generation")
 		return m.pruneStaleSubscriptionDirs(expectedDirs)
 	}
+	salt, err := m.Salt()
+	if err != nil {
+		return fmt.Errorf("读取订阅密钥: %w", err)
+	}
 
 	var errs []error
+	remoteContents, aliases := m.fetchRemoteSubscriptions()
 	for _, u := range allUsers {
-		expectedDirs[GenerateSubscribePath(u.Email, m.salt)] = struct{}{}
-		if err := m.GenerateForUser(u); err != nil {
+		expectedDirs[GenerateSubscribePath(u.Email, salt)] = struct{}{}
+		if err := m.generateForUser(u, salt, remoteContents, aliases); err != nil {
 			m.logWarnf("failed to generate subscription for user %d: %v", u.ID, err)
 			errs = append(errs, fmt.Errorf("user %d: %w", u.ID, err))
 		}
 	}
-	if err := errors.Join(errs...); err != nil {
-		return err
-	}
-	return m.pruneStaleSubscriptionDirs(expectedDirs)
+	return errors.Join(errors.Join(errs...), m.pruneStaleSubscriptionDirs(expectedDirs))
 }
 
 // GenerateForUser 为单个用户生成所有格式订阅文件
 func (m *Manager) GenerateForUser(u *user.UserEntry) error {
+	salt, err := m.Salt()
+	if err != nil {
+		return fmt.Errorf("读取订阅密钥: %w", err)
+	}
+	remoteContents, aliases := m.fetchRemoteSubscriptions()
+	return m.generateForUser(u, salt, remoteContents, aliases)
+}
+
+func (m *Manager) generateForUser(u *user.UserEntry, salt string, remoteContents [][]byte, aliases []string) error {
 	protocols := m.getInstalledProtocols()
 	apiUser := u.ToAPIUser()
 
-	emailMd5 := GenerateSubscribePath(u.Email, m.salt)
+	emailMd5 := GenerateSubscribePath(u.Email, salt)
+	root := filepath.Clean(m.config.Paths.Subscribe)
+	if err := checkSubscriptionRoot(root); err != nil {
+		return err
+	}
 	subDir := filepath.Join(m.config.Paths.Subscribe, emailMd5)
-	if err := os.MkdirAll(subDir, 0755); err != nil {
+	if err := os.Mkdir(subDir, 0750); err != nil && !os.IsExist(err) {
 		return fmt.Errorf("failed to create subscribe dir: %w", err)
+	}
+	if err := checkSubscriptionDirectory(subDir); err != nil {
+		return err
 	}
 
 	// 为每个协议单独构建 ServerInfo（端口、路径各不相同）
@@ -121,58 +138,57 @@ func (m *Manager) GenerateForUser(u *user.UserEntry) error {
 	base64Content := EncodeBase64Subscription(uris)
 
 	// 合并远程订阅（如果有配置）
-	baseDir := filepath.Dir(m.config.Paths.Subscribe)
-	remoteSubs, _ := LoadRemoteSubscriptions(baseDir)
-	if len(remoteSubs) > 0 {
-		var remoteContents [][]byte
-		var aliases []string
-		for _, rs := range remoteSubs {
-			data, err := FetchRemote(&rs)
-			if err != nil {
-				m.logWarnf("拉取远程订阅失败 [%s]: %v", rs.Alias, err)
-				continue
-			}
-			remoteContents = append(remoteContents, data)
-			aliases = append(aliases, rs.Alias)
-		}
-		if len(remoteContents) > 0 {
-			merged, err := MergeRemote([]byte(base64Content), remoteContents, aliases)
-			if err != nil {
-				m.logWarnf("合并远程订阅失败: %v", err)
-			} else {
-				base64Content = string(merged)
-			}
+	if len(remoteContents) > 0 {
+		merged, err := MergeRemote([]byte(base64Content), remoteContents, aliases)
+		if err != nil {
+			m.logWarnf("合并远程订阅失败: %v", err)
+		} else {
+			base64Content = string(merged)
 		}
 	}
 
-	if err := security.AtomicWrite(filepath.Join(subDir, "default"), []byte(base64Content), 0644); err != nil {
-		return fmt.Errorf("failed to write base64 subscription: %w", err)
-	}
-
-	// 生成 ClashMeta 订阅
 	subDomain := m.config.Subscription.Domain
 	if subDomain == "" {
 		subDomain = m.config.TLS.Domain
 	}
 	profileOptions := ProfileOptionsFromConfig(m.config.Subscription)
-	if clashData, err := GenerateClashFullProfileWithOptions(clashProxies, subDomain, profileOptions); err == nil {
-		if writeErr := security.AtomicWrite(filepath.Join(subDir, "clash"), clashData, 0644); writeErr != nil {
-			return fmt.Errorf("failed to write clash subscription: %w", writeErr)
-		}
-	} else {
+	clashData, err := GenerateClashFullProfileWithOptions(clashProxies, subDomain, profileOptions)
+	if err != nil {
 		return fmt.Errorf("failed to generate clash profile: %w", err)
 	}
-
-	// 生成 sing-box 订阅
-	if sbData, err := GenerateSingBoxFullProfileWithOptions(sbOutbounds, profileOptions); err == nil {
-		if writeErr := security.AtomicWrite(filepath.Join(subDir, "singbox"), sbData, 0644); writeErr != nil {
-			return fmt.Errorf("failed to write singbox subscription: %w", writeErr)
-		}
-	} else {
+	sbData, err := GenerateSingBoxFullProfileWithOptions(sbOutbounds, profileOptions)
+	if err != nil {
 		return fmt.Errorf("failed to generate singbox profile: %w", err)
 	}
-
+	for _, profile := range []struct {
+		name string
+		data []byte
+	}{{"default", []byte(base64Content)}, {"clash", clashData}, {"singbox", sbData}} {
+		if err := security.AtomicWrite(filepath.Join(subDir, profile.name), profile.data, 0640); err != nil {
+			return fmt.Errorf("failed to write %s subscription: %w", profile.name, err)
+		}
+	}
 	return nil
+}
+
+func (m *Manager) fetchRemoteSubscriptions() ([][]byte, []string) {
+	remoteSubs, err := LoadRemoteSubscriptions(m.config.Paths.Subscribe)
+	if err != nil {
+		m.logWarnf("读取远程订阅配置失败: %v", err)
+		return nil, nil
+	}
+	var contents [][]byte
+	var aliases []string
+	for _, subscription := range remoteSubs {
+		data, err := FetchRemote(&subscription)
+		if err != nil {
+			m.logWarnf("拉取远程订阅失败 [%q]: %v", subscription.Alias, err)
+			continue
+		}
+		contents = append(contents, data)
+		aliases = append(aliases, subscription.Alias)
+	}
+	return contents, aliases
 }
 
 func (m *Manager) logInfo(format string, args ...interface{}) {
@@ -189,12 +205,16 @@ func (m *Manager) pruneStaleSubscriptionDirs(expected map[string]struct{}) error
 	if subscribeDir == "" {
 		return nil
 	}
-	entries, err := os.ReadDir(subscribeDir)
-	if err != nil {
+	clean := filepath.Clean(subscribeDir)
+	if err := checkSubscriptionRoot(clean); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
-		return fmt.Errorf("failed to read subscribe dir: %w", err)
+		return err
+	}
+	entries, err := os.ReadDir(clean)
+	if err != nil {
+		return err
 	}
 	var errs []error
 	for _, entry := range entries {
@@ -204,14 +224,35 @@ func (m *Manager) pruneStaleSubscriptionDirs(expected map[string]struct{}) error
 		if _, ok := expected[entry.Name()]; ok {
 			continue
 		}
-		path := filepath.Join(subscribeDir, entry.Name())
+		path := filepath.Join(clean, entry.Name())
 		if err := os.RemoveAll(path); err != nil {
-			errs = append(errs, fmt.Errorf("remove stale subscription dir %s: %w", path, err))
-		} else {
-			m.logInfo("removed stale subscription dir: %s", path)
+			errs = append(errs, fmt.Errorf("remove stale subscription directory: %w", err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func checkSubscriptionRoot(path string) error {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(path) || path == "/" || resolved != path {
+		return errors.New("subscription directory must be absolute and must not contain symlinks")
+	}
+	return checkSubscriptionDirectory(path)
+}
+
+func checkSubscriptionDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(owner.Uid) != os.Geteuid() || !info.IsDir() || info.Mode().Perm()&0022 != 0 {
+		return errors.New("subscription directory must be owned by the service and cannot be writable by others")
+	}
+	return nil
 }
 
 func isGeneratedSubscribeDir(name string) bool {

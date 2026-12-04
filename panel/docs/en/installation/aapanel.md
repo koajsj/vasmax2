@@ -1,5 +1,7 @@
 # Xboard-Plus Deployment Guide for aaPanel Environment
 
+> Historical Xboard-Plus instructions. Use the [VasmaX2 deployment and recovery guide](../../../../deploy/VPS.md) for this repository.
+
 ## Table of Contents
 1. [Requirements](#requirements)
 2. [Quick Deployment](#quick-deployment)

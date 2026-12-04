@@ -1,7 +1,7 @@
 <?php
 namespace App\Http\Routes\V1;
 
-use App\Http\Controllers\V1\Server\DeepbworkController;
+use App\Http\Controllers\V1\Server\LegacyTrafficBatchController;
 use App\Http\Controllers\V1\Server\ShadowsocksTidalabController;
 use App\Http\Controllers\V1\Server\TrojanTidalabController;
 use App\Http\Controllers\V1\Server\UniProxyController;
@@ -14,6 +14,8 @@ class ServerRoute
         $router->group([
             'prefix' => 'server',
         ], function ($router) {
+            $router->post('UniProxy/push-batch', LegacyTrafficBatchController::class)
+                ->middleware(['server:v2node,bearer', 'throttle:240,1,vasmax-legacy-batch']);
             $router->group([
                 'prefix' => 'UniProxy',
                 'middleware' => 'server'

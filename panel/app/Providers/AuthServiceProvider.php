@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Models\User;
+use App\Services\Auth\AdminAccess;
 use Illuminate\Foundation\Support\Providers\AuthServiceProvider as ServiceProvider;
 use Illuminate\Support\Facades\Gate;
 
@@ -25,7 +26,7 @@ class AuthServiceProvider extends ServiceProvider
         $this->registerPolicies();
 
         Gate::define('reset-managed-account-password', function (User $actor, User $target): bool {
-            return $actor->is_admin && $actor->allowsWebLogin() && !$actor->must_change_password
+            return AdminAccess::isFull($actor) && $actor->allowsWebLogin() && !$actor->must_change_password
                 && $target->closed_at === null
                 && ((!$target->is_admin && !$target->is_staff) || $actor->is($target));
         });

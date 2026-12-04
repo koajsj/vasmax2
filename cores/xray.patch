@@ -101,7 +101,7 @@ index ab729ef..033fa27 100644
  		}
  	}
 diff --git a/common/mux/server.go b/common/mux/server.go
-index 8dd48a1..5f16b4e 100644
+index 8dd48a1..252532c 100644
 --- a/common/mux/server.go
 +++ b/common/mux/server.go
 @@ -2,6 +2,7 @@ package mux
@@ -141,13 +141,14 @@ index 8dd48a1..5f16b4e 100644
  func (w *ServerWorker) handleStatusNew(ctx context.Context, meta *FrameMetadata, reader *buf.BufferedReader) error {
  	ctx = session.SubContextFromMuxInbound(ctx)
  	if meta.Inbound != nil && meta.Inbound.Source.IsValid() && meta.Inbound.Local.IsValid() {
-@@ -192,21 +208,33 @@ func (w *ServerWorker) handleStatusNew(ctx context.Context, meta *FrameMetadata,
+@@ -192,79 +208,122 @@ func (w *ServerWorker) handleStatusNew(ctx context.Context, meta *FrameMetadata,
  		}
  	}
  
 +	if meta.Target.Network == net.Network_UDP {
 +		ctx = session.ContextWithVariableUDPTarget(ctx)
 +	}
++	ctx = session.ContextWithMuxStream(ctx)
 +
  	if meta.GlobalID != [8]byte{} { // MUST ignore empty Global ID
 +		key := xudpKey{globalID: meta.GlobalID}
@@ -161,6 +162,8 @@ index 8dd48a1..5f16b4e 100644
  		if err != nil {
  			return err
  		}
++		var input buf.Reader
++		var output buf.Writer
  		XUDPManager.Lock()
 -		x := XUDPManager.Map[meta.GlobalID]
 +		x := XUDPManager.Map[key]
@@ -178,7 +181,26 @@ index 8dd48a1..5f16b4e 100644
  				// It's not a good idea to return an err here, so just let client wait.
  				// Client will receive an End frame after sending a Keep frame.
  				return nil
-@@ -227,17 +255,27 @@ func (w *ServerWorker) handleStatusNew(ctx context.Context, meta *FrameMetadata,
+ 			}
+ 			x.Status = Initializing
++			previous := x.Mux
+ 			XUDPManager.Unlock()
+-			x.Mux.Close(false) // detach from previous Mux
++			previous.Close(false) // detach from previous Mux
+ 			b := buf.New()
+ 			b.Write(mb[0].Bytes())
+ 			b.UDP = mb[0].UDP
+-			if err = x.Mux.output.WriteMultiBuffer(mb); err != nil {
+-				x.Interrupt()
++			if err = previous.output.WriteMultiBuffer(mb); err != nil {
++				common.Interrupt(previous.input)
++				common.Close(previous.output)
+ 				mb = buf.MultiBuffer{b}
+ 			} else {
+ 				b.Release()
+ 				mb = nil
++				input, output = previous.input, previous.output
+ 			}
  			errors.LogInfoInner(ctx, err, "XUDP hit ", meta.GlobalID)
  		}
  		if mb != nil {
@@ -200,29 +222,58 @@ index 8dd48a1..5f16b4e 100644
 +					return w.rejectManagedSession(meta)
 +				}
 +				return errors.New("XUDP new ", meta.GlobalID).Base(errors.New("failed to dispatch request to ", meta.Target).Base(err))
-+			}
+ 			}
+-			link.Writer.WriteMultiBuffer(mb) // it's meaningless to test a new pipe
+-			x.Mux = &Session{
+-				input:  link.Reader,
+-				output: link.Writer,
 +			if err := link.Writer.WriteMultiBuffer(mb); err != nil && key.managed {
 +				common.Interrupt(link.Reader)
++				common.Close(link.Writer)
 +				XUDPManager.Lock()
 +				delete(XUDPManager.Map, key)
 +				XUDPManager.Unlock()
 +				return w.rejectManagedSession(meta)
  			}
--			link.Writer.WriteMultiBuffer(mb) // it's meaningless to test a new pipe
- 			x.Mux = &Session{
- 				input:  link.Reader,
- 				output: link.Writer,
-@@ -252,7 +290,9 @@ func (w *ServerWorker) handleStatusNew(ctx context.Context, meta *FrameMetadata,
++			input, output = link.Reader, link.Writer
+ 			errors.LogInfoInner(ctx, err, "XUDP new ", meta.GlobalID)
+ 		}
+-		x.Mux = &Session{
+-			input:        x.Mux.input,
+-			output:       x.Mux.output,
++		next := &Session{
++			input:        input,
++			output:       output,
+ 			parent:       w.sessionManager,
+ 			ID:           meta.SessionID,
  			transferType: protocol.TransferTypePacket,
  			XUDP:         x,
  		}
+-		x.Status = Active
+-		if !w.sessionManager.Add(x.Mux) {
+-			x.Mux.Close(false)
++		// Publish the exact registered session before another worker can reuse it.
++		// The lock order matches Session.Close.
++		w.sessionManager.Lock()
 +		XUDPManager.Lock()
- 		x.Status = Active
++		added := w.sessionManager.add(next)
++		if added {
++			x.Mux, x.Status = next, Active
++		} else {
++			delete(XUDPManager.Map, key)
++		}
 +		XUDPManager.Unlock()
- 		if !w.sessionManager.Add(x.Mux) {
- 			x.Mux.Close(false)
++		w.sessionManager.Unlock()
++		if !added {
++			common.Interrupt(input)
++			common.Close(output)
  			return errors.New("failed to add new session")
-@@ -264,7 +304,12 @@ func (w *ServerWorker) handleStatusNew(ctx context.Context, meta *FrameMetadata,
+ 		}
+-		go handle(ctx, x.Mux, w.link.Writer)
++		go handle(ctx, next, w.link.Writer)
+ 		return nil
+ 	}
+ 
  	link, err := w.dispatcher.Dispatch(ctx, meta.Target)
  	if err != nil {
  		if meta.Option.Has(OptionData) {
@@ -237,10 +288,21 @@ index 8dd48a1..5f16b4e 100644
  		return errors.New("failed to dispatch request.").Base(err)
  	}
 diff --git a/common/mux/session.go b/common/mux/session.go
-index 53bc535..d2f4cb0 100644
+index 53bc535..5aaed96 100644
 --- a/common/mux/session.go
 +++ b/common/mux/session.go
-@@ -217,11 +217,16 @@ const (
+@@ -78,6 +78,10 @@ func (m *SessionManager) Add(s *Session) bool {
+ 	m.Lock()
+ 	defer m.Unlock()
+ 
++	return m.add(s)
++}
++
++func (m *SessionManager) add(s *Session) bool {
+ 	if m.closed {
+ 		return false
+ 	}
+@@ -217,11 +221,16 @@ const (
  	Expiring     = 2
  )
  
@@ -261,7 +323,7 @@ index 53bc535..d2f4cb0 100644
  }
  
  func (x *XUDP) Interrupt() {
-@@ -231,11 +236,11 @@ func (x *XUDP) Interrupt() {
+@@ -231,11 +240,11 @@ func (x *XUDP) Interrupt() {
  
  var XUDPManager struct {
  	sync.Mutex
@@ -275,7 +337,7 @@ index 53bc535..d2f4cb0 100644
  	go func() {
  		for {
  			time.Sleep(time.Minute)
-@@ -245,7 +250,7 @@ func init() {
+@@ -245,7 +254,7 @@ func init() {
  				if x.Status == Expiring && now.After(x.Expire) {
  					x.Interrupt()
  					delete(XUDPManager.Map, id)
@@ -342,10 +404,10 @@ index 963ce66..3b16878 100644
  	}
 diff --git a/app/dispatcher/vasmax_flow.go b/app/dispatcher/vasmax_flow.go
 new file mode 100644
-index 0000000..75b182a
+index 0000000..cae57e7
 --- /dev/null
 +++ b/app/dispatcher/vasmax_flow.go
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,270 @@
 +package dispatcher
 +
 +import (
@@ -360,8 +422,6 @@ index 0000000..75b182a
 +	"github.com/xtls/xray-core/transport"
 +	"vasmax/flowcore"
 +)
-+
-+const managedWriteLimit = 64 << 10
 +
 +// UsesManagedFlow identifies the authenticated forward inbounds provisioned by VasmaX.
 +// Internal Xray service traffic and unmanaged inbounds do not use this data plane.
@@ -405,6 +465,11 @@ index 0000000..75b182a
 +	}
 +	dispatchCtx, cancelDispatch := context.WithCancel(ctx)
 +	uplinkReader, downlinkReader := outbound.Reader, inbound.Reader
++	inboundSession := session.InboundFromContext(ctx)
++	var clientConn net.Conn
++	if destination.Network == net.Network_TCP && !session.MuxStreamFromContext(ctx) {
++		clientConn = inboundSession.Conn
++	}
 +	var abortOnce sync.Once
 +	abort := func() {
 +		abortOnce.Do(func() {
@@ -416,10 +481,15 @@ index 0000000..75b182a
 +			if onAbort != nil {
 +				onAbort()
 +			}
++			// Only a direct TCP flow owns the inbound connection. Mux
++			// substreams and UDP associations can share their transport.
++			if clientConn != nil {
++				_ = clientConn.Close()
++			}
 +		})
 +	}
 +
-+	user := session.InboundFromContext(ctx).User
++	user := inboundSession.User
 +	label := ""
 +	if user != nil {
 +		label = user.Email
@@ -439,7 +509,7 @@ index 0000000..75b182a
 +	if variableUDP {
 +		domain, ip = "", ""
 +	}
-+	_, peerIP := flowDestination(session.InboundFromContext(ctx).Source.Address)
++	_, peerIP := flowDestination(inboundSession.Source.Address)
 +	flow, err := d.flow.Open(dispatchCtx, label, network, domain, ip, peerIP, abort)
 +	if err != nil {
 +		abort()
@@ -531,49 +601,44 @@ index 0000000..75b182a
 +func (w *managedPipeWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
 +	defer func() { buf.ReleaseMulti(mb) }()
 +	for len(mb) != 0 {
-+		var batch buf.MultiBuffer
-+		var domain, ip string
++		var err error
 +		if w.udp {
 +			var packet *buf.Buffer
 +			mb, packet = buf.SplitFirst(mb)
-+			batch = buf.MultiBuffer{packet}
-+			if w.variableUDP && packet != nil && packet.UDP != nil && packet.UDP.Network == net.Network_UDP {
-+				domain, ip = flowDestination(packet.UDP.Address)
-+			}
-+		} else if mb[0].Len() > managedWriteLimit {
-+			part := buf.NewWithSize(managedWriteLimit)
-+			copy(part.Extend(managedWriteLimit), mb[0].BytesTo(managedWriteLimit))
-+			mb[0].Advance(managedWriteLimit)
-+			batch = buf.MultiBuffer{part}
++			err = w.writePacket(packet)
++		} else if mb[0].IsEmpty() {
++			var empty *buf.Buffer
++			mb, empty = buf.SplitFirst(mb)
++			empty.Release()
 +		} else {
-+			mb, batch = buf.SplitSize(mb, managedWriteLimit)
-+		}
-+		if batch.IsEmpty() {
-+			buf.ReleaseMulti(batch)
-+			continue
-+		}
-+
-+		size := int(batch.Len())
-+		send := func() (int, error) {
-+			// WriteMultiBuffer on a normal pipe takes ownership on both success
-+			// and failure, and accepts either the full batch or none of it.
-+			payload := batch
-+			batch = nil
-+			if err := w.Writer.WriteMultiBuffer(payload); err != nil {
-+				return 0, err
++			var requested int
++			for _, buffer := range mb {
++				requested += min(int(buffer.Len()), flowcore.MaxWriteBytes-requested)
++				if requested == flowcore.MaxWriteBytes {
++					break
++				}
 +			}
-+			return size, nil
++			_, err = w.flow.TransferStream(w.flow.Context(), w.upload, requested, func(allowed int) (int, error) {
++				var batch buf.MultiBuffer
++				limit := int32(allowed)
++				if limit > buf.Size && mb[0].Len() > limit {
++					// SplitSize uses a pooled buffer that is too small here.
++					part := buf.NewWithSize(limit)
++					copy(part.Extend(limit), mb[0].BytesTo(limit))
++					mb[0].Advance(limit)
++					batch = buf.MultiBuffer{part}
++				} else {
++					mb, batch = buf.SplitSize(mb, limit)
++				}
++				size := int(batch.Len())
++				if err := w.Writer.WriteMultiBuffer(batch); err != nil {
++					return 0, err
++				}
++				return size, nil
++			})
 +		}
-+		ctx := w.flow.Context()
-+		var err error
-+		if w.variableUDP {
-+			_, err = w.flow.TransferTo(ctx, w.upload, size, domain, ip, send)
-+		} else {
-+			_, err = w.flow.Transfer(ctx, w.upload, size, send)
-+		}
-+		buf.ReleaseMulti(batch)
 +		if err != nil {
-+			if ctx.Err() == nil {
++			if w.flow.Context().Err() == nil {
 +				w.abort()
 +			}
 +			return err
@@ -582,14 +647,43 @@ index 0000000..75b182a
 +	return nil
 +}
 +
++func (w *managedPipeWriter) writePacket(packet *buf.Buffer) error {
++	if packet.IsEmpty() {
++		packet.Release()
++		return nil
++	}
++	defer func() { packet.Release() }()
++	size := int(packet.Len())
++	ctx := w.flow.Context()
++	send := func() (int, error) {
++		// A normal pipe takes ownership even on failure.
++		payload := packet
++		packet = nil
++		if err := w.Writer.WriteMultiBuffer(buf.MultiBuffer{payload}); err != nil {
++			return 0, err
++		}
++		return size, nil
++	}
++	if w.variableUDP {
++		var domain, ip string
++		if packet.UDP != nil && packet.UDP.Network == net.Network_UDP {
++			domain, ip = flowDestination(packet.UDP.Address)
++		}
++		_, err := w.flow.TransferTo(ctx, w.upload, size, domain, ip, send)
++		return err
++	}
++	_, err := w.flow.Transfer(ctx, w.upload, size, send)
++	return err
++}
++
 +func (w *managedPipeWriter) Close() error { return common.Close(w.Writer) }
 +func (w *managedPipeWriter) Interrupt()   { common.Interrupt(w.Writer) }
 diff --git a/common/session/vasmax_flow.go b/common/session/vasmax_flow.go
 new file mode 100644
-index 0000000..ce177b3
+index 0000000..74d8fc5
 --- /dev/null
 +++ b/common/session/vasmax_flow.go
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,40 @@
 +package session
 +
 +import (
@@ -599,6 +693,7 @@ index 0000000..ce177b3
 +
 +type managedFlowKey struct{}
 +type variableUDPTargetKey struct{}
++type muxStreamKey struct{}
 +
 +// ErrManagedFlowAdmission marks a rejected logical stream on a shared transport.
 +var ErrManagedFlowAdmission = errors.New("VasmaX flow admission rejected")
@@ -610,6 +705,15 @@ index 0000000..ce177b3
 +func ManagedFlowFromContext(ctx context.Context) bool {
 +	managed, _ := ctx.Value(managedFlowKey{}).(bool)
 +	return managed
++}
++
++func ContextWithMuxStream(ctx context.Context) context.Context {
++	return context.WithValue(ctx, muxStreamKey{}, true)
++}
++
++func MuxStreamFromContext(ctx context.Context) bool {
++	muxStream, _ := ctx.Value(muxStreamKey{}).(bool)
++	return muxStream
 +}
 +
 +func ContextWithVariableUDPTarget(ctx context.Context) context.Context {

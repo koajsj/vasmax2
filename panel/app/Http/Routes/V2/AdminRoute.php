@@ -8,19 +8,14 @@ use App\Http\Controllers\V2\Admin\Server\RouteController;
 use App\Http\Controllers\V2\Admin\Server\ManageController;
 use App\Http\Controllers\V2\Admin\Server\ParseShareLinkController;
 use App\Http\Controllers\V2\Admin\SecurityCardController;
-use App\Http\Controllers\V2\Admin\OrderController;
 use App\Http\Controllers\V2\Admin\ManagedAccountController;
 use App\Http\Controllers\V2\Admin\UserController;
 use App\Http\Controllers\V2\Admin\StatController;
 use App\Http\Controllers\V2\Admin\NoticeController;
-use App\Http\Controllers\V2\Admin\TicketController;
-use App\Http\Controllers\V2\Admin\CouponController;
-use App\Http\Controllers\V2\Admin\GiftCardController;
-use App\Http\Controllers\V2\Admin\KnowledgeController;
-use App\Http\Controllers\V2\Admin\PaymentController;
 use App\Http\Controllers\V2\Admin\SystemController;
 use App\Http\Controllers\V2\Admin\ThemeController;
 use App\Http\Controllers\V2\Admin\TrafficResetController;
+use App\Http\Controllers\VasmaXWebController;
 use Illuminate\Contracts\Routing\Registrar;
 
 class AdminRoute
@@ -28,7 +23,7 @@ class AdminRoute
     public function map(Registrar $router)
     {
         $router->group([
-            'prefix' => admin_setting('secure_path', admin_setting('frontend_admin_path', hash('crc32b', config('app.key')))),
+            'prefix' => VasmaXWebController::adminPath(),
             'middleware' => ['admin', 'log'],
         ], function ($router) {
             // Config
@@ -50,7 +45,6 @@ class AdminRoute
                 $router->get('/fetch', [PlanController::class, 'fetch']);
                 $router->post('/save', [PlanController::class, 'save']);
                 $router->post('/drop', [PlanController::class, 'drop']);
-                $router->post('/update', [PlanController::class, 'update']);
                 $router->post('/sort', [PlanController::class, 'sort']);
             });
 
@@ -88,17 +82,6 @@ class AdminRoute
                 $router->post('/parse-share-link', [ParseShareLinkController::class, 'parse'])->middleware('throttle:30,1,admin-share-link');
             });
 
-            // Order
-            $router->group([
-                'prefix' => 'order'
-            ], function ($router) {
-                $router->any('/fetch', [OrderController::class, 'fetch']);
-                $router->post('/update', [OrderController::class, 'update']);
-                $router->post('/assign', [OrderController::class, 'assign']);
-                $router->post('/cancel', [OrderController::class, 'cancel']);
-                $router->post('/detail', [OrderController::class, 'detail']);
-            });
-
             // User
             $router->group([
                 'prefix' => 'user'
@@ -116,7 +99,6 @@ class AdminRoute
                 $router->post('/sendMail', [UserController::class, 'sendMail']);
                 $router->post('/ban', [UserController::class, 'ban']);
                 $router->post('/resetSecret', [UserController::class, 'resetSecret']);
-                $router->post('/setInviteUser', [UserController::class, 'setInviteUser']);
                 $router->post('/destroy', [UserController::class, 'destroy']);
             });
 
@@ -128,7 +110,6 @@ class AdminRoute
                 $router->get('/getStats', [StatController::class, 'getStats']);
                 $router->get('/getServerLastRank', [StatController::class, 'getServerLastRank']);
                 $router->get('/getServerYesterdayRank', [StatController::class, 'getServerYesterdayRank']);
-                $router->get('/getOrder', [StatController::class, 'getOrder']);
                 $router->any('/getStatUser', [StatController::class, 'getStatUser']);
                 $router->get('/getRanking', [StatController::class, 'getRanking']);
                 $router->get('/getStatRecord', [StatController::class, 'getStatRecord']);
@@ -145,78 +126,6 @@ class AdminRoute
                 $router->post('/drop', [NoticeController::class, 'drop']);
                 $router->post('/show', [NoticeController::class, 'show']);
                 $router->post('/sort', [NoticeController::class, 'sort']);
-            });
-
-            // Ticket
-            $router->group([
-                'prefix' => 'ticket'
-            ], function ($router) {
-                $router->any('/fetch', [TicketController::class, 'fetch']);
-                $router->post('/reply', [TicketController::class, 'reply']);
-                $router->post('/close', [TicketController::class, 'close']);
-            });
-
-            // Coupon
-            $router->group([
-                'prefix' => 'coupon'
-            ], function ($router) {
-                $router->any('/fetch', [CouponController::class, 'fetch']);
-                $router->post('/generate', [CouponController::class, 'generate']);
-                $router->post('/drop', [CouponController::class, 'drop']);
-                $router->post('/show', [CouponController::class, 'show']);
-                $router->post('/update', [CouponController::class, 'update']);
-            });
-
-            // Gift Card
-            $router->group([
-                'prefix' => 'gift-card'
-            ], function ($router) {
-                // Template management
-                $router->any('/templates', [GiftCardController::class, 'templates']);
-                $router->post('/create-template', [GiftCardController::class, 'createTemplate']);
-                $router->post('/update-template', [GiftCardController::class, 'updateTemplate']);
-                $router->post('/delete-template', [GiftCardController::class, 'deleteTemplate']);
-
-                // Code management
-                $router->post('/generate-codes', [GiftCardController::class, 'generateCodes']);
-                $router->any('/codes', [GiftCardController::class, 'codes']);
-                $router->post('/toggle-code', [GiftCardController::class, 'toggleCode']);
-                $router->get('/export-codes', [GiftCardController::class, 'exportCodes']);
-                $router->post('/update-code', [GiftCardController::class, 'updateCode']);
-                $router->post('/delete-code', [GiftCardController::class, 'deleteCode']);
-
-                // Usage records
-                $router->any('/usages', [GiftCardController::class, 'usages']);
-
-                // Statistics
-                $router->any('/statistics', [GiftCardController::class, 'statistics']);
-                $router->get('/types', [GiftCardController::class, 'types']);
-            });
-
-            // Knowledge
-            $router->group([
-                'prefix' => 'knowledge'
-            ], function ($router) {
-                $router->get('/fetch', [KnowledgeController::class, 'fetch']);
-                $router->get('/getCategory', [KnowledgeController::class, 'getCategory']);
-                $router->post('/save', [KnowledgeController::class, 'save']);
-                $router->post('/show', [KnowledgeController::class, 'show']);
-                $router->post('/drop', [KnowledgeController::class, 'drop']);
-                $router->post('/sort', [KnowledgeController::class, 'sort']);
-            });
-
-            // Payment  
-            $router->group([
-                'prefix' => 'payment'
-            ], function ($router) {
-                $router->get('/fetch', [PaymentController::class, 'fetch']);
-                $router->get('/getPaymentMethods', [PaymentController::class, 'getPaymentMethods']);
-                $router->get('/callbacks', [PaymentController::class, 'callbacks']);
-                $router->post('/getPaymentForm', [PaymentController::class, 'getPaymentForm']);
-                $router->post('/save', [PaymentController::class, 'save']);
-                $router->post('/drop', [PaymentController::class, 'drop']);
-                $router->post('/show', [PaymentController::class, 'show']);
-                $router->post('/sort', [PaymentController::class, 'sort']);
             });
 
             // System

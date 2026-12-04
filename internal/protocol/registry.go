@@ -198,27 +198,3 @@ func DefaultRegistry() *Registry {
 	r.Register(&Socks5{})
 	return r
 }
-
-// GenerateClashProxiesForUser 为单个用户生成所有协议的 ClashMeta 代理条目
-func GenerateClashProxiesForUser(protocols []Protocol, user *api.User, info *ServerInfo) []map[string]interface{} {
-	var proxies []map[string]interface{}
-	for _, p := range protocols {
-		proxy := p.GenerateClashProxy(user, info)
-		if proxy != nil {
-			proxies = append(proxies, proxy)
-		}
-	}
-	return proxies
-}
-
-// GenerateSingBoxOutboundsForUser 为单个用户生成所有协议的 sing-box 出站条目
-func GenerateSingBoxOutboundsForUser(protocols []Protocol, user *api.User, info *ServerInfo) []map[string]interface{} {
-	var outbounds []map[string]interface{}
-	for _, p := range protocols {
-		ob := p.GenerateSingBoxOutbound(user, info)
-		if ob != nil {
-			outbounds = append(outbounds, ob)
-		}
-	}
-	return outbounds
-}

@@ -22,6 +22,7 @@ class OrderResource extends JsonResource
         return [
             ...parent::toArray($request),
             'period' => PlanService::getLegacyPeriod((string)$this->period),
+            'can_cancel' => $this->resource->canCancel(),
             'plan' => $this->whenLoaded('plan', fn() => PlanResource::make($this->plan)),
         ];
     }

@@ -195,10 +195,13 @@ class XboardInstall extends Command
         }
     }
 
-    public static function registerAdmin(string $email, #[\SensitiveParameter] string $password): bool
+    public static function registerAdmin(?string $email, #[\SensitiveParameter] string $password, ?string $username = null): bool
     {
         $user = new User();
         $user->email = $email;
+        if ($username !== null) {
+            $user->username = $username;
+        }
         $user->password = Hash::driver('argon2id')->make($password);
         $user->uuid = Helper::guid(true);
         $user->token = bin2hex(random_bytes(16));

@@ -7,4 +7,6 @@ import (
 	"net"
 )
 
-func checkPeer(net.Conn) error { return errors.New("flow control requires Linux peer credentials") }
+func peerPID(net.Conn) (int32, error) {
+	return 0, errors.New("flow control requires Linux peer credentials")
+}

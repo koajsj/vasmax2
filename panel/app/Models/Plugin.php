@@ -33,15 +33,9 @@ class Plugin extends Model
     const TYPE_PAYMENT = 'payment';
 
     // 默认不可删除的插件列表
-    const PROTECTED_PLUGINS = [
-        'epay',           // EPay
-        'alipay_f2f',     // Alipay F2F
-        'btcpay',         // BTCPay
-        'coinbase',       // Coinbase
-        'coin_payments',  // CoinPayments
-        'mgate',          // MGate
-        'telegram',       // Telegram
-    ];
+    const PROTECTED_PLUGINS = ['telegram'];
+
+    const RETIRED_PAYMENT_PLUGINS = ['epay', 'alipay_f2f', 'btcpay', 'coinbase', 'coin_payments', 'mgate'];
 
     protected $guarded = [
         'id',

@@ -10,17 +10,12 @@ class NoticeController extends Controller
 {
     public function fetch(Request $request)
     {
-        $current = $request->input('current') ? $request->input('current') : 1;
-        $pageSize = 5;
-        $model = Notice::orderBy('sort', 'ASC')
+        $data = $request->validate(['current' => ['sometimes', 'integer', 'between:1,10000']]);
+        $notices = Notice::orderBy('sort', 'ASC')
             ->orderBy('id', 'DESC')
-            ->where('show', true);
-        $total = $model->count();
-        $res = $model->forPage($current, $pageSize)
-            ->get();
-        return response([
-            'data' => $res,
-            'total' => $total
-        ]);
+            ->where('show', true)
+            ->paginate(5, ['*'], 'current', (int) ($data['current'] ?? 1));
+
+        return $this->paginate($notices)->header('Cache-Control', 'no-store, private');
     }
 }

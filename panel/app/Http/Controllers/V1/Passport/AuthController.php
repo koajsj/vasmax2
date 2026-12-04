@@ -6,6 +6,7 @@ use App\Helpers\ResponseEnum;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Passport\AuthForget;
 use App\Http\Requests\Passport\AuthLogin;
+use App\Models\User;
 use App\Services\Auth\LoginService;
 use App\Services\Auth\MailLinkService;
 use App\Services\Auth\RegisterService;
@@ -74,18 +75,18 @@ class AuthController extends Controller
             $request->input('username') ?? $request->input('email'),
             $request->input('password'),
             fn (string $scene): array => app(CaptchaService::class)->verify($request, $scene),
+            function (User $user) use ($request): bool {
+                if (!$user->is_admin || !(bool) admin_setting('security_card_enable', 0)) {
+                    return true;
+                }
+                $challengeId = $request->input('security_card_challenge_id');
+                $answers = $request->input('security_card_answers', []);
+                return $challengeId && $answers && SecurityCardController::verifyChallengeForUser($challengeId, $answers, $user->id);
+            },
         );
         if (!$success) {
             logger()->notice('Web login denied', ['ip' => $request->ip(), 'status' => $result[0]]);
             return $this->fail($result);
-        }
-
-        if ($result->is_admin && (int) admin_setting('security_card_enable', 0)) {
-            $challengeId = $request->input('security_card_challenge_id');
-            $answers = $request->input('security_card_answers', []);
-            if (!$challengeId || !$answers || !SecurityCardController::verifyChallengeForUser($challengeId, $answers, $result->id)) {
-                return $this->fail([400, '登录验证失败']);
-            }
         }
 
         $data = (new AuthService($result))->generateAuthData($request->ip());

@@ -17,6 +17,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 
+	"vasmax/flowcore"
 	"vasmax/internal/alive"
 	"vasmax/internal/api"
 	"vasmax/internal/audit"
@@ -43,17 +44,36 @@ import (
 var version = "dev"
 
 func main() {
+	exitCode := 0
+	defer func() {
+		if exitCode != 0 {
+			os.Exit(exitCode)
+		}
+	}()
 	// 命令行参数
 	configPath := flag.String("c", internalConfig.DefaultConfigPath, "配置文件路径")
 	showVersion := flag.Bool("version", false, "显示版本号")
 	showMenu := flag.Bool("menu", false, "显示交互式菜单")
 	runHealth := flag.Bool("health", false, "运行健康检查")
+	validateConfig := flag.Bool("validate-config", false, "仅读取和校验配置，然后退出")
+	inspectJournal := flag.String("inspect-flow-journal", "", "离线校验已停写的 FlowCore WAL 并输出水位")
 	writeConfigReference := flag.Bool("write-config-reference", false, "写入配置参考文件")
 	updateGeoData := flag.Bool("update-geodata", false, "更新 Xray/sing-box GeoData")
 	flag.Parse()
 
 	if *showVersion {
 		fmt.Printf("VasmaX %s\n", version)
+		return
+	}
+	if *inspectJournal != "" {
+		watermark, err := flowcore.InspectJournal(*inspectJournal)
+		if err == nil {
+			err = json.NewEncoder(os.Stdout).Encode(watermark)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "无法读取已停写的 FlowCore WAL 水位")
+			exitCode = 1
+		}
 		return
 	}
 
@@ -80,6 +100,9 @@ func main() {
 	if err := cfg.Validate(); err != nil {
 		fmt.Fprintf(os.Stderr, "配置校验失败: %v\n", err)
 		os.Exit(1)
+	}
+	if *validateConfig {
+		return
 	}
 
 	// 初始化日志
@@ -116,17 +139,26 @@ func main() {
 		}
 	}
 
+	userMgr, err := user.NewManager()
+	if err != nil {
+		logger.WithError(err).Error("无法读取本地用户文件，已保留原文件")
+		exitCode = 1
+		return
+	}
+	if cfg.Standalone {
+		if err := userMgr.RecoverFromXrayConfigs(cfg.Paths.XrayConf); err != nil {
+			logger.WithError(err).Error("从旧 Xray 配置恢复用户失败")
+			exitCode = 1
+			return
+		}
+	}
+
 	// 交互式菜单模式
 	if *showMenu {
 		coreMgr := core.NewManager(cfg, logger)
 		reg := protocol.DefaultRegistry()
 		rbMgr := rollback.NewManager("/etc/vasmax/snapshots", logger)
-		userMgr := user.NewManager()
-		// 迁移：从 Xray 配置中恢复用户（旧版本未持久化用户的兼容）
-		if err := userMgr.RecoverFromXrayConfigs(cfg.Paths.XrayConf); err != nil {
-			logger.WithError(err).Debug("恢复 Xray 用户失败")
-		}
-		subMgr, _ := subscription.NewManager(cfg, reg, userMgr, logger)
+		subMgr := subscription.NewManager(cfg, reg, userMgr, logger)
 		routeMgr := route.NewManager(cfg.Paths.XrayConf, cfg.Paths.SingBoxConf, logger)
 		btMgr := route.NewBTManager(routeMgr)
 		blMgr := route.NewBlacklistManager(routeMgr)
@@ -149,31 +181,14 @@ func main() {
 	logger.WithField("version", version).Info("VasmaX 启动中")
 
 	// 初始化各模块
-	userMgr := user.NewManager()
-	if err := userMgr.RecoverFromXrayConfigs(cfg.Paths.XrayConf); err != nil {
-		logger.WithError(err).Debug("恢复 Xray 用户失败")
-	}
-	trafficCtr := traffic.NewCounter()
 	aliveTrk := alive.NewTracker(cfg.NodeID)
 	coreMgr := core.NewManager(cfg, logger)
 	reg := protocol.DefaultRegistry()
-	subMgr, err := subscription.NewManager(cfg, reg, userMgr, logger)
-	if err != nil {
-		logger.WithError(err).Warn("初始化订阅管理器失败，启动时不会自动刷新订阅")
-	}
-
-	// 加载持久化流量数据
-	trafficFile := filepath.Join(cfg.Paths.Cache, "traffic.json")
-	if err := trafficCtr.LoadFromFile(trafficFile); err != nil {
-		logger.WithError(err).Warn("加载流量缓存失败，从零开始")
-	}
+	subMgr := subscription.NewManager(cfg, reg, userMgr, logger)
 
 	// 设置上下文和信号处理
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
 
 	var syncLoop *internalSync.Loop
 	var pullInterval = 60 * time.Second
@@ -181,6 +196,17 @@ func main() {
 
 	// 托管模式：启动 SyncLoop
 	if !cfg.Standalone && cfg.APIHost != "" {
+		trafficLock, err := traffic.LockState(cfg.Paths.Cache)
+		if err != nil {
+			logger.WithError(err).Fatal("无法锁定流量台账")
+		}
+		defer trafficLock.Close()
+
+		if _, err := os.Lstat(filepath.Join(cfg.Paths.Cache, "traffic.json")); err == nil {
+			logger.Warn("旧流量快照缺少批次标识，已原样保留，请与面板账目人工核对")
+		} else if !os.IsNotExist(err) {
+			logger.WithError(err).Fatal("无法检查旧流量快照")
+		}
 		apiClient := api.NewClient(cfg.APIHost, cfg.APIToken, cfg.NodeID, cfg.NodeType, logger)
 		if cfg.APIPrefix != "" {
 			apiClient.SetAPIPrefix(cfg.APIPrefix)
@@ -215,8 +241,30 @@ func main() {
 		pullInterval = clampManagedInterval("pull_interval", pullInterval, cfg.Sync.MinPullIntervalSeconds, logger)
 		pushInterval = clampManagedInterval("push_interval", pushInterval, cfg.Sync.MinPushIntervalSeconds, logger)
 
-		syncLoop = internalSync.NewLoop(apiClient, userMgr, trafficCtr, aliveTrk, coreMgr, reg, cfg, nodeCfg, logger, auditLog)
-		if cfg.NodeHeartbeat != nil && cfg.NodeHeartbeat.FlowControl {
+		syncLoop = internalSync.NewLoop(apiClient, userMgr, aliveTrk, coreMgr, reg, cfg, nodeCfg, logger, auditLog)
+		flowTraffic := cfg.NodeHeartbeat != nil && cfg.NodeHeartbeat.FlowControl
+		signedTraffic := cfg.NodeHeartbeat != nil && cfg.NodeHeartbeat.SignedTraffic
+		legacyDir := filepath.Join(cfg.Paths.Cache, "legacy-traffic")
+		signedDir := filepath.Join(cfg.Paths.Cache, "signed-traffic")
+		for _, mode := range []struct {
+			dir    string
+			active bool
+		}{
+			{legacyDir, !flowTraffic && !signedTraffic},
+			{signedDir, signedTraffic},
+		} {
+			if mode.active {
+				continue
+			}
+			pending, err := traffic.HasPendingReports(mode.dir)
+			if err != nil {
+				logger.WithError(err).Fatal("无法检查待确认流量台账")
+			}
+			if pending {
+				logger.Fatal("另一上报模式仍有待确认流量，请先核对并完成上报再切换")
+			}
+		}
+		if flowTraffic {
 			if len(cfg.Protocols) != 1 || !protocolMatchesNodeType(cfg.Protocols[0], cfg.NodeType) {
 				logger.Fatal("flow_control 要求节点只配置面板指定的一种协议")
 			}
@@ -227,31 +275,26 @@ func main() {
 			if matchedCore == "" {
 				logger.Fatal("flow_control 未找到对应节点协议的核心")
 			}
-			if cfg.NodeHeartbeat.SignedTraffic {
+			if signedTraffic {
 				logger.Fatal("flow_control 与 signed_traffic 不能同时开启")
-			}
-			pending := trafficCtr.Snapshot()
-			trafficCtr.Merge(pending)
-			if len(pending) != 0 {
-				logger.Fatal("旧流量缓存仍有待上报数据，请先使用旧模式完成上报")
 			}
 			if err := coreMgr.VerifyManagedFlowCore(matchedCore); err != nil {
 				logger.WithError(err).Fatal("受控核心安装校验失败")
 			}
-		}
-		if cfg.NodeHeartbeat != nil && cfg.NodeHeartbeat.SignedTraffic {
-			pending := trafficCtr.Snapshot()
-			trafficCtr.Merge(pending)
-			if len(pending) != 0 {
-				logger.Fatal("旧流量缓存仍有待上报数据，请先使用旧模式完成上报")
-			}
+		} else if signedTraffic {
 			signed, err := nodeheartbeat.New(cfg.APIHost, cfg.APIPrefix, cfg.NodeHeartbeat.KeyID, cfg.NodeHeartbeat.SecretFile)
 			if err != nil {
 				logger.WithError(err).Fatal("签名流量客户端初始化失败")
 			}
-			reporter, err := traffic.OpenReporter(filepath.Join(cfg.Paths.Cache, "signed-traffic"), signed.AuditScope(cfg.NodeID, cfg.NodeType), signed.SendTraffic)
+			reporter, err := traffic.OpenReporter(signedDir, signed.AuditScope(cfg.NodeID, cfg.NodeType), signed.SendTraffic)
 			if err != nil {
 				logger.WithError(err).Fatal("签名流量缓存初始化失败")
+			}
+			syncLoop.SetTrafficReporter(reporter)
+		} else {
+			reporter, err := traffic.OpenLegacyReporter(legacyDir, apiClient.TrafficScope(), apiClient.PushTrafficBatch)
+			if err != nil {
+				logger.WithError(err).Fatal("兼容节点流量台账初始化失败")
 			}
 			syncLoop.SetTrafficReporter(reporter)
 		}
@@ -265,20 +308,22 @@ func main() {
 		}
 	}
 
-	if changed, err := menuPkg.SyncRealityRuntime(nil, cfg); err != nil {
-		logger.WithError(err).Warn("启动前同步 Reality 入站配置失败")
-	} else if changed {
-		logger.Info("启动前已根据 config.yaml 同步 Reality 入站配置")
+	if ctx.Err() == nil {
+		if changed, err := menuPkg.SyncRealityRuntime(nil, cfg); err != nil {
+			logger.WithError(err).Warn("启动前同步 Reality 入站配置失败")
+		} else if changed {
+			logger.Info("启动前已根据 config.yaml 同步 Reality 入站配置")
+		}
 	}
 
 	// A signed managed node starts stopped cores only after an authenticated snapshot.
-	if syncLoop == nil || cfg.NodeHeartbeat == nil {
+	if ctx.Err() == nil && (syncLoop == nil || cfg.NodeHeartbeat == nil) {
 		if err := coreMgr.StartAll(); err != nil {
 			logger.WithError(err).Warn("启动核心失败")
 		}
 	}
 
-	if cfg.Standalone && subMgr != nil {
+	if ctx.Err() == nil && cfg.Standalone && subMgr != nil {
 		if err := subMgr.GenerateAll(); err != nil {
 			logger.WithError(err).Warn("启动时重新生成订阅失败")
 		} else {
@@ -287,7 +332,8 @@ func main() {
 	}
 
 	var signedReportsDone <-chan struct{}
-	if syncLoop != nil {
+	var syncDone chan struct{}
+	if ctx.Err() == nil && syncLoop != nil {
 		var flowGate *flowcontrol.Gate
 		if cfg.NodeHeartbeat != nil && cfg.NodeHeartbeat.FlowControl {
 			var coreNames []string
@@ -306,7 +352,9 @@ func main() {
 			syncLoop.SetFlowGate(flowGate)
 		}
 		signedReportsDone = startManagedSignedReports(ctx, cfg, logger, flowGate)
+		syncDone = make(chan struct{})
 		go func() {
+			defer close(syncDone)
 			defer func() {
 				if r := recover(); r != nil {
 					logger.Errorf("SyncLoop panic: %v", r)
@@ -320,36 +368,32 @@ func main() {
 		logger.Info("独立模式运行中")
 	}
 
-	// 等待退出信号
-	sig := <-sigCh
-	logger.WithField("signal", sig).Info("收到退出信号，开始优雅关闭")
+	select {
+	case <-ctx.Done():
+		logger.Info("收到退出信号，开始优雅关闭")
+	case <-syncDone:
+		if ctx.Err() == nil {
+			logger.Error("节点同步意外退出，正在保存流量并退出以便服务恢复")
+			exitCode = 1
+		}
+	}
 
 	// 优雅关闭
 	cancel()
+	if syncDone != nil {
+		<-syncDone
+	}
 	if signedReportsDone != nil {
 		<-signedReportsDone
 	}
 
-	// 上报未提交流量
-	if !cfg.Standalone && cfg.APIHost != "" && (cfg.NodeHeartbeat == nil || (!cfg.NodeHeartbeat.SignedTraffic && !cfg.NodeHeartbeat.FlowControl)) {
-		apiClient := api.NewClient(cfg.APIHost, cfg.APIToken, cfg.NodeID, cfg.NodeType, logger)
-		if cfg.APIPrefix != "" {
-			apiClient.SetAPIPrefix(cfg.APIPrefix)
+	// Pending Stats API batches are already on disk when shutdown begins.
+	if syncLoop != nil {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if err := syncLoop.FlushTraffic(shutdownCtx); err != nil {
+			logger.WithError(err).Warn("关闭时流量上报未完成，保留待上报数据")
 		}
-		snapshot := trafficCtr.Snapshot()
-		if len(snapshot) > 0 {
-			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer shutdownCancel()
-			if err := apiClient.PushTraffic(shutdownCtx, snapshot); err != nil {
-				logger.WithError(err).Warn("关闭时上报流量失败")
-				trafficCtr.Merge(snapshot)
-			}
-		}
-	}
-
-	// 持久化剩余流量
-	if err := trafficCtr.SaveToFile(trafficFile); err != nil {
-		logger.WithError(err).Error("持久化流量数据失败")
+		shutdownCancel()
 	}
 
 	// 关闭审计日志
@@ -414,6 +458,7 @@ func startManagedSignedReports(ctx context.Context, cfg *internalConfig.Config, 
 				wireName = "sing-box"
 			}
 			workers.Go(func() { client.RunFlowCore(ctx, logger, wireName, engine, flowGate) })
+			workers.Go(func() { client.RunFlowJournal(ctx, logger, wireName, engine) })
 		}
 		workers.Go(func() {
 			client.RunFlowConnections(ctx, logger, engines, filepath.Join(cfg.Paths.Cache, "flow-connection-receipt.json"))

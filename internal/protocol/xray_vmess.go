@@ -22,6 +22,7 @@ func (v *VMessWSTLS) IsCDNCompatible() bool { return true }
 func (v *VMessWSTLS) GenerateInbound(params *InboundParams) (json.RawMessage, error) {
 	// WS 协议走 Nginx 反代，Nginx 终结 TLS，后端不需要 TLS
 	inbound := map[string]interface{}{
+		"listen":   "127.0.0.1",
 		"port":     params.Port,
 		"protocol": "vmess",
 		"tag":      params.Tag,
@@ -142,6 +143,7 @@ func (v *VMessHTTPUpgradeTLS) IsCDNCompatible() bool { return true }
 func (v *VMessHTTPUpgradeTLS) GenerateInbound(params *InboundParams) (json.RawMessage, error) {
 	// HTTPUpgrade 协议走 Nginx 反代，Nginx 终结 TLS，后端不需要 TLS
 	inbound := map[string]interface{}{
+		"listen":   "127.0.0.1",
 		"port":     params.Port,
 		"protocol": "vmess",
 		"tag":      params.Tag,

@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Models\Server;
 use App\Models\User;
+use App\Services\VasmaX\AccountPolicy;
+use App\Services\VasmaX\TrafficLedger;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
@@ -39,7 +41,7 @@ class NodeSyncService
      */
     public static function notifyUsersUpdatedByGroup(int $groupId): void
     {
-        $servers = Server::whereJsonContains('group_ids', (string) $groupId)
+        $servers = Server::inGroup($groupId)
             ->get();
 
         foreach ($servers as $server) {
@@ -59,19 +61,22 @@ class NodeSyncService
         if (!$user->group_id)
             return;
 
-        $servers = Server::whereJsonContains('group_ids', (string) $user->group_id)->get();
+        $servers = Server::inGroup((int) $user->group_id)->get();
         foreach ($servers as $server) {
             if (!self::isNodeOnline($server->id))
                 continue;
 
-            if ($user->isAvailable()) {
+            if (!config('vasmax.require_flow_core') && $server->vasmax_drained_at === null
+                && !$user->proxyAccessBlocked() && $user->getRemainingTraffic() > 0 && AccountPolicy::permits($user, $server)
+                && (($user->daily_quota_bytes === null && $user->monthly_quota_bytes === null) || app(TrafficLedger::class)->allows($user))) {
+                $rate = AccountPolicy::rateLimits($user)['total_mbps'];
                 self::push($server->id, 'sync.user.delta', [
                     'action' => 'add',
                     'users' => [
                         [
                             'id' => $user->id,
                             'uuid' => $user->uuid,
-                            'speed_limit' => $user->speed_limit,
+                            'speed_limit' => $rate ?: null,
                             'device_limit' => $user->device_limit,
                         ]
                     ],
@@ -90,7 +95,7 @@ class NodeSyncService
      */
     public static function notifyUserRemovedFromGroup(int $userId, int $groupId): void
     {
-        $servers = Server::whereJsonContains('group_ids', (string) $groupId)
+        $servers = Server::inGroup($groupId)
             ->get();
 
         foreach ($servers as $server) {
@@ -134,9 +139,10 @@ class NodeSyncService
                 'data' => $data,
             ]));
         } catch (\Throwable $e) {
-            Log::warning("[NodePush] Redis publish failed: {$e->getMessage()}", [
+            Log::warning('[NodePush] Redis publish failed', [
                 'node_id' => $nodeId,
                 'event' => $event,
+                'exception' => $e::class,
             ]);
         }
     }

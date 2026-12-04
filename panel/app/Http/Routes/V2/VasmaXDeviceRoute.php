@@ -2,6 +2,7 @@
 
 namespace App\Http\Routes\V2;
 
+use App\Http\Controllers\VasmaXWebController;
 use App\Http\Controllers\V2\VasmaXDeviceController;
 use Illuminate\Contracts\Routing\Registrar;
 
@@ -16,7 +17,7 @@ final class VasmaXDeviceRoute
             'where' => ['deviceId' => $deviceIdPattern],
         ], $this->deviceRoutes(...));
 
-        $adminPrefix = admin_setting('secure_path', admin_setting('frontend_admin_path', hash('crc32b', config('app.key'))));
+        $adminPrefix = VasmaXWebController::adminPath();
         $router->group([
             'prefix' => $adminPrefix . '/user/{userId}/devices',
             'middleware' => ['admin', 'log', 'throttle:60,1,admin-device-registry'],

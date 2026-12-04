@@ -2,11 +2,10 @@
 
 namespace App\Http\Controllers\V2\Admin\Server;
 
-use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Models\ServerRoute;
+use Illuminate\Database\Eloquent\Casts\Json;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
 
 class RouteController extends Controller
 {
@@ -21,42 +20,32 @@ class RouteController extends Controller
     public function save(Request $request)
     {
         $params = $request->validate([
-            'remarks' => 'required',
-            'match' => 'required|array',
+            'id' => 'nullable|integer|min:1',
+            'remarks' => 'required|string|max:255',
+            'match' => ['required', 'list', 'max:1000'],
+            'match.*' => 'required|string|max:1024',
             'action' => 'required|in:block,direct,dns,proxy',
-            'action_value' => 'nullable'
+            'action_value' => 'nullable|string|max:255',
         ], [
             'remarks.required' => '备注不能为空',
             'match.required' => '匹配值不能为空',
             'action.required' => '动作类型不能为空',
             'action.in' => '动作类型参数有误'
         ]);
-        $params['match'] = array_filter($params['match']);
-        // TODO: remove on 1.8.0
-        if ($request->input('id')) {
-            try {
-                $route = ServerRoute::find($request->input('id'));
-                $route->update($params);
-                return $this->success(true);
-            } catch (\Exception $e) {
-                Log::error($e);
-                return $this->fail([500,'保存失败']);
-            }
-        }
-        try{
-            ServerRoute::create($params);
-            return $this->success(true);
-        }catch(\Exception $e){
-            Log::error($e);
-            return $this->fail([500,'创建失败']);
-        }
+        $encoded = Json::encode($params['match']);
+        abort_if(!is_string($encoded) || strlen($encoded) > 65535, 422, '匹配规则的总长度超出限制。');
+        $id = $params['id'] ?? null;
+        unset($params['id']);
+        $route = $id === null ? new ServerRoute() : ServerRoute::findOrFail($id);
+        abort_unless($route->fill($params)->saveOrFail(), 500, '路由保存失败。');
+        return $this->success(true);
     }
 
     public function drop(Request $request)
     {
-        $route = ServerRoute::find($request->input('id'));
-        if (!$route) throw new ApiException('路由不存在');
-        if (!$route->delete()) throw new ApiException('删除失败');
+        $data = $request->validate(['id' => 'required|integer|min:1']);
+        $route = ServerRoute::findOrFail($data['id']);
+        abort_unless($route->delete(), 500, '路由删除失败。');
         return [
             'data' => true
         ];

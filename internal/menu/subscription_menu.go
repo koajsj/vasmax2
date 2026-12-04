@@ -2,7 +2,6 @@ package menu
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/sirupsen/logrus"
@@ -94,20 +93,18 @@ func (m *SubscriptionMenu) showLinks() {
 		return
 	}
 
-	// 使用与 Manager 相同的 salt 逻辑：优先配置文件，否则从文件读取
-	salt := m.config.Subscription.Salt
-	if salt == "" {
-		if s, err := subscription.LoadOrCreateSalt("/etc/vasmax"); err == nil {
-			salt = s
-		}
+	salt, err := m.subMgr.Salt()
+	if err != nil {
+		PrintError(fmt.Sprintf("读取订阅密钥失败: %v", err))
+		return
 	}
 
 	for _, u := range users {
 		emailMd5 := subscription.GenerateSubscribePath(u.Email, salt)
 		PrintInfo(fmt.Sprintf("用户: %s", u.Email))
-		PrintInfo(fmt.Sprintf("  通用(v2ray/clash):  https://%s/s/%s/default", subDomain, emailMd5))
-		PrintInfo(fmt.Sprintf("  Clash:              https://%s/s/%s/clash", subDomain, emailMd5))
-		PrintInfo(fmt.Sprintf("  SingBox:            https://%s/s/%s/singbox", subDomain, emailMd5))
+		PrintInfo("  通用(v2ray/clash):  " + subscription.SubscribeURL(subDomain, emailMd5, "default"))
+		PrintInfo("  Clash:              " + subscription.SubscribeURL(subDomain, emailMd5, "clash"))
+		PrintInfo("  SingBox:            " + subscription.SubscribeURL(subDomain, emailMd5, "singbox"))
 		fmt.Println()
 	}
 }
@@ -171,18 +168,21 @@ func subscriptionServiceWarning(cfg *config.Config, subDomain string, explicitSu
 }
 
 func (m *SubscriptionMenu) remoteSubMenu() {
-	baseDir := filepath.Dir(m.config.Paths.Subscribe)
 	for {
 		PrintTitle("远程订阅管理")
 		PrintInfo("将其他 VasmaX 服务器（或任意 Base64 订阅链接）合并到本机订阅中")
 		PrintInfo("用户拉取订阅时，远程节点会自动追加到本机节点后面")
 		PrintSeparator()
-		subs, _ := subscription.LoadRemoteSubscriptions(baseDir)
+		subs, err := subscription.LoadRemoteSubscriptions(m.config.Paths.Subscribe)
+		if err != nil {
+			PrintError(fmt.Sprintf("读取远程订阅失败: %v", err))
+			return
+		}
 		if len(subs) == 0 {
 			PrintInfo("暂无远程订阅")
 		} else {
 			for i, s := range subs {
-				PrintOption(i+1, fmt.Sprintf("[%s]  %s", s.Alias, s.URL))
+				PrintOption(i+1, s.Alias)
 			}
 		}
 		PrintSeparator()
@@ -212,10 +212,10 @@ func (m *SubscriptionMenu) remoteSubMenu() {
 				continue
 			}
 			subs = append(subs, *sub)
-			if err := subscription.SaveRemoteSubscriptions(baseDir, subs); err != nil {
+			if err := subscription.SaveRemoteSubscriptions(subs); err != nil {
 				PrintError(fmt.Sprintf("保存失败: %v", err))
 			} else {
-				PrintSuccess(fmt.Sprintf("已添加: [%s] %s", sub.Alias, sub.URL))
+				PrintSuccess(fmt.Sprintf("已添加: %s", sub.Alias))
 			}
 		case choice == fmt.Sprintf("%d", len(subs)+2):
 			if len(subs) == 0 {
@@ -230,7 +230,7 @@ func (m *SubscriptionMenu) remoteSubMenu() {
 			}
 			alias := subs[n-1].Alias
 			subs = append(subs[:n-1], subs[n:]...)
-			if err := subscription.SaveRemoteSubscriptions(baseDir, subs); err != nil {
+			if err := subscription.SaveRemoteSubscriptions(subs); err != nil {
 				PrintError(fmt.Sprintf("保存失败: %v", err))
 			} else {
 				PrintSuccess(fmt.Sprintf("已删除: %s", alias))

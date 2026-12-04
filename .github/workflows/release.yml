@@ -19,6 +19,21 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ github.event.release.tag_name || inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check release source identity
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(cat VERSION)" == "$RELEASE_TAG" ]]
       - name: Verify release checksums and executable version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -28,16 +43,26 @@ jobs:
         run: |
           set -euo pipefail
           [[ "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          revision="$(git rev-parse HEAD)"
+          toolchain="$(awk '$1 == "go" {print $2}' go.mod)"
           mkdir artifacts
           gh release download "${RELEASE_TAG}" --repo "${RELEASE_REPO}" \
             --pattern 'VasmaX_linux_amd64' --pattern 'VasmaX_linux_amd64.sha256' \
             --pattern 'VasmaX_linux_arm64' --pattern 'VasmaX_linux_arm64.sha256' \
             --dir artifacts
           cd artifacts
-          sha256sum --check VasmaX_linux_amd64.sha256
-          sha256sum --check VasmaX_linux_arm64.sha256
+          for arch in amd64 arm64; do
+            asset="VasmaX_linux_${arch}"
+            sha256sum "$asset" | cmp "$asset.sha256" -
+            info="$(GOTOOLCHAIN=local go version -m "$asset")"
+            grep -Fxq "${asset}: go${toolchain}" <<< "$info"
+            grep -Fxq $'\tbuild\tvcs.revision='"$revision" <<< "$info"
+            grep -Fxq $'\tbuild\tvcs.modified=false' <<< "$info"
+            grep -Fxq $'\tbuild\tGOOS=linux' <<< "$info"
+            grep -Fxq $'\tbuild\tGOARCH='"$arch" <<< "$info"
+          done
           chmod 0755 VasmaX_linux_amd64
-          [[ "$(./VasmaX_linux_amd64 --version)" == "VasmaX ${RELEASE_TAG}" ]]
+          [[ "$(env -i PATH=/usr/bin:/bin timeout 10s ./VasmaX_linux_amd64 --version)" == "VasmaX ${RELEASE_TAG}" ]]
       - name: Verify patched core and corresponding source checksums
         env:
           GH_TOKEN: ${{ github.token }}
@@ -47,6 +72,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          revision="$(git rev-parse HEAD)"
           mkdir core-artifacts
           cd core-artifacts
           for core in xray sbox; do
@@ -55,11 +81,6 @@ jobs:
               gh release download "$RELEASE_TAG" --repo "$RELEASE_REPO" \
                 --pattern "$asset" --pattern "$asset.sha256" \
                 --pattern "$asset.source.tar.gz" --pattern "$asset.provenance.txt"
-              {
-                sha256sum "$asset"
-                sha256sum "$asset.source.tar.gz"
-              } > "$asset.actual"
-              cmp "$asset.sha256" "$asset.actual"
-              grep -Eq '^dependencies_patch_sha256=[0-9a-f]{64}$' "$asset.provenance.txt"
+              bash ../scripts/flow-core-provenance.sh verify "$core" "$arch" "$PWD" "$revision"
             done
           done

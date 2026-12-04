@@ -4,6 +4,9 @@ package flowcore
 
 import (
 	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -66,6 +69,7 @@ type record struct {
 	Ack        *int64                     `json:"ack,omitempty"`
 	Version    *int64                     `json:"version,omitempty"`
 	Grants     map[string]registeredGrant `json:"grants,omitempty"`
+	Checksum   json.RawMessage            `json:"sha256,omitempty"`
 }
 
 type journal struct {
@@ -80,10 +84,55 @@ type journal struct {
 	entries       []journalEntry
 	intents       map[string]intentRecord
 	spent         map[string]int64
+	reserved      map[string]int64
 	open          map[string]journalEntry
 	grants        map[string]registeredGrant
 	broken        bool
 	grantDayFloor int64
+}
+
+// JournalWatermark describes a quiesced WAL without exposing connection records.
+type JournalWatermark struct {
+	Protocol      int    `json:"flowcore_protocol"`
+	JournalID     string `json:"journal_id"`
+	LastSequence  int64  `json:"last_sequence"`
+	Acknowledged  int64  `json:"acknowledged"`
+	PolicyVersion int64  `json:"policy_version"`
+	PendingBytes  int64  `json:"pending_bytes"`
+	OpenFlows     int    `json:"open_flows"`
+	PartialTail   bool   `json:"partial_tail"`
+}
+
+// InspectJournal reuses startup replay validation but neither repairs nor writes the WAL.
+// Callers must stop the writer before inspecting or taking a backup.
+func InspectJournal(path string) (JournalWatermark, error) {
+	file, err := openPrivateFile(path, syscall.O_RDONLY)
+	if err != nil {
+		return JournalWatermark{}, err
+	}
+	defer file.Close()
+	before, err := file.Stat()
+	if err != nil {
+		return JournalWatermark{}, err
+	}
+	j := newJournal(file, nil, path)
+	partial, err := j.replay()
+	if err != nil {
+		return JournalWatermark{}, err
+	}
+	after, err := os.Lstat(path)
+	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() || before.ModTime() != after.ModTime() {
+		return JournalWatermark{}, ErrStore
+	}
+	var pendingBytes int64
+	for _, intent := range j.intents {
+		pendingBytes += intent.Entry.Bytes
+	}
+	return JournalWatermark{
+		Protocol:  ProtocolVersion,
+		JournalID: j.id, LastSequence: j.next - 1, Acknowledged: j.acked, PolicyVersion: j.version,
+		PendingBytes: pendingBytes, OpenFlows: len(j.open), PartialTail: partial,
+	}, nil
 }
 
 func openPrivateFile(path string, flags int) (*os.File, error) {
@@ -119,11 +168,7 @@ func openJournal(path string) (*journal, error) {
 		lock.Close()
 		return nil, err
 	}
-	j := &journal{
-		file: file, lock: lock, path: path, next: 1,
-		intents: make(map[string]intentRecord), spent: make(map[string]int64), open: make(map[string]journalEntry),
-		grants: make(map[string]registeredGrant),
-	}
+	j := newJournal(file, lock, path)
 	if err := j.recover(); err != nil {
 		j.close()
 		return nil, err
@@ -131,35 +176,58 @@ func openJournal(path string) (*journal, error) {
 	return j, nil
 }
 
+func newJournal(file, lock *os.File, path string) *journal {
+	return &journal{
+		file: file, lock: lock, path: path, next: 1,
+		intents: make(map[string]intentRecord), spent: make(map[string]int64), open: make(map[string]journalEntry),
+		grants: make(map[string]registeredGrant), reserved: make(map[string]int64),
+	}
+}
+
 func (j *journal) close() {
 	_ = j.file.Close()
 	_ = j.lock.Close()
 }
 
-func (j *journal) recover() error {
+func (j *journal) replay() (partial bool, err error) {
 	info, err := j.file.Stat()
 	if err != nil || info.Size() > maxWAL {
-		return ErrStore
+		return false, ErrStore
 	}
-	r := bufio.NewReader(j.file)
+	r := bufio.NewReader(io.LimitReader(j.file, maxWAL+1))
 	for {
 		line, err := r.ReadBytes('\n')
+		if j.size+int64(len(line)) > maxWAL {
+			return false, ErrStore
+		}
 		if errors.Is(err, io.EOF) {
-			// All successfully synced records have a newline. An incomplete
-			// last line cannot authorize a transfer or advertise an event.
-			if len(line) != 0 && j.file.Truncate(j.size) != nil {
-				return ErrStore
-			}
-			break
+			return len(line) != 0, nil
 		}
 		if err != nil {
-			return ErrStore
+			return false, ErrStore
 		}
-		var rec record
-		if json.Unmarshal(line, &rec) != nil || j.apply(rec) != nil {
-			return ErrStore
+		rec, err := decodeRecord(line)
+		if err != nil || j.apply(rec) != nil {
+			return false, ErrStore
 		}
 		j.size += int64(len(line))
+	}
+}
+
+func (j *journal) recover() error {
+	partial, err := j.replay()
+	if err != nil {
+		return err
+	}
+	// All successfully synced records have a newline. An incomplete last line
+	// cannot authorize a transfer or advertise an event.
+	if partial {
+		if err := j.file.Truncate(j.size); err != nil {
+			return ErrStore
+		}
+		if err := j.file.Sync(); err != nil {
+			return ErrStore
+		}
 	}
 	if _, err := j.file.Seek(j.size, io.SeekStart); err != nil {
 		return err
@@ -177,7 +245,7 @@ func (j *journal) recover() error {
 	}
 	for _, entry := range j.open {
 		entry.Kind = "lost"
-		entry.RecordedAt = time.Now().Unix()
+		entry.RecordedAt = max(entry.RecordedAt, time.Now().Unix())
 		if err := j.event(entry); err != nil {
 			return err
 		}
@@ -192,6 +260,44 @@ func (j *journal) view() checkpoint {
 	}
 }
 
+// Store the checksum as an optional last field. Older binaries ignore it, and
+// newer binaries can still replay journals from before it was introduced.
+const checksumPrefix = `,"sha256":"`
+const checksumSuffix = "\"}\n"
+
+func encodeRecord(rec record) ([]byte, error) {
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return nil, err
+	}
+	data = data[:len(data)-1]
+	digest := sha256.Sum256(data)
+	data = append(data, checksumPrefix...)
+	data = hex.AppendEncode(data, digest[:])
+	return append(data, checksumSuffix...), nil
+}
+
+func decodeRecord(line []byte) (record, error) {
+	var rec record
+	if err := json.Unmarshal(line, &rec); err != nil {
+		return record{}, err
+	}
+	if rec.Checksum != nil {
+		end := len(line) - len(checksumPrefix) - sha256.Size*2 - len(checksumSuffix)
+		if end < 0 || !bytes.HasPrefix(line[end:], []byte(checksumPrefix)) ||
+			!bytes.HasSuffix(line, []byte(checksumSuffix)) || len(rec.Checksum) != sha256.Size*2+2 {
+			return record{}, ErrStore
+		}
+		digest := sha256.Sum256(line[:end])
+		var checksum [sha256.Size * 2]byte
+		hex.Encode(checksum[:], digest[:])
+		if !bytes.Equal(rec.Checksum[1:len(rec.Checksum)-1], checksum[:]) {
+			return record{}, ErrStore
+		}
+	}
+	return rec, nil
+}
+
 func (j *journal) compact() error {
 	dir := filepath.Dir(j.path)
 	temp, err := os.CreateTemp(dir, ".flow-wal-")
@@ -201,12 +307,12 @@ func (j *journal) compact() error {
 	}
 	defer os.Remove(temp.Name())
 	view := j.view()
-	data, err := json.Marshal(record{Checkpoint: &view})
-	if err == nil && len(data)+1 > maxWAL {
+	data, err := encodeRecord(record{Checkpoint: &view})
+	if err == nil && len(data) > maxWAL {
 		err = ErrStore
 	}
 	if err == nil {
-		_, err = temp.Write(append(data, '\n'))
+		_, err = temp.Write(data)
 	}
 	if err == nil {
 		err = temp.Sync()
@@ -228,7 +334,7 @@ func (j *journal) compact() error {
 		return ErrStore
 	}
 	_ = j.file.Close()
-	j.file, j.size = temp, int64(len(data)+1)
+	j.file, j.size = temp, int64(len(data))
 	return nil
 }
 
@@ -241,12 +347,12 @@ func (j *journal) write(rec record) error {
 			return err
 		}
 	}
-	data, err := json.Marshal(rec)
-	if err == nil && j.size+int64(len(data)+1) > maxWAL {
+	data, err := encodeRecord(rec)
+	if err == nil && j.size+int64(len(data)) > maxWAL {
 		err = ErrStore
 	}
 	if err == nil {
-		_, err = j.file.Write(append(data, '\n'))
+		_, err = j.file.Write(data)
 	}
 	if err == nil {
 		err = j.file.Sync()
@@ -258,7 +364,7 @@ func (j *journal) write(rec record) error {
 		j.broken = true
 		return ErrStore
 	}
-	j.size += int64(len(data) + 1)
+	j.size += int64(len(data))
 	return nil
 }
 
@@ -266,14 +372,34 @@ func (j *journal) apply(rec record) error {
 	switch {
 	case rec.Checkpoint != nil:
 		c := rec.Checkpoint
-		if j.id != "" || c.ID == "" || c.Next <= c.Acked || c.Spent == nil || c.Pending == nil || c.Open == nil ||
-			c.GrantDayFloor < 0 || len(c.Pending) > maxInFlight || len(c.Grants) > maxGrants {
+		if j.id != "" || !connectionIDPattern.MatchString(c.ID) || c.Acked < 0 || c.Next <= c.Acked || c.Version < 0 ||
+			c.Spent == nil || c.Pending == nil || c.Open == nil || c.GrantDayFloor < 0 ||
+			len(c.Open) > maxFlows || len(c.Pending) > maxInFlight || len(c.Grants) > maxGrants || len(c.Spent) > maxGrants ||
+			len(c.Entries)+len(c.Pending)+len(c.Open) > maxPending || int64(len(c.Entries)) != c.Next-c.Acked-1 {
 			return ErrStore
 		}
 		j.id, j.next, j.acked, j.version = c.ID, c.Next, c.Acked, c.Version
-		for id, intent := range c.Pending {
-			if !connectionIDPattern.MatchString(id) || id != intent.ID || intent.Entry.Bytes < 0 || intent.Entry.Bytes > maxTransfer {
+		for i, entry := range c.Entries {
+			if entry.Sequence != c.Acked+int64(i)+1 {
 				return ErrStore
+			}
+		}
+		for id, spent := range c.Spent {
+			if !idPattern.MatchString(id) || spent < 0 {
+				return ErrStore
+			}
+		}
+		for id, intent := range c.Pending {
+			if !connectionIDPattern.MatchString(id) || id != intent.ID || intent.Entry.Kind != "uncertain" ||
+				intent.Entry.Bytes < 0 || intent.Entry.Bytes > maxTransfer {
+				return ErrStore
+			}
+			grant := intent.Entry.GrantID
+			if grant != "" {
+				j.reserved[grant] += intent.Entry.Bytes
+				if j.reserved[grant] > c.Spent[grant] || !idPattern.MatchString(grant) {
+					return ErrStore
+				}
 			}
 		}
 		j.grantDayFloor = c.GrantDayFloor
@@ -285,7 +411,9 @@ func (j *journal) apply(rec record) error {
 		return ErrStore
 	case rec.Intent != nil:
 		pending := *rec.Intent
-		if !connectionIDPattern.MatchString(pending.ID) || pending.Entry.Bytes < 0 || pending.Entry.Bytes > maxTransfer || len(j.intents) >= maxInFlight {
+		if !connectionIDPattern.MatchString(pending.ID) || pending.Entry.Kind != "uncertain" ||
+			pending.Entry.Bytes < 0 || pending.Entry.Bytes > maxTransfer || len(j.intents) >= maxInFlight ||
+			(pending.Entry.GrantID != "" && !idPattern.MatchString(pending.Entry.GrantID)) {
 			return ErrStore
 		}
 		if _, exists := j.intents[pending.ID]; exists {
@@ -293,6 +421,7 @@ func (j *journal) apply(rec record) error {
 		}
 		j.intents[pending.ID] = pending
 		if pending.Entry.GrantID != "" {
+			j.reserved[pending.Entry.GrantID] += pending.Entry.Bytes
 			j.spent[pending.Entry.GrantID] += pending.Entry.Bytes
 		}
 	case rec.Entry != nil:
@@ -302,11 +431,18 @@ func (j *journal) apply(rec record) error {
 		}
 		if rec.SettleID != "" {
 			intent, exists := j.intents[rec.SettleID]
-			if !exists || entry.GrantID != intent.Entry.GrantID || entry.Bytes < 0 || entry.Bytes > intent.Entry.Bytes {
+			expected := intent.Entry
+			expected.Sequence, expected.Kind, expected.Bytes = entry.Sequence, entry.Kind, entry.Bytes
+			if !exists || entry != expected || entry.Bytes < 0 || entry.Bytes > intent.Entry.Bytes ||
+				(entry.Kind != "transfer" && (entry.Kind != "uncertain" || entry.Bytes != intent.Entry.Bytes)) {
 				return ErrStore
 			}
 			if entry.GrantID != "" {
 				j.spent[entry.GrantID] -= intent.Entry.Bytes - entry.Bytes
+				j.reserved[entry.GrantID] -= intent.Entry.Bytes
+				if j.reserved[entry.GrantID] == 0 {
+					delete(j.reserved, entry.GrantID)
+				}
 			}
 			delete(j.intents, rec.SettleID)
 		} else {

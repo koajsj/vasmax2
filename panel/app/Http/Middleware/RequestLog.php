@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\AdminAuditLog;
+use App\Services\Auth\AdminAccess;
 use Closure;
 
 class RequestLog
@@ -28,12 +29,20 @@ class RequestLog
             $data = preg_match('~/(?:user/(?:create|generate|resetPassword|resetSecret|resetSubscription)|server/vasmax/credentials(?:/|$))~', $path)
                 ? array_intersect_key($request->all(), ['id' => true, 'username' => true])
                 : $this->redact($request->all());
+            if (preg_match('/^(?:ticket|notice)\./', $action)) {
+                $data = array_filter($request->only(['id', 'show']), fn ($value) =>
+                    is_bool($value) || is_int($value) || (is_string($value) && ctype_digit($value) && strlen($value) <= 10)
+                );
+            }
             if (preg_match('~/(?:payment|plugin|config|theme)(?:/|$)~', $path)) {
                 $data = array_intersect_key($request->all(), array_flip(['id', 'code', 'show', 'enable']));
                 $data = array_filter($data, fn ($value) => is_scalar($value) && strlen((string) $value) <= 80);
             }
             if (str_ends_with($path, '/server/manage/parse-share-link')) {
                 $data = [];
+            }
+            if (str_ends_with($path, '/server/manage/save')) {
+                $data = array_filter(array_intersect_key($request->all(), array_flip(['id', 'type', 'name'])), 'is_scalar');
             }
             if (str_ends_with($path, '/vasmax/connections/disconnect')) {
                 $data = $request->attributes->get('vasmax_disconnect_audit', []);
@@ -71,7 +80,7 @@ class RequestLog
     private function resolveAction(string $path): string
     {
         // api/v2/{secure_path}/user/update → user.update
-        $path = preg_replace('#^api/v[12]/[^/]+/#', '', $path);
+        $path = AdminAccess::routePath($path) ?? $path;
         // gift-card/create-template → gift_card.create_template
         $path = str_replace('-', '_', $path);
         // user/update → user.update, server/manage/sort → server_manage.sort

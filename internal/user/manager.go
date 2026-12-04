@@ -2,6 +2,7 @@ package user
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -62,16 +63,17 @@ type localUserJSON struct {
 }
 
 // NewManager 创建用户管理器并自动加载本地用户
-func NewManager() *Manager {
+func NewManager() (*Manager, error) {
 	m := &Manager{localFile: DefaultLocalUsersFile}
 	m.users.Store(&UserTable{
 		byID:    make(map[int]*UserEntry),
 		byUUID:  make(map[string]*UserEntry),
 		entries: make([]*UserEntry, 0),
 	})
-	// 自动加载持久化的本地用户
-	_ = m.loadLocalUsers()
-	return m
+	if err := m.loadLocalUsers(); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // loadLocalUsers 从文件加载本地用户
@@ -87,34 +89,31 @@ func (m *Manager) loadLocalUsers() error {
 	if err := json.Unmarshal(data, &users); err != nil {
 		return err
 	}
-	for _, u := range users {
-		m.localSeq--
+	table := localUserTable(users)
+	m.localSeq = -len(users)
+	m.users.Store(table)
+	return nil
+}
+
+func localUserTable(users []localUserJSON) *UserTable {
+	table := &UserTable{
+		byID:    make(map[int]*UserEntry, len(users)),
+		byUUID:  make(map[string]*UserEntry, len(users)),
+		entries: make([]*UserEntry, 0, len(users)),
+	}
+	for i, u := range users {
 		entry := &UserEntry{
-			ID:          m.localSeq,
+			ID:          -(i + 1),
 			UUID:        u.UUID,
 			Email:       u.Email,
 			SpeedLimit:  u.SpeedLimit,
 			DeviceLimit: u.DeviceLimit,
 		}
-		old := m.users.Load().(*UserTable)
-		table := &UserTable{
-			byID:    make(map[int]*UserEntry, len(old.byID)+1),
-			byUUID:  make(map[string]*UserEntry, len(old.byUUID)+1),
-			entries: make([]*UserEntry, 0, len(old.entries)+1),
-		}
-		for k, v := range old.byID {
-			table.byID[k] = v
-		}
-		for k, v := range old.byUUID {
-			table.byUUID[k] = v
-		}
-		table.entries = append(table.entries, old.entries...)
 		table.byID[entry.ID] = entry
 		table.byUUID[entry.UUID] = entry
 		table.entries = append(table.entries, entry)
-		m.users.Store(table)
 	}
-	return nil
+	return table
 }
 
 func (m *Manager) saveLocalUsersTable(table *UserTable) error {
@@ -327,38 +326,48 @@ func (m *Manager) Count() int {
 // RecoverFromXrayConfigs 从 Xray 入站配置文件中恢复用户（迁移用）
 // 当 local_users.json 不存在但 Xray 配置中有用户时，自动恢复
 func (m *Manager) RecoverFromXrayConfigs(xrayConfDir string) error {
-	if m.Count() > 0 {
-		return nil // 已有用户，无需恢复
+	if _, err := os.Lstat(m.localFile); err == nil {
+		return nil // An explicitly empty local account file also takes precedence.
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 
 	entries, err := os.ReadDir(xrayConfDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 
-	recovered := 0
+	var recovered []localUserJSON
+	seen := make(map[string]bool)
 	for _, entry := range entries {
 		if entry.IsDir() || !isInboundFile(entry.Name()) {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(xrayConfDir, entry.Name()))
 		if err != nil {
-			continue
+			return err
 		}
 		uuids := extractUUIDs(data)
 		for _, uuid := range uuids {
-			if m.GetUserByUUID(uuid) != nil {
+			if seen[uuid] || security.ValidateUUID(uuid) != nil {
 				continue
 			}
-			short := uuid
-			if len(short) > 8 {
-				short = short[:8]
-			}
-			email := fmt.Sprintf("user_%s", short)
-			_ = m.AddLocalUser(uuid, email)
-			recovered++
+			seen[uuid] = true
+			recovered = append(recovered, localUserJSON{UUID: uuid, Email: fmt.Sprintf("user_%.8s", uuid)})
 		}
 	}
+	if len(recovered) == 0 {
+		return nil
+	}
+	table := localUserTable(recovered)
+	if err := m.saveLocalUsersTable(table); err != nil {
+		return err
+	}
+	m.localSeq = -len(recovered)
+	m.users.Store(table)
 	return nil
 }
 

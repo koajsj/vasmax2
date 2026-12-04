@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Plan;
+use App\Models\Order;
 use App\Models\User;
 use App\Exceptions\ApiException;
 use Illuminate\Database\Eloquent\Collection;
@@ -63,7 +64,7 @@ class PlanService
 
         // 如果是续费
         if ($user->plan_id === $plan->id) {
-            return $plan->renew;
+            return $plan->renew && $this->hasCapacity($plan, $user);
         }
 
         // 如果是新购
@@ -89,7 +90,7 @@ class PlanService
             return;
         }
 
-        if ($user->plan_id !== $this->plan->id && !$this->hasCapacity($this->plan)) {
+        if (!$this->hasCapacity($this->plan, $user)) {
             throw new ApiException(__('Current product is sold out'));
         }
 
@@ -140,8 +141,7 @@ class PlanService
      */
     public static function getLegacyPeriod(string $period): string
     {
-        $flipped = array_flip(Plan::LEGACY_PERIOD_MAPPING);
-        return $flipped[$period] ?? $period;
+        return self::convertToLegacyPeriod($period);
     }
 
     protected function validateResetTrafficPurchase(User $user): void
@@ -167,20 +167,24 @@ class PlanService
         }
     }
 
-    public function hasCapacity(Plan $plan): bool
+    public function hasCapacity(Plan $plan, ?User $user = null): bool
     {
         if ($plan->capacity_limit === null) {
             return true;
         }
 
-        $activeUserCount = User::where('plan_id', $plan->id)
-            ->where(function ($query) {
-                $query->where('expired_at', '>=', time())
-                    ->orWhereNull('expired_at');
-            })
-            ->count();
-
-        return ($plan->capacity_limit - $activeUserCount) > 0;
+        $now = time();
+        if ($user?->plan_id === $plan->id && ($user->expired_at === null || $user->expired_at >= $now)) {
+            return true;
+        }
+        $claimed = User::query()->where(function ($query) use ($plan, $now): void {
+            $query->where(fn ($active) => $active->where('plan_id', $plan->id)
+                ->where(fn ($expiry) => $expiry->where('expired_at', '>=', $now)->orWhereNull('expired_at')))
+                ->orWhereIn('id', Order::query()->select('user_id')->where('plan_id', $plan->id)
+                    ->whereIn('status', [Order::STATUS_PENDING, Order::STATUS_PROCESSING])
+                    ->whereNotIn('period', [Plan::PERIOD_RESET_TRAFFIC, self::getLegacyPeriod(Plan::PERIOD_RESET_TRAFFIC)]));
+        })->count();
+        return $claimed < $plan->capacity_limit;
     }
 
     public function getAvailablePeriods(Plan $plan): array

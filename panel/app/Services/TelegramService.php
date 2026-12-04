@@ -59,10 +59,15 @@ class TelegramService
         return $this->request('getMe');
     }
 
-    public function setWebhook(string $url): object
+    public static function webhookSecret(#[\SensitiveParameter] string $token): string
     {
-        $result = $this->request('setWebhook', ['url' => $url]);
-        return $result;
+        return hash_hmac('sha256', 'vasmax-telegram-webhook-v1', $token);
+    }
+
+    public function setWebhook(string $url, #[\SensitiveParameter] ?string $secret = null): object
+    {
+        $params = $secret === null ? ['url' => $url] : ['url' => $url, 'secret_token' => $secret];
+        return $this->request('setWebhook', $params, true);
     }
 
     /**
@@ -89,10 +94,7 @@ class TelegramService
             ]);
 
         } catch (\Exception $e) {
-            Log::error('Telegram Bot 命令注册失败', [
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString()
-            ]);
+            Log::error('Telegram Bot 命令注册失败', ['exception' => $e::class]);
         }
     }
 
@@ -125,10 +127,10 @@ class TelegramService
         }
     }
 
-    protected function request(string $method, array $params = []): object
+    protected function request(string $method, #[\SensitiveParameter] array $params = [], bool $post = false): object
     {
         try {
-            $response = $this->http->get($this->apiUrl . $method, $params);
+            $response = $post ? $this->http->post($this->apiUrl . $method, $params) : $this->http->get($this->apiUrl . $method, $params);
 
             if (!$response->successful()) {
                 throw new ApiException("HTTP 请求失败: {$response->status()}");

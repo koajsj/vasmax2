@@ -2,6 +2,7 @@
 package nginx
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -34,9 +35,11 @@ type NginxParams struct {
 	Domain                string
 	CertFile              string
 	KeyFile               string
+	SubscribeDir          string
 	Protocols             []ProtocolLocation
 	LongConnectionTimeout string
 	Connection            config.ConnectionConfig
+	ReplaceExisting       bool
 }
 
 // Manager manages Nginx configuration files.
@@ -116,8 +119,22 @@ func (m *Manager) GenerateConfig(params *NginxParams) error {
 		return fmt.Errorf("invalid domain: %w", err)
 	}
 
+	if !safeNginxPath(params.CertFile) || !safeNginxPath(params.KeyFile) {
+		return fmt.Errorf("invalid nginx certificate or key path")
+	}
+	if params.SubscribeDir != "" && (!safeNginxPath(params.SubscribeDir) || filepath.Clean(params.SubscribeDir) == "/") {
+		return fmt.Errorf("invalid nginx subscription directory")
+	}
+
 	confPath := filepath.Join(m.confDir, params.Domain+".conf")
 	if err := m.validateNginxPath(confPath); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(confPath); err == nil {
+		if !info.Mode().IsRegular() || !params.ReplaceExisting {
+			return fmt.Errorf("existing nginx config requires explicit confirmation: %s", confPath)
+		}
+	} else if !os.IsNotExist(err) {
 		return err
 	}
 
@@ -131,6 +148,33 @@ func (m *Manager) GenerateConfig(params *NginxParams) error {
 		m.logger.Infof("nginx config generated: %s", confPath)
 	}
 	return nil
+}
+
+func safeNginxPath(path string) bool {
+	return filepath.IsAbs(path) && !strings.ContainsAny(path, "\x00\r\n\t\\\"$;{}#") &&
+		security.ValidatePath(path, nil) == nil
+}
+
+// ExistingConfig reports a target that must be reviewed before replacement.
+func (m *Manager) ExistingConfig(domain string) (string, bool, error) {
+	if err := security.ValidateDomain(domain); err != nil {
+		return "", false, err
+	}
+	path := filepath.Join(m.confDir, domain+".conf")
+	if err := m.validateNginxPath(path); err != nil {
+		return "", false, err
+	}
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return path, false, nil
+	}
+	if err != nil {
+		return path, false, err
+	}
+	if !info.Mode().IsRegular() {
+		return path, false, fmt.Errorf("refusing non-regular nginx config: %s", path)
+	}
+	return path, true, nil
 }
 
 func (m *Manager) BeginConfigTransaction() *ConfigTransaction {
@@ -149,44 +193,25 @@ func (m *Manager) GenerateConfigSafe(params *NginxParams) error {
 	return nil
 }
 
-func (m *Manager) SetupSubscribeServerSafe(domain string) error {
-	tx := m.BeginConfigTransaction()
-	if err := tx.SetupSubscribeServer(domain); err != nil {
-		return err
-	}
-	tx.Commit()
-	return nil
-}
-
 func (tx *ConfigTransaction) GenerateConfig(params *NginxParams) error {
 	if err := security.ValidateDomain(params.Domain); err != nil {
 		return fmt.Errorf("invalid domain: %w", err)
+	}
+	path, exists, err := tx.manager.ExistingConfig(params.Domain)
+	if err != nil {
+		return err
+	}
+	if exists && !params.ReplaceExisting {
+		return fmt.Errorf("existing nginx config requires explicit confirmation: %s", path)
 	}
 	if err := tx.trackDomain(params.Domain); err != nil {
 		return err
 	}
 	if err := tx.manager.GenerateConfig(params); err != nil {
-		_ = tx.Rollback()
-		return err
+		return errors.Join(err, tx.Rollback())
 	}
 	if err := tx.manager.Validate(); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	return nil
-}
-
-func (tx *ConfigTransaction) SetupSubscribeServer(domain string) error {
-	if err := tx.trackDomain(domain); err != nil {
-		return err
-	}
-	if err := tx.manager.SetupSubscribeServer(domain); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	if err := tx.manager.Validate(); err != nil {
-		_ = tx.Rollback()
-		return err
+		return errors.Join(err, tx.Rollback())
 	}
 	return nil
 }
@@ -196,12 +221,10 @@ func (tx *ConfigTransaction) RemoveLocation(domain, protocol string) error {
 		return err
 	}
 	if err := tx.manager.RemoveLocation(domain, protocol); err != nil {
-		_ = tx.Rollback()
-		return err
+		return errors.Join(err, tx.Rollback())
 	}
 	if err := tx.manager.Validate(); err != nil {
-		_ = tx.Rollback()
-		return err
+		return errors.Join(err, tx.Rollback())
 	}
 	return nil
 }
@@ -211,20 +234,17 @@ func (tx *ConfigTransaction) RemoveLocationByPath(domain, protocolType, path str
 		return err
 	}
 	if err := tx.manager.RemoveLocationByPath(domain, protocolType, path); err != nil {
-		_ = tx.Rollback()
-		return err
+		return errors.Join(err, tx.Rollback())
 	}
 	if err := tx.manager.Validate(); err != nil {
-		_ = tx.Rollback()
-		return err
+		return errors.Join(err, tx.Rollback())
 	}
 	return nil
 }
 
 func (tx *ConfigTransaction) Reload() error {
 	if err := tx.manager.Reload(); err != nil {
-		_ = tx.Rollback()
-		return err
+		return errors.Join(err, tx.Rollback())
 	}
 	tx.Commit()
 	return nil
@@ -268,7 +288,10 @@ func (tx *ConfigTransaction) trackDomain(domain string) error {
 	if _, ok := tx.backups[confPath]; ok {
 		return nil
 	}
-	info, statErr := os.Stat(confPath)
+	info, statErr := os.Lstat(confPath)
+	if statErr == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("refusing non-regular nginx config: %s", confPath)
+	}
 	data, err := os.ReadFile(confPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -409,47 +432,6 @@ func removeMarkedBlock(content, tag string, match func(string) bool) (string, bo
 		}
 		searchFrom = endIdx
 	}
-}
-
-// SetupSubscribeServer configures the subscription server location.
-func (m *Manager) SetupSubscribeServer(domain string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if err := security.ValidateDomain(domain); err != nil {
-		return fmt.Errorf("invalid domain: %w", err)
-	}
-
-	confPath := filepath.Join(m.confDir, domain+".conf")
-	if err := m.validateNginxPath(confPath); err != nil {
-		return err
-	}
-
-	data, err := os.ReadFile(confPath)
-	if err != nil {
-		return fmt.Errorf("failed to read nginx config: %w", err)
-	}
-
-	subscribeBlock := generateSubscribeLocation()
-	marker := "# --- END LOCATIONS ---"
-	content := string(data)
-
-	if !strings.Contains(content, marker) {
-		return fmt.Errorf("nginx config missing location marker")
-	}
-
-	// Remove existing subscribe block if present.
-	content = removeBlock(content, "SUBSCRIBE")
-	content = strings.Replace(content, marker, subscribeBlock+"\n"+marker, 1)
-
-	if err := security.AtomicWrite(confPath, []byte(content), 0644); err != nil {
-		return fmt.Errorf("failed to write nginx config: %w", err)
-	}
-
-	if m.logger != nil {
-		m.logger.Info("subscribe server location configured")
-	}
-	return nil
 }
 
 // Validate runs nginx -t to validate the configuration.
@@ -644,16 +626,4 @@ module_hotfixes=true
 func fileExistsNginx(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-// removeBlock removes a named block delimited by BEGIN/END markers.
-func removeBlock(content, name string) string {
-	startMarker := fmt.Sprintf("# --- BEGIN %s ---", name)
-	endMarker := fmt.Sprintf("# --- END %s ---", name)
-	startIdx := strings.Index(content, startMarker)
-	endIdx := strings.Index(content, endMarker)
-	if startIdx == -1 || endIdx == -1 {
-		return content
-	}
-	return content[:startIdx] + content[endIdx+len(endMarker)+1:]
 }

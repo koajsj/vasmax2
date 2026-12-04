@@ -50,6 +50,7 @@ final class FlowPolicy
             'expires_at' => $expiresAt,
             'applied_version' => $sameIdentity ? $previous->applied_version : null,
             'applied_at' => $sameIdentity ? $previous->applied_at : null,
+            'applied_expires_at' => $sameIdentity ? $previous->applied_expires_at : null,
             'failed_version' => $sameIdentity ? $previous->failed_version : null,
             'pending_closures' => $sameIdentity ? $previous->pending_closures : null,
         ]);
@@ -66,9 +67,15 @@ final class FlowPolicy
             409, 'Flow state was superseded or expired');
 
         if ($receipt['status'] === 'applied') {
-            if ((int) $state->applied_version !== $receipt['version']) {
+            if ((int) $state->applied_version !== $receipt['version'] || $state->applied_expires_at === null) {
+                DB::table(self::LEASES)->where($scope + [
+                    'journal_id' => $receipt['journal_id'], 'version' => $receipt['version'],
+                ])->update([
+                    'applied_version' => $receipt['version'], 'applied_expires_at' => DB::raw('expires_at'),
+                ]);
                 DB::table(self::STATE)->where($scope)->update([
-                    'applied_version' => $receipt['version'], 'applied_at' => $now, 'failed_version' => null,
+                    'applied_version' => $receipt['version'], 'applied_at' => $now,
+                    'applied_expires_at' => $state->expires_at, 'failed_version' => null,
                     'pending_closures' => $receipt['pending_closures'] ?? null,
                 ]);
             }
@@ -140,14 +147,16 @@ final class FlowPolicy
         return ['user_id' => (int) $user->id, 'status' => $status, 'nodes' => $nodes->all()];
     }
 
-    public static function subscriptionCores(User $user, int $now): Collection
+    public static function subscriptionCores(User $user, int $now, ?string $deviceId = null): Collection
     {
+        $subjects = $deviceId === null ? [''] : ['', $deviceId];
         return self::currentReceipts($now)
             ->join(self::LEASES . ' as lease', function ($join): void {
                 $join->on('lease.server_id', '=', 'state.server_id')->on('lease.core', '=', 'state.core')
-                    ->on('lease.journal_id', '=', 'state.journal_id')->on('lease.version', '=', 'state.applied_version');
+                    ->on('lease.journal_id', '=', 'state.journal_id')->on('lease.applied_version', '=', 'state.applied_version');
             })
-            ->where('lease.user_id', $user->id)->where('lease.subject', '')->where('lease.expires_at', '>', $now)
+            ->where('lease.user_id', $user->id)->whereIn('lease.subject', $subjects)->where('lease.applied_expires_at', '>', $now)
+            ->groupBy('state.server_id', 'state.core')->havingRaw('COUNT(DISTINCT lease.subject) = ?', [count($subjects)])
             ->pluck('state.core', 'state.server_id');
     }
 
@@ -165,7 +174,8 @@ final class FlowPolicy
                 $join->on('credential.server_id', '=', 'state.server_id')->on('credential.key_id', '=', 'state.key_id');
             })
             ->whereNull('credential.revoked_at')->whereNotNull('state.applied_version')
-            ->where('state.applied_at', '>', $now - self::TTL)->where('state.expires_at', '>', $now);
+            ->whereBetween('state.applied_at', [$now - self::TTL + 1, $now])
+            ->where('state.applied_expires_at', '>', $now);
     }
 
     private function allocate(Server $server, array $identity, int $version, int $now, int $expiresAt): array

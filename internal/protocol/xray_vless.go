@@ -122,6 +122,7 @@ func (v *VlessWSTLS) IsCDNCompatible() bool { return true }
 func (v *VlessWSTLS) GenerateInbound(params *InboundParams) (json.RawMessage, error) {
 	// WS 协议走 Nginx 反代，Nginx 终结 TLS，后端不需要 TLS
 	inbound := map[string]interface{}{
+		"listen":   "127.0.0.1",
 		"port":     params.Port,
 		"protocol": "vless",
 		"tag":      params.Tag,
@@ -226,6 +227,7 @@ func (v *VlessGRPCTLS) IsCDNCompatible() bool { return true }
 func (v *VlessGRPCTLS) GenerateInbound(params *InboundParams) (json.RawMessage, error) {
 	// gRPC 协议走 Nginx 反代，Nginx 终结 TLS，后端不需要 TLS
 	inbound := map[string]interface{}{
+		"listen":   "127.0.0.1",
 		"port":     params.Port,
 		"protocol": "vless",
 		"tag":      params.Tag,
@@ -650,34 +652,9 @@ func (v *VlessRealityXHTTP) GenerateClashProxy(user *api.User, info *ServerInfo)
 	return m
 }
 
-func (v *VlessRealityXHTTP) GenerateSingBoxOutbound(user *api.User, info *ServerInfo) map[string]interface{} {
-	tls := map[string]interface{}{
-		"enabled": true,
-		"reality": map[string]interface{}{
-			"enabled": true,
-		},
-		"utls": map[string]interface{}{
-			"enabled":     true,
-			"fingerprint": "chrome",
-		},
-	}
-	if info.Reality != nil {
-		tls["server_name"] = info.Reality.ServerName
-		tls["reality"].(map[string]interface{})["public_key"] = info.Reality.PublicKey
-		tls["reality"].(map[string]interface{})["short_id"] = info.Reality.ShortID
-	}
-	return map[string]interface{}{
-		"type":        "vless",
-		"tag":         serverInfoName(info, fmt.Sprintf("%s-reality-xhttp", info.Host)),
-		"server":      info.Host,
-		"server_port": info.Port,
-		"uuid":        user.UUID,
-		"tls":         tls,
-		"transport": map[string]interface{}{
-			"type": "xhttp",
-			"path": info.Path,
-		},
-	}
+func (v *VlessRealityXHTTP) GenerateSingBoxOutbound(*api.User, *ServerInfo) map[string]interface{} {
+	// sing-box does not recognize the XHTTP transport.
+	return nil
 }
 
 // --- 辅助函数 ---

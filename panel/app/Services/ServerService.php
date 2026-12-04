@@ -42,7 +42,11 @@ class ServerService
      */
     public static function getAvailableServers(User $user): array
     {
-        $query = Server::whereJsonContains('group_ids', (string) $user->group_id)
+        if ($user->group_id === null) {
+            return [];
+        }
+
+        $query = Server::inGroup((int) $user->group_id)
             ->where('show', true)->whereNull('vasmax_drained_at')
             ->orderBy('sort', 'ASC');
         $flowNodes = null;
@@ -51,6 +55,7 @@ class ServerService
             $query->whereIntegerInRaw('id', $flowNodes->keys()->all());
         }
         $servers = $query
+            ->with('parent:id,created_at')
             ->get()
             ->filter(fn (Server $node) => AccountPolicy::permits($user, $node)
                 && ($flowNodes === null || $flowNodes->get($node->id) === FlowPolicy::requiredCore($node)))
@@ -68,6 +73,7 @@ class ServerService
             }
             $server->password = $server->generateServerPassword($user);
             $server->rate = $server->getCurrentRate();
+            $server->unsetRelation('parent');
             return $server;
         })->toArray();
 
@@ -119,7 +125,12 @@ class ServerService
     public static function getRoutes(array $routeIds)
     {
         $routes = ServerRoute::select(['id', 'match', 'action', 'action_value'])->whereIn('id', $routeIds)->get();
-        return $routes;
+        return $routes->each(function (ServerRoute $route): void {
+            if (is_array($route->match)) {
+                // Older edits filtered blanks without reindexing; the node expects a JSON list.
+                $route->match = array_values($route->match);
+            }
+        });
     }
 
     /**
@@ -298,10 +309,13 @@ class ServerService
                 $query->where('type', Server::normalizeType($serverType));
             })
             ->where(function ($query) use ($serverId) {
-                $query->where('code', $serverId)
-                    ->orWhere('id', $serverId);
+                $code = (string) $serverId;
+                $query->where('code', $code);
+                if (ctype_digit($code)) {
+                    $query->orWhere('id', $code);
+                }
             })
-            ->orderByRaw('CASE WHEN code = ? THEN 0 ELSE 1 END', [$serverId])
+            ->orderByRaw('CASE WHEN code = ? THEN 0 ELSE 1 END', [(string) $serverId])
             ->first();
     }
 }

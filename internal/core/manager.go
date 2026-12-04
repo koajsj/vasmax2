@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -64,6 +65,11 @@ func NewManager(cfg *config.Config, logger *logrus.Logger) *Manager {
 func (m *Manager) InstallCore(ctx context.Context, coreType string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	unlock, err := lockCoreChange()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	switch coreType {
 	case "xray":
@@ -79,34 +85,65 @@ func (m *Manager) InstallCore(ctx context.Context, coreType string) error {
 func (m *Manager) UpdateCore(ctx context.Context, coreType string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	unlock, err := lockCoreChange()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
+	if m.config != nil && m.config.NodeHeartbeat != nil && m.config.NodeHeartbeat.FlowControl {
+		return errors.New("use install-flow-core.sh to update a patched core")
+	}
+	var binary, service string
+	var install func(context.Context) error
 	switch coreType {
 	case "xray":
-		// 备份旧版本
-		if err := backupFile(m.xray.BinaryPath); err != nil {
-			m.logWarn(err, "备份 Xray 二进制失败")
-		}
-		if err := m.installXray(ctx); err != nil {
-			return err
-		}
-		return m.restartCoreIfNeeded("xray")
+		binary, service, install = m.xray.BinaryPath, m.xray.ServiceName, m.installXray
 	case "singbox":
-		if err := backupFile(m.singbox.BinaryPath); err != nil {
-			m.logWarn(err, "备份 sing-box 二进制失败")
-		}
-		if err := m.installSingBox(ctx); err != nil {
-			return err
-		}
-		return m.restartCoreIfNeeded("singbox")
+		binary, service, install = m.singbox.BinaryPath, m.singbox.ServiceName, m.installSingBox
 	default:
 		return fmt.Errorf("未知核心类型: %s", coreType)
 	}
+	if _, err := managedUnit(service, binary); err != nil {
+		return err
+	}
+	wasRunning, err := m.ServiceRunning(coreType)
+	if err != nil {
+		return err
+	}
+	if err := backupFile(binary); err != nil {
+		return fmt.Errorf("备份 %s 二进制: %w", coreType, err)
+	}
+	if err := install(ctx); err != nil {
+		return errors.Join(err, restoreFile(binary))
+	}
+	if err := m.restartCoreIfNeeded(coreType); err != nil {
+		if restoreErr := restoreFile(binary); restoreErr != nil {
+			return errors.Join(err, restoreErr)
+		}
+		if wasRunning {
+			running, stateErr := m.ServiceRunning(coreType)
+			if stateErr != nil {
+				return errors.Join(err, stateErr)
+			}
+			if !running {
+				return errors.Join(err, m.restartCoreIfNeeded(coreType))
+			}
+		}
+		return err
+	}
+	return nil
 }
 
 // RollbackCore 回滚到上一版本
 func (m *Manager) RollbackCore(coreType string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	unlock, err := lockCoreChange()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	if m.config != nil && m.config.NodeHeartbeat != nil && m.config.NodeHeartbeat.FlowControl {
 		return errors.New("use install-flow-core.sh with a previously approved patched core")
@@ -132,6 +169,11 @@ func (m *Manager) RollbackCore(coreType string) error {
 func (m *Manager) UninstallCore(coreType string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	unlock, err := lockCoreChange()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	switch coreType {
 	case "xray":
@@ -154,12 +196,12 @@ func (m *Manager) uninstallCore(serviceName, binaryPath string) error {
 	var errs []error
 	// 1. 停止服务
 	if err := systemctl("stop", serviceName); err != nil {
-		m.logWarn(err, "停止服务失败，继续卸载")
+		return fmt.Errorf("无法停止 %s，保留现有程序: %w", serviceName, err)
 	}
 
 	// 2. 禁用服务
 	if err := coreCommandRun("systemctl", "disable", serviceName); err != nil {
-		m.logWarn(err, "禁用服务失败，继续卸载")
+		return fmt.Errorf("无法禁用 %s，保留现有程序: %w", serviceName, err)
 	}
 
 	// 3. 删除 service 文件
@@ -386,9 +428,7 @@ func (m *Manager) retrySingBoxWithoutStatsAPI(original error) error {
 
 // StopAll 停止所有核心
 func (m *Manager) StopAll() error {
-	_ = m.StopXray()
-	_ = m.StopSingBox()
-	return nil
+	return errors.Join(m.StopXray(), m.StopSingBox())
 }
 
 // StopXray stops only the Xray service.
@@ -428,6 +468,132 @@ func (m *Manager) RestartAll() error {
 	m.stopUnusedCoreServices(needed)
 
 	return nil
+}
+
+// RuntimeConfigPaths lists the additional files modified during validation and merge.
+func (m *Manager) RuntimeConfigPaths() []string {
+	m.syncConfiguredPaths()
+	needed := m.neededCores()
+	var paths []string
+	if needed["xray"] {
+		paths = append(paths, filepath.Join(m.xray.ConfDir, "02_outbounds.json"), filepath.Join(m.xray.ConfDir, "03_dns.json"))
+	}
+	if needed["singbox"] {
+		for _, name := range []string{"00_outbounds.json", "01_dns.json", "02_route.json"} {
+			paths = append(paths, filepath.Join(m.singbox.ConfDir, name))
+		}
+		paths = append(paths, m.singbox.ConfigFile, protocol.SingBoxStatsConfigPath(m.singbox.ConfDir))
+	}
+	return paths
+}
+
+type managedRuntime struct {
+	name, unit, executable string
+	restart                func() error
+	unitContent            []byte
+	active                 bool
+}
+
+// RestartManaged validates all configured cores before changing a running service.
+// A failed rollout restores the configuration files and touched service units.
+func (m *Manager) RestartManaged(restoreConfig func() error) (retErr error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	needed := m.neededCores()
+	var attempted []*managedRuntime
+	defer func() {
+		if retErr == nil {
+			return
+		}
+		if err := restoreConfig(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("restore managed configuration: %w", err))
+			return // Do not restart using a configuration that could not be restored.
+		}
+		if len(attempted) > 0 {
+			retErr = errors.Join(retErr, m.restoreManagedServices(attempted))
+		}
+	}()
+
+	runtimes := []managedRuntime{
+		{name: "xray", unit: m.xray.ServiceName, executable: m.xray.BinaryPath, restart: m.restartXrayPrepared},
+		{name: "singbox", unit: m.singbox.ServiceName, executable: m.singbox.BinaryPath, restart: m.restartSingBoxPrepared},
+	}
+	for i := range runtimes {
+		runtime := &runtimes[i]
+		if !needed[runtime.name] {
+			continue
+		}
+		owned, err := managedUnit(runtime.unit, runtime.executable)
+		if err != nil {
+			return err
+		}
+		if owned {
+			runtime.unitContent, err = os.ReadFile(filepath.Join("/etc/systemd/system", runtime.unit))
+			if err != nil {
+				return err
+			}
+			runtime.active, err = m.ServiceRunning(runtime.name)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	if err := m.prepareNeededRuntimes(needed); err != nil {
+		return err
+	}
+	for i := range runtimes {
+		runtime := &runtimes[i]
+		if !needed[runtime.name] {
+			continue
+		}
+		attempted = append(attempted, runtime)
+		if err := runtime.restart(); err != nil {
+			return fmt.Errorf("apply %s configuration: %w", runtime.name, err)
+		}
+	}
+	return nil
+}
+
+func (m *Manager) restoreManagedServices(runtimes []*managedRuntime) error {
+	var errs []error
+	for _, runtime := range runtimes {
+		unitPath := filepath.Join("/etc/systemd/system", runtime.unit)
+		if runtime.unitContent != nil {
+			if err := security.AtomicWrite(unitPath, runtime.unitContent, 0644); err != nil {
+				errs = append(errs, fmt.Errorf("restore %s: %w", runtime.unit, err))
+			}
+			continue
+		}
+		// A unit created by this attempt must not survive a failed first start.
+		if _, err := os.Lstat(unitPath); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err := stopManagedUnit(runtime.unit, runtime.executable); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := systemctl("disable", runtime.unit); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := os.Remove(unitPath); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := systemctl("daemon-reload", ""); err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	for _, runtime := range runtimes {
+		if runtime.unitContent == nil {
+			continue
+		}
+		if runtime.active {
+			errs = append(errs, m.restartAndCheck(runtime.unit, runtime.name))
+		} else {
+			errs = append(errs, stopManagedUnit(runtime.unit, runtime.executable))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (m *Manager) stopUnusedCoreServices(needed map[string]bool) {
@@ -682,11 +848,13 @@ func (m *Manager) installXray(ctx context.Context) error {
 
 	// 设置可执行权限
 	if err := os.Chmod(m.xray.BinaryPath, 0755); err != nil {
-		m.logWarn(err, "设置 Xray 可执行权限失败")
+		return fmt.Errorf("设置 Xray 可执行权限: %w", err)
 	}
 
 	// 创建配置目录
-	os.MkdirAll(m.xray.ConfDir, 0755)
+	if err := os.MkdirAll(m.xray.ConfDir, 0755); err != nil {
+		return err
+	}
 
 	// 安装 systemd service 文件
 	return m.installXrayService()
@@ -700,7 +868,10 @@ func (m *Manager) installXrayService() error {
 
 func (m *Manager) ensureXrayService() error {
 	m.syncConfiguredPaths()
-	return m.ensureSystemdService("/etc/systemd/system/"+m.xray.ServiceName, m.xray.ServiceName, m.xray.BinaryPath, m.xrayServiceContent())
+	if err := m.ensureSystemdService("/etc/systemd/system/"+m.xray.ServiceName, m.xray.ServiceName, m.xray.BinaryPath, m.xrayServiceContent()); err != nil {
+		return err
+	}
+	return m.verifyFlowUnit(m.xray.ServiceName, m.xray.BinaryPath, "-confdir", m.xray.ConfDir, "xray")
 }
 
 func (m *Manager) prepareFlowDirectory(coreName string) error {
@@ -759,11 +930,19 @@ func (m *Manager) verifyFlowBinary(coreName, binary string) error {
 	if err != nil || hex.EncodeToString(decoded) != string(expected[:64]) {
 		return errors.New("invalid patched core hash")
 	}
-	file, err := os.Open(binary)
+	file, err := os.OpenFile(binary, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
+	binaryInfo, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	binaryOwner, ok := binaryInfo.Sys().(*syscall.Stat_t)
+	if !ok || int(binaryOwner.Uid) != os.Geteuid() || !binaryInfo.Mode().IsRegular() || binaryInfo.Mode().Perm()&0o022 != 0 || binaryInfo.Size() <= 0 || binaryInfo.Size() > maxExtractedCoreSize {
+		return errors.New("patched core must be a regular binary owned and writable only by the service account")
+	}
 	h := sha256.New()
 	if _, err := io.Copy(h, file); err != nil {
 		return err
@@ -834,11 +1013,13 @@ func (m *Manager) installSingBox(ctx context.Context) error {
 
 	// 设置可执行权限
 	if err := os.Chmod(m.singbox.BinaryPath, 0755); err != nil {
-		m.logWarn(err, "设置 sing-box 可执行权限失败")
+		return fmt.Errorf("设置 sing-box 可执行权限: %w", err)
 	}
 
 	// 创建配置目录
-	os.MkdirAll(m.singbox.ConfDir, 0755)
+	if err := os.MkdirAll(m.singbox.ConfDir, 0755); err != nil {
+		return err
+	}
 
 	// 安装 systemd service 文件
 	return m.installSingBoxService()
@@ -852,7 +1033,10 @@ func (m *Manager) installSingBoxService() error {
 
 func (m *Manager) ensureSingBoxService() error {
 	m.syncConfiguredPaths()
-	return m.ensureSystemdService("/etc/systemd/system/"+m.singbox.ServiceName, m.singbox.ServiceName, m.singbox.BinaryPath, m.singBoxServiceContent())
+	if err := m.ensureSystemdService("/etc/systemd/system/"+m.singbox.ServiceName, m.singbox.ServiceName, m.singbox.BinaryPath, m.singBoxServiceContent()); err != nil {
+		return err
+	}
+	return m.verifyFlowUnit(m.singbox.ServiceName, m.singbox.BinaryPath, "-c", m.singbox.ConfigFile, "singbox")
 }
 
 func (m *Manager) singBoxServiceContent() string {
@@ -882,7 +1066,14 @@ WantedBy=multi-user.target
 func (m *Manager) ensureSystemdService(servicePath, serviceName, binaryPath, content string) error {
 	current, err := os.ReadFile(servicePath)
 	if err == nil && string(current) == content {
-		return nil
+		owned, err := managedUnit(serviceName, binaryPath)
+		if err != nil {
+			return err
+		}
+		if owned {
+			return nil
+		}
+		return systemctl("daemon-reload", "")
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("读取 service 文件失败: %w", err)
@@ -891,7 +1082,8 @@ func (m *Manager) ensureSystemdService(servicePath, serviceName, binaryPath, con
 }
 
 func (m *Manager) writeSystemdService(servicePath, serviceName, binaryPath, content string) error {
-	if _, err := managedUnit(serviceName, binaryPath); err != nil {
+	owned, err := managedUnit(serviceName, binaryPath)
+	if err != nil {
 		return err
 	}
 	if err := security.AtomicWrite(servicePath, []byte(content), 0644); err != nil {
@@ -899,16 +1091,48 @@ func (m *Manager) writeSystemdService(servicePath, serviceName, binaryPath, cont
 	}
 
 	if err := systemctl("daemon-reload", ""); err != nil {
-		if m.logger != nil {
-			m.logger.WithError(err).Warn("systemctl daemon-reload 失败")
-		}
+		return fmt.Errorf("reload systemd service definition: %w", err)
 	}
-	if err := coreCommandRun("systemctl", "enable", serviceName); err != nil {
-		if m.logger != nil {
-			m.logger.WithError(err).Warnf("systemctl enable %s 失败", serviceName)
+	if !owned {
+		if err := coreCommandRun("systemctl", "enable", serviceName); err != nil {
+			return fmt.Errorf("enable systemd service %s: %w", serviceName, err)
 		}
 	}
 
+	return nil
+}
+
+func (m *Manager) verifyFlowUnit(service, binary, option, path, coreName string) error {
+	if m.config == nil || m.config.NodeHeartbeat == nil || !m.config.NodeHeartbeat.FlowControl {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	data, err := exec.CommandContext(ctx, "systemctl", "show", "--property=ExecStart,Environment,EnvironmentFiles,UnsetEnvironment,NeedDaemonReload", service).Output()
+	if err != nil {
+		return fmt.Errorf("inspect effective systemd unit %s: %w", service, err)
+	}
+	settings := make(map[string]string)
+	for _, line := range strings.Split(string(data), "\n") {
+		if key, value, ok := strings.Cut(line, "="); ok {
+			settings[key] = value
+		}
+	}
+	if settings["NeedDaemonReload"] != "no" || settings["EnvironmentFiles"] != "" || settings["UnsetEnvironment"] != "" {
+		return fmt.Errorf("systemd unit %s has unapplied settings or environment overrides", service)
+	}
+	expectedArgs := binary + " run " + option + " " + path
+	_, effective, _ := strings.Cut(settings["ExecStart"], "argv[]=")
+	args, _, found := strings.Cut(effective, " ;")
+	if !found || (args != expectedArgs && args != binary+" run "+option+" "+fmt.Sprintf("%q", path)) {
+		return fmt.Errorf("systemd unit %s does not start the expected flow core configuration", service)
+	}
+	socket := flowcontrol.Path(coreName)
+	environment := strings.Fields(settings["Environment"])
+	if !slices.Contains(environment, "VASMAX_FLOW_SOCKET="+socket) ||
+		!slices.Contains(environment, "VASMAX_FLOW_WAL="+filepath.Join(filepath.Dir(socket), "journal.wal")) {
+		return fmt.Errorf("systemd unit %s does not enable the flow control socket and journal", service)
+	}
 	return nil
 }
 
@@ -934,6 +1158,10 @@ func managedUnit(service, binary string) (bool, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return false, fmt.Errorf("invalid systemd unit path for %s", service)
 	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || owner.Uid != 0 || info.Mode().Perm()&0o022 != 0 {
+		return false, fmt.Errorf("systemd unit %s must be owned and writable only by root", service)
+	}
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return false, err
@@ -941,6 +1169,10 @@ func managedUnit(service, binary string) (bool, error) {
 	for _, line := range strings.Split(string(content), "\n") {
 		if strings.HasPrefix(line, "ExecStart="+binary+" run ") ||
 			strings.HasPrefix(line, "ExecStart="+unitArgument(binary)+" run ") {
+			command, err := exec.CommandContext(ctx, "systemctl", "show", "--property=ExecStart", "--value", service).Output()
+			if err != nil || !strings.Contains(string(command), "path="+binary+" ;") {
+				return false, fmt.Errorf("systemd unit %s effective command does not use the VasmaX binary", service)
+			}
 			return true, nil
 		}
 	}
@@ -974,25 +1206,39 @@ func fileExists(path string) bool {
 }
 
 func backupFile(path string) error {
-	if !fileExists(path) {
-		return nil
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0100 == 0 || info.Size() == 0 || info.Size() > maxExtractedCoreSize {
+		return fmt.Errorf("二进制不可备份: %s", path)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path+".bak", data, 0600)
+	return security.AtomicWrite(path+".bak", data, 0600)
 }
 
 func restoreFile(path string) error {
 	bakPath := path + ".bak"
-	if !fileExists(bakPath) {
-		return fmt.Errorf("备份文件不存在: %s", bakPath)
+	info, err := os.Lstat(bakPath)
+	if err != nil {
+		return fmt.Errorf("读取核心备份: %w", err)
 	}
-	return os.Rename(bakPath, path)
+	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxExtractedCoreSize {
+		return fmt.Errorf("无效的核心备份: %s", bakPath)
+	}
+	data, err := os.ReadFile(bakPath)
+	if err != nil {
+		return err
+	}
+	return security.AtomicWrite(path, data, 0755)
 }
 
 // extractFromZip 从 zip 包中提取指定文件名的文件
+const maxExtractedCoreSize = 256 << 20
+
 func extractFromZip(zipPath, targetName, destPath string) error {
 	r, err := zip.OpenReader(zipPath)
 	if err != nil {
@@ -1002,8 +1248,11 @@ func extractFromZip(zipPath, targetName, destPath string) error {
 
 	for _, f := range r.File {
 		name := filepath.Base(f.Name)
-		if name != targetName {
+		if name != targetName || !f.Mode().IsRegular() {
 			continue
+		}
+		if f.UncompressedSize64 > maxExtractedCoreSize {
+			return errors.New("Xray binary exceeds the extraction size limit")
 		}
 
 		rc, err := f.Open()
@@ -1051,6 +1300,9 @@ func extractFromTarGz(tgzPath, targetName, destPath string) error {
 		if name != targetName || hdr.Typeflag != tar.TypeReg {
 			continue
 		}
+		if hdr.Size > maxExtractedCoreSize {
+			return errors.New("sing-box binary exceeds the extraction size limit")
+		}
 
 		if copyErr := copyReaderAtomic(tr, destPath); copyErr != nil {
 			return fmt.Errorf("写入目标文件失败: %w", copyErr)
@@ -1072,13 +1324,17 @@ func copyReaderAtomic(r io.Reader, destPath string) error {
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
 
-	_, copyErr := io.Copy(tmp, r)
-	closeErr := tmp.Close()
+	n, copyErr := io.Copy(tmp, io.LimitReader(r, maxExtractedCoreSize+1))
 	if copyErr != nil {
+		_ = tmp.Close()
 		return copyErr
 	}
-	if closeErr != nil {
-		return closeErr
+	if n == 0 || n > maxExtractedCoreSize {
+		_ = tmp.Close()
+		return errors.New("core binary is empty or exceeds the extraction size limit")
+	}
+	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
+		return err
 	}
 	if err := os.Rename(tmpPath, destPath); err != nil {
 		return fmt.Errorf("替换目标文件失败: %w", err)

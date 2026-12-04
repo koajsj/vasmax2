@@ -114,6 +114,7 @@ func (t *TrojanGRPCTLS) IsCDNCompatible() bool { return true }
 func (t *TrojanGRPCTLS) GenerateInbound(params *InboundParams) (json.RawMessage, error) {
 	// gRPC 协议走 Nginx 反代，Nginx 终结 TLS，后端不需要 TLS
 	inbound := map[string]interface{}{
+		"listen":   "127.0.0.1",
 		"port":     params.Port,
 		"protocol": "trojan",
 		"tag":      params.Tag,

@@ -20,7 +20,7 @@ final class DeviceTelemetry
 
         $user = User::findOrFail($devices[0]->user_id);
         $active = app(SubscriptionCatalog::class)->status($user) === 'active';
-        $serverIds = $active ? Server::query()->whereNull('vasmax_drained_at')->whereJsonContains('group_ids', (string) $user->group_id)
+        $serverIds = $active ? Server::inGroup((int) $user->group_id)->whereNull('vasmax_drained_at')
             ->get(['id', 'type', 'protocol_settings'])->filter(fn (Server $node): bool =>
                 AccountPolicy::permits($user, $node) && AccountPolicy::supportsDevice(AccountPolicy::protocol($node)))
             ->pluck('id')->all() : [];

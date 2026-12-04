@@ -12,6 +12,7 @@ func generateServerBlock(params *NginxParams) string {
 	var b strings.Builder
 
 	b.WriteString("# Managed by VasmaX. Safe to remove when uninstalling VasmaX.\n")
+	b.WriteString("# VasmaX config version: 2\n")
 	b.WriteString(fmt.Sprintf("# VasmaX domain: %s\n\n", params.Domain))
 
 	// HTTP → HTTPS redirect
@@ -19,7 +20,12 @@ func generateServerBlock(params *NginxParams) string {
 	b.WriteString(fmt.Sprintf("    listen 80%s;\n", nginxKeepAliveListenOption(params)))
 	b.WriteString(fmt.Sprintf("    listen [::]:80%s;\n", nginxKeepAliveListenOption(params)))
 	b.WriteString(fmt.Sprintf("    server_name %s;\n", params.Domain))
-	b.WriteString("    return 301 https://$server_name$request_uri;\n")
+	b.WriteString("    location ^~ /s/ {\n")
+	b.WriteString("        access_log off;\n")
+	b.WriteString("        error_log /dev/null crit;\n")
+	b.WriteString("        return 301 https://$server_name$request_uri;\n")
+	b.WriteString("    }\n")
+	b.WriteString("    location / { return 301 https://$server_name$request_uri; }\n")
 	b.WriteString("}\n\n")
 
 	// HTTPS server block
@@ -30,8 +36,8 @@ func generateServerBlock(params *NginxParams) string {
 	b.WriteString(fmt.Sprintf("    server_name %s;\n\n", params.Domain))
 
 	// TLS settings
-	b.WriteString(fmt.Sprintf("    ssl_certificate %s;\n", params.CertFile))
-	b.WriteString(fmt.Sprintf("    ssl_certificate_key %s;\n", params.KeyFile))
+	fmt.Fprintf(&b, "    ssl_certificate %q;\n", params.CertFile)
+	fmt.Fprintf(&b, "    ssl_certificate_key %q;\n", params.KeyFile)
 	b.WriteString("    ssl_protocols TLSv1.2 TLSv1.3;\n")
 	b.WriteString("    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384;\n")
 	b.WriteString("    ssl_prefer_server_ciphers on;\n")
@@ -49,6 +55,10 @@ func generateServerBlock(params *NginxParams) string {
 		b.WriteString("\n")
 	}
 
+	if params.SubscribeDir != "" {
+		b.WriteString(generateSubscribeLocation(params.SubscribeDir))
+		b.WriteString("\n")
+	}
 	b.WriteString("    # --- END LOCATIONS ---\n\n")
 
 	// Default location
@@ -164,14 +174,20 @@ func locationTag(protocolType, path string) string {
 }
 
 // generateSubscribeLocation generates the subscription server location block.
-func generateSubscribeLocation() string {
+func generateSubscribeLocation(directory string) string {
 	var b strings.Builder
 	b.WriteString("    # --- BEGIN SUBSCRIBE ---\n")
-	b.WriteString("    location /s/ {\n")
-	b.WriteString("        root /etc/vasmax/subscribe;\n")
+	b.WriteString("    location ^~ /s/ {\n")
+	fmt.Fprintf(&b, "        root %q;\n", directory)
+	b.WriteString("        if ($uri !~ \"^/s/[0-9a-f]{32}/(default|clash|singbox)$\") { return 404; }\n")
 	b.WriteString("        rewrite ^/s/(.*)$ /$1 break;\n")
+	b.WriteString("        access_log off;\n")
+	b.WriteString("        error_log /dev/null crit;\n")
+	b.WriteString("        autoindex off;\n")
+	b.WriteString("        disable_symlinks on;\n")
 	b.WriteString("        default_type 'text/plain; charset=utf-8';\n")
-	b.WriteString("        add_header Cache-Control no-cache;\n")
+	b.WriteString("        add_header Cache-Control 'private, no-store' always;\n")
+	b.WriteString("        add_header Referrer-Policy no-referrer always;\n")
 	b.WriteString("    }\n")
 	b.WriteString("    # --- END SUBSCRIBE ---\n")
 	return b.String()

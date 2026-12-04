@@ -45,8 +45,9 @@ type Config struct {
 	Sync              SyncConfig         `yaml:"sync"`
 	Connection        ConnectionConfig   `yaml:"connection"`
 
-	NodeHeartbeat   *NodeHeartbeatConfig   `yaml:"node_heartbeat,omitempty"`
-	XrayAccessAudit *XrayAccessAuditConfig `yaml:"xray_access_audit,omitempty"`
+	NodeHeartbeat     *NodeHeartbeatConfig   `yaml:"node_heartbeat,omitempty"`
+	XrayAccessAudit   *XrayAccessAuditConfig `yaml:"xray_access_audit,omitempty"`
+	apiTokenEncrypted bool
 }
 
 // NodeHeartbeatConfig opts a managed node into signed Xboard-Plus heartbeats.
@@ -410,6 +411,7 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("failed to decrypt api_token: %w", err)
 		}
 		cfg.APIToken = decrypted
+		cfg.apiTokenEncrypted = true
 	}
 
 	cfg.setDefaults()
@@ -419,7 +421,15 @@ func LoadConfig(path string) (*Config, error) {
 
 // SaveConfig atomically writes the configuration to path with permission 0600.
 func SaveConfig(path string, cfg *Config) error {
-	data, err := marshalConfigYAML(cfg)
+	stored := *cfg
+	if stored.apiTokenEncrypted && stored.APIToken != "" && !security.IsEncrypted(stored.APIToken) {
+		encoded, err := security.EncryptCredential(stored.APIToken)
+		if err != nil {
+			return fmt.Errorf("failed to preserve encrypted api_token: %w", err)
+		}
+		stored.APIToken = encoded
+	}
+	data, err := marshalConfigYAML(&stored)
 	if err != nil {
 		return err
 	}

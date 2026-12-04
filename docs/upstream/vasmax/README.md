@@ -1,7 +1,7 @@
 > VasmaX 节点上游参考文档。当前产品入口见 [VasmaX2](../../../README.md)。
 
 # VasmaX
-> **v2.2.9：Xray 默认安装内置兼容版 v26.3.27。** 实测 Clash Verge **2.5.8**（Mihomo **1.19.32**）与 Xray **26.10.21** 的 Reality 连接失败，换用 **26.3.27** 后恢复。核心管理新增兼容版、官方最新版及备份回滚入口；具体范围和升级说明见 [更新日志](CHANGELOG.md)。
+> **v2.2.9：Xray 默认安装内置兼容版 v26.3.27。** 实测 Clash Verge **2.5.8**（Mihomo **1.19.32**）与 Xray **26.10.21** 的 Reality 连接失败，换用 **26.3.27** 后恢复。核心管理新增兼容版、官方最新版及备份回滚入口；具体范围和升级说明见 [更新日志](https://github.com/koajsj/vasmax/blob/165a78596b8dca6af31b857d6af837b55aca5561/CHANGELOG.md)。
 
 <div align="center">
 
@@ -269,7 +269,7 @@ https://你的订阅域名/s/<用户路径>/singbox
 
 ## 许可证
 
-本项目基于 [AGPL-3.0](LICENSE) 许可证开源。
+本项目基于 [AGPL-3.0](https://github.com/koajsj/vasmax/blob/165a78596b8dca6af31b857d6af837b55aca5561/LICENSE) 许可证开源。
 
 ---
 
@@ -369,4 +369,4 @@ Connect to Xboard-Plus panel for multi-user management, traffic statistics, auto
 
 ## License
 
-This project is licensed under [AGPL-3.0](LICENSE).
+This project is licensed under [AGPL-3.0](https://github.com/koajsj/vasmax/blob/165a78596b8dca6af31b857d6af837b55aca5561/LICENSE).

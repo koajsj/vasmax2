@@ -7,6 +7,7 @@ use App\Utils\Helper;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
+use Laravel\Sanctum\PersonalAccessToken;
 
 class WebCredentials
 {
@@ -18,6 +19,11 @@ class WebCredentials
     public static function verifies(#[\SensitiveParameter] string $password, User $user): bool
     {
         return Helper::multiPasswordVerify($user->password_algo, $user->password_salt, $password, $user->password);
+    }
+
+    public static function requiresPasswordChange(User $user, PersonalAccessToken $token): bool
+    {
+        return $user->must_change_password || in_array('password:change', $token->abilities ?? [], true);
     }
 
     public function change(User $user, #[\SensitiveParameter] string $oldPassword, #[\SensitiveParameter] string $newPassword, ?string $ip): bool

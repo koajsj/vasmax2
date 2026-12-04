@@ -13,22 +13,27 @@ jobs:
       matrix:
         kind: [xray, sbox]
         arch: [amd64, arm64]
-        include:
-          - kind: xray
-            go: '1.27.x'
-          - kind: sbox
-            go: '1.26.x'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          go-version: ${{ matrix.go }}
-          check-latest: true
+          persist-credentials: false
+      - name: Read locked Go version
+        id: toolchain
+        env:
+          CORE_KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          version="$(awk -F '\t' -v core="$CORE_KIND" '$1 == core {print $5; n++} END {if (n != 1) exit 1}' cores/versions.tsv)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
           cache: false
       - name: Build from pinned upstream and patch
         run: scripts/build-flow-core.sh '${{ matrix.kind }}' '${{ matrix.arch }}' "$RUNNER_TEMP/vasmax2-output"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: flow-${{ matrix.kind }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/vasmax2-output/

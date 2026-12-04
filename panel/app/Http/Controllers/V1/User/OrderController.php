@@ -9,12 +9,8 @@ use App\Http\Resources\OrderResource;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\Plan;
-use App\Models\User;
-use App\Services\CouponService;
 use App\Services\OrderService;
 use App\Services\PaymentService;
-use App\Services\PlanService;
-use App\Services\UserService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -39,9 +35,9 @@ class OrderController extends Controller
     public function detail(Request $request)
     {
         $request->validate([
-            'trade_no' => 'required|string',
+            'trade_no' => ['required', 'string', 'max:36'],
         ]);
-        $order = Order::with(['payment', 'plan'])
+        $order = Order::with(['payment:id,name,payment,icon,enable,sort,handling_fee_fixed,handling_fee_percent,created_at,updated_at', 'plan'])
             ->where('user_id', $request->user()->id)
             ->where('trade_no', $request->input('trade_no'))
             ->first();
@@ -60,59 +56,15 @@ class OrderController extends Controller
 
     public function save(OrderSave $request)
     {
-        $request->validate([
-            'plan_id' => 'required|exists:App\Models\Plan,id',
-            'period' => 'required|string'
-        ]);
-
-        $user = User::findOrFail($request->user()->id);
-        $userService = app(UserService::class);
-
-        if ($userService->isNotCompleteOrderByUserId($user->id)) {
-            throw new ApiException(__('You have an unpaid or pending order, please try again later or cancel it'));
-        }
-
-        $plan = Plan::findOrFail($request->input('plan_id'));
-        $planService = new PlanService($plan);
-
-        $planService->validatePurchase($user, $request->input('period'));
-
+        $data = $request->validated();
         $order = OrderService::createFromRequest(
-            $user,
-            $plan,
-            $request->input('period'),
-            $request->input('coupon_code')
+            $request->user(),
+            Plan::findOrFail($data['plan_id']),
+            $data['period'],
+            $data['coupon_code'] ?? null
         );
 
         return $this->success($order->trade_no);
-    }
-
-    protected function applyCoupon(Order $order, string $couponCode): void
-    {
-        $couponService = new CouponService($couponCode);
-        if (!$couponService->use($order)) {
-            throw new ApiException(__('Coupon failed'));
-        }
-        $order->coupon_id = $couponService->getId();
-    }
-
-    protected function handleUserBalance(Order $order, User $user, UserService $userService): void
-    {
-        $remainingBalance = $user->balance - $order->total_amount;
-
-        if ($remainingBalance > 0) {
-            if (!$userService->addBalance($order->user_id, -$order->total_amount)) {
-                throw new ApiException(__('Insufficient balance'));
-            }
-            $order->balance_amount = $order->total_amount;
-            $order->total_amount = 0;
-        } else {
-            if (!$userService->addBalance($order->user_id, -$user->balance)) {
-                throw new ApiException(__('Insufficient balance'));
-            }
-            $order->balance_amount = $user->balance;
-            $order->total_amount = $order->total_amount - $user->balance;
-        }
     }
 
     public function checkout(Request $request)
@@ -134,7 +86,7 @@ class OrderController extends Controller
             }
             $method = (int) ($data['method'] ?? 0);
             if ($method <= 0 || ($order->payment_id !== null && $order->payment_id !== $method)) {
-                throw new ApiException('请选择此订单已选的支付方式，或取消订单后重新下单。', 409);
+                throw new ApiException('请选择此订单已绑定的支付渠道。', 409);
             }
             $payment = Payment::lockForUpdate()->find($method);
             if (!$payment || !$payment->enable || !in_array($payment->payment, $methods, true)) {
@@ -169,8 +121,8 @@ class OrderController extends Controller
 
     public function check(Request $request)
     {
-        $tradeNo = $request->input('trade_no');
-        $order = Order::where('trade_no', $tradeNo)
+        $data = $request->validate(['trade_no' => ['required', 'string', 'max:36']]);
+        $order = Order::where('trade_no', $data['trade_no'])
             ->where('user_id', $request->user()->id)
             ->first();
         if (!$order) {
@@ -199,21 +151,16 @@ class OrderController extends Controller
 
     public function cancel(Request $request)
     {
-        if (empty($request->input('trade_no'))) {
-            return $this->fail([422, __('Invalid parameter')]);
-        }
-        $order = Order::where('trade_no', $request->input('trade_no'))
+        $data = $request->validate(['trade_no' => ['required', 'string', 'max:36']]);
+        $order = Order::where('trade_no', $data['trade_no'])
             ->where('user_id', $request->user()->id)
             ->first();
         if (!$order) {
             return $this->fail([400, __('Order does not exist')]);
         }
-        if ($order->status !== 0) {
-            return $this->fail([400, __('You can only cancel pending orders')]);
-        }
         $orderService = new OrderService($order);
         if (!$orderService->cancel()) {
-            return $this->fail([400, __('Cancel failed')]);
+            return $this->fail([409, '只有未绑定支付渠道的待支付订单可以取消。']);
         }
         return $this->success(true);
     }

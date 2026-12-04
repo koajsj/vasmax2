@@ -67,11 +67,8 @@ class RouteServiceProvider extends ServiceProvider
      */
     protected function mapApiRoutes()
     {
-        // 读取自定义 API 路径前缀（后台设置），未设置则使用默认 /api/v1 和 /api/v2
-        $customPrefix = admin_setting('server_api_prefix');
-
         // V1 路由
-        $v1Prefix = $customPrefix ? '/' . trim($customPrefix, '/') . '/v1' : '/api/v1';
+        $v1Prefix = self::apiPrefix(1);
         Route::group([
             'prefix' => $v1Prefix,
             'middleware' => 'api',
@@ -83,7 +80,7 @@ class RouteServiceProvider extends ServiceProvider
         });
 
         // V2 路由
-        $v2Prefix = $customPrefix ? '/' . trim($customPrefix, '/') . '/v2' : '/api/v2';
+        $v2Prefix = self::apiPrefix(2);
         Route::group([
             'prefix' => $v2Prefix,
             'middleware' => 'api',
@@ -96,7 +93,7 @@ class RouteServiceProvider extends ServiceProvider
 
         // 兼容：如果设置了自定义前缀，同时保留默认 /api/v1 和 /api/v2 路由
         // 确保旧节点不会因为后台改了前缀而断连
-        if ($customPrefix) {
+        if ($v2Prefix !== '/api/v2') {
             Route::group([
                 'prefix' => '/api/v1',
                 'middleware' => 'api',
@@ -117,5 +114,11 @@ class RouteServiceProvider extends ServiceProvider
                 }
             });
         }
+    }
+
+    public static function apiPrefix(int $version): string
+    {
+        $base = trim((string) admin_setting('server_api_prefix'), '/');
+        return '/' . ($base === '' ? 'api' : $base) . '/v' . $version;
     }
 }

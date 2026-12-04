@@ -1,6 +1,10 @@
 package subscription
 
 import (
+	"fmt"
+	"net"
+	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -125,7 +129,7 @@ func (o DNSOptions) clashServers() (nameserver []string, fallback []string) {
 	return o.Domestic, o.Global
 }
 
-func (o DNSOptions) singBoxDNS() map[string]interface{} {
+func (o DNSOptions) singBoxDNS() (map[string]interface{}, error) {
 	o = fillDNSDefaults(o)
 
 	switch o.Mode {
@@ -142,7 +146,7 @@ func (o DNSOptions) singBoxDNS() map[string]interface{} {
 	}
 
 	rules := []map[string]interface{}{
-		{"geosite": []string{"cn"}, "server": "local-1"},
+		{"rule_set": []string{"geosite-cn"}, "server": "local-1"},
 	}
 	return buildSingBoxDNS([]dnsGroup{
 		{prefix: "local", servers: o.Domestic, detour: "direct"},
@@ -156,14 +160,15 @@ type dnsGroup struct {
 	detour  string
 }
 
-func buildSingBoxDNS(groups []dnsGroup, final string, rules []map[string]interface{}) map[string]interface{} {
-	servers := make([]map[string]interface{}, 0)
+func buildSingBoxDNS(groups []dnsGroup, final string, rules []map[string]interface{}) (map[string]interface{}, error) {
+	servers := []map[string]interface{}{{"type": "local", "tag": "bootstrap"}}
 	for _, group := range groups {
 		for i, address := range group.servers {
-			entry := map[string]interface{}{
-				"tag":     group.prefix + "-" + strconv.Itoa(i+1),
-				"address": address,
+			entry, err := singBoxDNSAddress(address)
+			if err != nil {
+				return nil, fmt.Errorf("invalid %s DNS server %d: %w", group.prefix, i+1, err)
 			}
+			entry["tag"] = group.prefix + "-" + strconv.Itoa(i+1)
 			if group.detour != "" {
 				entry["detour"] = group.detour
 			}
@@ -178,7 +183,50 @@ func buildSingBoxDNS(groups []dnsGroup, final string, rules []map[string]interfa
 	if len(rules) > 0 {
 		dns["rules"] = rules
 	}
-	return dns
+	return dns, nil
+}
+
+func singBoxDNSAddress(address string) (map[string]interface{}, error) {
+	if address == "local" {
+		return map[string]interface{}{"type": "local"}, nil
+	}
+	if ip, err := netip.ParseAddr(address); err == nil {
+		return map[string]interface{}{"type": "udp", "server": ip.String()}, nil
+	}
+	if !strings.Contains(address, "://") {
+		// An IPv6 address with an explicit port uses bracket notation.
+		if net.ParseIP(strings.Trim(address, "[]")) != nil {
+			return map[string]interface{}{"type": "udp", "server": strings.Trim(address, "[]")}, nil
+		}
+		address = "udp://" + address
+	}
+	target, err := url.Parse(address)
+	if err != nil || target.Hostname() == "" || target.User != nil || target.RawQuery != "" || target.Fragment != "" {
+		return nil, fmt.Errorf("expected an IP address or DNS endpoint")
+	}
+	switch target.Scheme {
+	case "udp", "tcp", "tls", "quic", "https", "h3":
+	default:
+		return nil, fmt.Errorf("unsupported DNS transport")
+	}
+	entry := map[string]interface{}{"type": target.Scheme, "server": target.Hostname()}
+	if target.Port() != "" {
+		port, err := strconv.ParseUint(target.Port(), 10, 16)
+		if err != nil || port == 0 {
+			return nil, fmt.Errorf("invalid DNS port")
+		}
+		entry["server_port"] = port
+	}
+	if target.Path != "" {
+		if target.Scheme != "https" && target.Scheme != "h3" {
+			return nil, fmt.Errorf("only HTTPS and HTTP/3 DNS endpoints accept a path")
+		}
+		entry["path"] = target.EscapedPath()
+	}
+	if _, err := netip.ParseAddr(target.Hostname()); err != nil {
+		entry["domain_resolver"] = "bootstrap"
+	}
+	return entry, nil
 }
 
 func fillDNSDefaults(o DNSOptions) DNSOptions {

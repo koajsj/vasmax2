@@ -7,20 +7,6 @@ use Illuminate\Foundation\Http\FormRequest;
 class ConfigSave extends FormRequest
 {
     const RULES = [
-        // invite & commission
-        'invite_force' => '',
-        'invite_commission' => 'integer|nullable',
-        'invite_gen_limit' => 'integer|nullable',
-        'invite_never_expire' => '',
-        'commission_first_time_enable' => '',
-        'commission_auto_check_enable' => '',
-        'commission_withdraw_limit' => 'nullable|numeric',
-        'commission_withdraw_method' => 'nullable|array',
-        'withdraw_close_enable' => '',
-        'commission_distribution_enable' => '',
-        'commission_distribution_l1' => 'nullable|numeric',
-        'commission_distribution_l2' => 'nullable|numeric',
-        'commission_distribution_l3' => 'nullable|numeric',
         // site
         'logo' => 'nullable|url',
         'force_https' => '',
@@ -32,16 +18,8 @@ class ConfigSave extends FormRequest
         'try_out_plan_id' => 'integer',
         'try_out_hour' => 'numeric',
         'tos_url' => 'nullable|url',
-        'currency' => '',
-        'currency_symbol' => '',
-        'ticket_must_wait_reply' => '',
         // subscribe
-        'plan_change_enable' => '',
         'reset_traffic_method' => 'in:0,1,2,3,4',
-        'surplus_enable' => '',
-        'new_order_event_id' => '',
-        'renew_order_event_id' => '',
-        'change_order_event_id' => '',
         'show_info_to_server_enable' => '',
         'show_protocol_to_server_enable' => '',
         'subscribe_path' => 'sometimes|required|string|max:64|regex:/\A[A-Za-z0-9_-]+\z/i',

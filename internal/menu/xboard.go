@@ -66,7 +66,7 @@ func (m *XboardMenu) enable() {
 	PrintInfo("示例: http://123.45.67.89:7001 或 https://panel.example.com")
 	PrintInfo("如果 Xboard-Plus 设置了自定义 API 路径前缀，无需在此填写")
 	apiHost := ReadInput("面板地址（必须带 http:// 或 https://，结尾不需要 /）")
-	if err := security.ValidateHTTPURL(apiHost); err != nil {
+	if err := security.ValidatePanelURL(apiHost, m.config.NodeHeartbeat != nil); err != nil {
 		PrintError(fmt.Sprintf("地址无效: %v", err))
 		return
 	}
@@ -180,7 +180,7 @@ func (m *XboardMenu) modifyConfig() {
 	PrintSuccess("  直接回车不修改")
 	apiHost := ReadInput("新面板地址（必须带 http:// 或 https://，结尾不需要 /）")
 	if apiHost != "" {
-		if err := security.ValidateHTTPURL(apiHost); err != nil {
+		if err := security.ValidatePanelURL(apiHost, m.config.NodeHeartbeat != nil); err != nil {
 			PrintError(fmt.Sprintf("地址无效: %v", err))
 			return
 		}

@@ -83,6 +83,11 @@ class Order extends Model
         self::TYPE_RESET_TRAFFIC => '流量重置',
     ];
 
+    public function canCancel(): bool
+    {
+        return $this->status === self::STATUS_PENDING && $this->payment_id === null;
+    }
+
     /**
      * 获取与订单关联的支付方式
      */

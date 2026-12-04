@@ -183,7 +183,7 @@ return [
             ],
             'business' => [
                 'connection' => 'redis',
-                'queue' => ['default', 'order_handle'],
+                'queue' => ['default'],
                 'balance' => 'simple',
                 'minProcesses' => 1,
                 'maxProcesses' => 3,
@@ -207,7 +207,6 @@ return [
                 'connection' => 'redis',
                 'queue' => [
                     'default',
-                    'order_handle',
                     'traffic_fetch',
                     'stat',
                     'send_email',

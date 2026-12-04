@@ -81,8 +81,8 @@ class AuthService
         }
 
         $user = $accessToken->tokenable;
-        return $user instanceof User && $user->allowsWebLogin() && !$user->must_change_password
-            && !in_array('password:change', $accessToken->abilities ?? [], true) ? $user : null;
+        return $user instanceof User && $user->allowsWebLogin() && !WebCredentials::requiresPasswordChange($user, $accessToken)
+            ? $user : null;
     }
 
     public static function decryptAuthData(string $authorization): ?array

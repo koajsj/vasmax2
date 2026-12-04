@@ -4,6 +4,7 @@ x-panel: &panel
     context: .
   image: vasmax2-panel:local
   restart: unless-stopped
+  stop_grace_period: 45s
   volumes:
     - ./.env:/www/.env:ro
     - panel-storage:/www/storage
@@ -34,6 +35,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    command: ["redis-server", "--appendonly", "${VASMAX_REDIS_APPENDONLY:-no}", "--appendfsync", "everysec"]
+    stop_grace_period: 45s
     volumes:
       - redis-data:/data
     networks: [backend]

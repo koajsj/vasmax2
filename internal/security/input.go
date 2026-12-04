@@ -190,6 +190,24 @@ func ValidateHTTPURL(rawURL string) error {
 	return validateURLWithSchemes(rawURL, map[string]bool{"http": true, "https": true})
 }
 
+// ValidatePanelURL validates a base URL before an API credential is attached.
+func ValidatePanelURL(rawURL string, signed bool) error {
+	if len(rawURL) > MaxURLLength {
+		return errors.New("panel URL exceeds the maximum length")
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.ForceQuery || parsed.RawQuery != "" || strings.Contains(rawURL, "#") {
+		return errors.New("panel URL must have a hostname and omit credentials, query, and fragment")
+	}
+	if parsed.Scheme != "https" && (signed || parsed.Scheme != "http") {
+		if signed {
+			return errors.New("signed node requires an HTTPS panel URL")
+		}
+		return errors.New("panel URL must use HTTP or HTTPS")
+	}
+	return nil
+}
+
 func validateURLWithSchemes(rawURL string, allowedSchemes map[string]bool) error {
 	if len(rawURL) == 0 {
 		return errors.New("url must not be empty")

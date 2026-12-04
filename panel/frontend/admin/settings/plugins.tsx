@@ -41,7 +41,7 @@ const pluginStates: Record<string, string> = {
     unavailable: "代码不可用",
     failed: "加载失败",
 };
-const pluginTypes: Record<string, string> = { payment: "支付", feature: "功能" };
+const pluginTypes: Record<string, string> = { feature: "功能" };
 
 function PluginEditor({
     request,

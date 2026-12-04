@@ -1,3 +1,7 @@
+a[data-vasmax-removed-link] {
+    display: none !important;
+}
+
 .vasmax-legacy-entry {
     position: fixed;
     z-index: 1000;

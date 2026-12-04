@@ -1,0 +1,68 @@
+name: vasmax2-panel
+services:
+  database:
+    image: mysql:8.4
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      MYSQL_DATABASE: xboard
+      MYSQL_USER: xboard
+      MYSQL_PASSWORD: ${DB_PASSWORD:?missing database password}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?missing database root password}
+    volumes:
+      - database:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 36
+    networks: [private]
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    stop_grace_period: 45s
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - redis:/data
+      - ${VASMAX_PANEL_CONFIG:?missing config path}/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 36
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?missing redis password}
+    networks: [private]
+  panel:
+    image: ${PANEL_IMAGE:?missing panel image}
+    restart: unless-stopped
+    stop_grace_period: 45s
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - ${VASMAX_PANEL_CONFIG:?missing config path}/panel.env
+    environment:
+      ENABLE_WEB: "true"
+      ENABLE_HORIZON: "true"
+      ENABLE_SCHEDULER: "true"
+      ENABLE_REDIS: "false"
+      ENABLE_WS_SERVER: "false"
+    depends_on:
+      database:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-7001}:7001"
+    volumes:
+      - ${VASMAX_PANEL_CONFIG:?missing config path}/panel.env:/www/.env:ro
+      - ${VASMAX_PANEL_STATE:?missing state path}/storage:/www/storage
+    networks: [private, egress]
+volumes:
+  database:
+  redis:
+networks:
+  private:
+    internal: true
+  egress:

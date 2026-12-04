@@ -20,9 +20,17 @@ React 管理中心接入套餐、订单、支付、插件、管理员委派角�
 
 ## 数据来源
 
+本地审计修订的源码范围、修复和待验收项见 [静态审计报告](AUDIT.md)。更新既有严格托管部署时，先升级面板并应用租约回执迁移，等待节点重新确认租约，再核对订阅和节点状态。
+
 托管 Xray 的 VLESS、VMess、Trojan 和托管 sing-box 的 Hysteria2、TUIC、AnyTLS、SOCKS、Naive 走受控代理路径。支持设备身份证明的协议由面板单独标记。注册设备、已观测在线设备与连接、未覆盖节点分开显示。连接计量记录代理转发写入端实际接受的字节。可确认归属目标的域名计入相应域名，其余归入 UNKNOWN。域名审计不读取 HTTPS 内容。 [流量控制协议](flowcore/README.md) · [面板流量台账](panel/docs/vasmax-flow-journal.md)
 
 ## 安装和维护
+
+源码部署入口为 `install.sh vps`，支持节点、面板和同机模式，从经核对的 Git 提交准备组件并保留回滚与恢复记录。使用 [Linux VPS 源码安装与维护](deploy/VPS.md) 查看私有仓库认证、HTTPS、备份和首次配置步骤。全项目静态记录见 [全项目审查](docs/FULL_PROJECT_REVIEW.md)。
+
+逐文件盘点、覆盖进度和实际执行的静态检查见 [审查覆盖报告](docs/AUDIT_COVERAGE.md)。独立节点升级后要重新生成已有运行配置和 Nginx 片段，再核对回环监听与订阅读取权限。严格托管节点使用签名账本。
+
+节点工件与项目提交、上游版本、工具链、FlowCore 协议及补丁摘要绑定。恢复点记录 MySQL 版本、已应用迁移和可用的 WAL 水位。正式使用前在隔离环境按 [VPS 运行验收手册](docs/VPS_ACCEPTANCE.md) 完成安装、升级和数据恢复演练。
 
 使用 [部署说明](deploy/README.md) 安装面板及 Linux 节点。面板从本地 `panel/` 上下文打包，PHP 与前端依赖分别锁定在 `composer.lock` 和 `package-lock.json`。Web 容器使用非 root 用户，数据库与 Redis 通过私网连接。节点继续由 systemd 管理。受控模式每个逻辑节点使用一个已锁定的核心。已有站点先升级面板再升级节点。启用严格模式前完成旧凭证和流量台账交接。生产账户、管理和订阅入口要求 HTTPS，并由面板信任明确配置的反代地址。
 

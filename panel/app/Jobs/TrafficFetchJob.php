@@ -8,6 +8,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\DB;
 
 class TrafficFetchJob implements ShouldQueue
 {
@@ -35,15 +36,17 @@ class TrafficFetchJob implements ShouldQueue
 
     public function handle(): void
     {
-        foreach ($this->data as $uid => $v) {
-            User::where('id', $uid)
-                ->incrementEach(
-                    [
-                        'u' => $v[0] * $this->server['rate'],
-                        'd' => $v[1] * $this->server['rate'],
-                    ],
-                    ['t' => time()]
+        $rate = $this->server['rate'];
+        $updatedAt = time();
+        DB::transaction(function () use ($rate, $updatedAt): void {
+            $traffic = $this->data;
+            ksort($traffic, SORT_NUMERIC);
+            foreach ($traffic as $uid => [$upload, $download]) {
+                User::where('id', $uid)->incrementEach(
+                    ['u' => $upload * $rate, 'd' => $download * $rate],
+                    ['t' => $updatedAt]
                 );
-        }
+            }
+        }, 3);
     }
 }

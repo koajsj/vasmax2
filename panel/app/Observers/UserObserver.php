@@ -17,7 +17,8 @@ class UserObserver
   {
     $affectsNode = $user->isDirty([
       'group_id', 'uuid', 'speed_limit', 'device_limit', 'banned', 'suspended_at', 'closed_at',
-      'expired_at', 'transfer_enable', 'u', 'd', 'plan_id',
+      'expired_at', 'transfer_enable', 'u', 'd', 'plan_id', 'allowed_protocols', 'allowed_node_ids',
+      'daily_quota_bytes', 'monthly_quota_bytes',
     ]);
     $oldGroupId = $user->isDirty('group_id') ? $user->getOriginal('group_id') : null;
 

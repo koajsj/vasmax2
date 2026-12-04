@@ -15,11 +15,9 @@ class NodeRegistry
 
     public static function add(int $nodeId, TcpConnection $conn): void
     {
-        // Close existing connection for this node (if reconnecting)
-        if (isset(self::$connections[$nodeId])) {
-            self::$connections[$nodeId]->close();
-        }
+        $previous = self::$connections[$nodeId] ?? null;
         self::$connections[$nodeId] = $conn;
+        $previous?->close();
     }
 
     public static function remove(int $nodeId): void

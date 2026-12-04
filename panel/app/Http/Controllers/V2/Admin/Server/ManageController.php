@@ -16,9 +16,11 @@ class ManageController extends Controller
 {
     public function getNodes(Request $request)
     {
-        $servers = ServerService::getAllServers()->map(function ($item) {
-            $item['groups'] = ServerGroup::whereIn('id', $item['group_ids'])->get(['name', 'id']);
-            $item['parent'] = $item->parent;
+        $nodes = ServerService::getAllServers()->load('parent');
+        $groups = ServerGroup::whereIntegerInRaw('id', $nodes->flatMap(fn (Server $node): array => $node->group_ids ?? [])->unique()->all())
+            ->get(['name', 'id'])->keyBy('id');
+        $servers = $nodes->map(function (Server $item) use ($groups): Server {
+            $item['groups'] = collect($item->group_ids ?? [])->unique()->map(fn ($id) => $groups->get($id))->filter()->values();
             return $item;
         });
         return $this->success($servers);
@@ -52,8 +54,10 @@ class ManageController extends Controller
     public function save(ServerSave $request)
     {
         $params = $request->validated();
-        if ($request->input('id')) {
-            $server = Server::find($request->input('id'));
+        $id = $params['id'] ?? null;
+        unset($params['id']);
+        if ($id !== null) {
+            $server = Server::find($id);
             if (!$server) {
                 return $this->fail([400202, '服务器不存在']);
             }
@@ -61,7 +65,7 @@ class ManageController extends Controller
                 $server->update($params);
                 return $this->success(true);
             } catch (\Exception $e) {
-                Log::error($e);
+                Log::error('Node configuration update failed', ['server_id' => $id, 'exception' => $e::class]);
                 return $this->fail([500, '保存失败']);
             }
         }
@@ -70,7 +74,7 @@ class ManageController extends Controller
             Server::create($params);
             return $this->success(true);
         } catch (\Exception $e) {
-            Log::error($e);
+            Log::error('Node configuration creation failed', ['exception' => $e::class]);
             return $this->fail([500, '创建失败']);
         }
 
@@ -119,13 +123,15 @@ class ManageController extends Controller
      */
     public function copy(Request $request)
     {
-        $server = Server::find($request->input('id'));
-        $server->show = 0;
-        $server->code = null;
+        $data = $request->validate(['id' => ['required', 'integer', 'min:1']]);
+        $server = Server::find($data['id']);
         if (!$server) {
             return $this->fail([400202, '服务器不存在']);
         }
-        Server::create($server->toArray());
+        $copy = $server->replicate(['vasmax_drained_at', 'vasmax_maintenance_operation', 'vasmax_maintenance_applied_at', 'vasmax_maintenance_error']);
+        $copy->show = false;
+        $copy->code = null;
+        $copy->saveOrFail();
         return $this->success(true);
     }
 }

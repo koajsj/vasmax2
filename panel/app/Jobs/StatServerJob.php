@@ -50,6 +50,11 @@ class StatServerJob implements ShouldQueue
         $recordAt = $this->recordType === 'm'
             ? strtotime(date('Y-m-01'))
             : strtotime(date('Y-m-d'));
+        $this->record($recordAt);
+    }
+
+    public function record(int $recordAt): void
+    {
 
         $u = $d = 0;
         foreach ($this->data as $traffic) {

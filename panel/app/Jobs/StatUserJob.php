@@ -10,7 +10,6 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 
 class StatUserJob implements ShouldQueue
 {
@@ -50,15 +49,16 @@ class StatUserJob implements ShouldQueue
         $recordAt = $this->recordType === 'm'
             ? strtotime(date('Y-m-01'))
             : strtotime(date('Y-m-d'));
+        $this->record($recordAt);
+    }
 
-        foreach ($this->data as $uid => $v) {
-            try {
+    public function record(int $recordAt): void
+    {
+        DB::transaction(function () use ($recordAt): void {
+            foreach ($this->data as $uid => $v) {
                 $this->processUserStat($uid, $v, $recordAt);
-            } catch (\Exception $e) {
-                Log::error('StatUserJob failed for user ' . $uid . ': ' . $e->getMessage());
-                throw $e;
             }
-        }
+        }, 3);
     }
 
     protected function processUserStat(int $uid, array $v, int $recordAt): void

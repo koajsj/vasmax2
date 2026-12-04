@@ -94,6 +94,9 @@ func (c *Client) flowApply(ctx context.Context, core, journal string, version in
 }
 
 func (c *Client) relayJournal(ctx context.Context, core string, engine *flowcontrol.Client, health flowcontrol.Health) (bool, error) {
+	if !health.JournalBoundAck {
+		return false, errors.New("flow core does not support journal-bound acknowledgements")
+	}
 	page, err := engine.Journal(ctx, 0)
 	if err != nil {
 		return false, err
@@ -128,66 +131,44 @@ func (c *Client) relayJournal(ctx context.Context, core string, engine *flowcont
 	if json.Unmarshal(data, &result) != nil || result.Data.JournalID != page.JournalID || result.Data.AckSequence != previous {
 		return false, errors.New("flow journal panel acknowledgement mismatch")
 	}
-	return len(page.Items) == 128, engine.Ack(ctx, previous)
+	current, err := engine.Health(ctx)
+	if err != nil || !current.JournalBoundAck || current.JournalID != page.JournalID {
+		return false, errors.New("flow journal changed before local acknowledgement")
+	}
+	return len(page.Items) == 128, engine.Ack(ctx, page.JournalID, previous)
+}
+
+// RunFlowJournal relays the durable ledger independently of short policy leases.
+func (c *Client) RunFlowJournal(ctx context.Context, logger *logrus.Logger, core string, engine *flowcontrol.Client) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		if health, err := engine.Health(ctx); err == nil {
+			for i := 0; i < 4 && ctx.Err() == nil; i++ {
+				more, err := c.relayJournal(ctx, core, engine, health)
+				if err != nil && ctx.Err() == nil {
+					logger.WithError(err).WithField("core", core).Warn("flow journal synchronization pending")
+				}
+				if err != nil || !more {
+					break
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func (c *Client) RunFlowCore(ctx context.Context, logger *logrus.Logger, core string, engine *flowcontrol.Client, gate *flowcontrol.Gate) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		health, err := engine.Health(ctx)
-		if err == nil {
-			// Reserved but unreported bytes remain charged against the
-			// panel's grant budget. A bounded relay round does not prevent a
-			// fresh revocation or renewal of that already reserved grant.
-			for i := 0; i < 4; i++ {
-				more, relayErr := c.relayJournal(ctx, core, engine, health)
-				if relayErr != nil {
-					if ctx.Err() == nil {
-						logger.WithError(relayErr).WithField("core", core).Warn("flow journal synchronization pending")
-					}
-					break
-				}
-				if !more {
-					break
-				}
-			}
-		}
-		if err == nil {
-			var raw []byte
-			var state flowState
-			raw, state, err = c.flowPolicy(ctx, core, health.JournalID)
-			if err == nil {
-				var version, pending int64
-				version, pending, err = engine.Apply(ctx, raw)
-				if err == nil && version != state.Version {
-					err = errors.New("flow core applied unexpected policy")
-				}
-				status := "applied"
-				if err != nil {
-					status = "failed"
-				}
-				if reportErr := c.flowApply(ctx, core, health.JournalID, state.Version, status, pending); err == nil {
-					err = reportErr
-				}
-				if err == nil {
-					identities := make([]flowcontrol.Identity, 0)
-					for _, account := range state.Accounts {
-						if account.GrantBytes == 0 {
-							continue
-						}
-						identities = append(identities, flowcontrol.Identity{UserID: account.UserID, CredentialTag: account.CredentialTag})
-						for _, device := range account.Devices {
-							identities = append(identities, flowcontrol.Identity{UserID: account.UserID, DeviceID: device.DeviceID, CredentialTag: device.CredentialTag})
-						}
-					}
-					gate.Applied(core, state.ExpiresAt, identities, pending)
-				}
-				if pending > 0 {
-					logger.WithField("core", core).Debug("flow policy is closing revoked sessions")
-				}
-			}
-		}
+		pollCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		err := c.refreshFlowPolicy(pollCtx, logger, core, engine, gate)
+		cancel()
 		if err != nil && ctx.Err() == nil {
 			gate.Invalidate(core)
 			logger.WithError(err).WithField("core", core).Warn("flow core synchronization pending")
@@ -198,6 +179,52 @@ func (c *Client) RunFlowCore(ctx context.Context, logger *logrus.Logger, core st
 		case <-ticker.C:
 		}
 	}
+}
+
+func (c *Client) refreshFlowPolicy(ctx context.Context, logger *logrus.Logger, core string, engine *flowcontrol.Client, gate *flowcontrol.Gate) error {
+	health, err := engine.Health(ctx)
+	if err != nil {
+		return err
+	}
+	raw, state, err := c.flowPolicy(ctx, core, health.JournalID)
+	if err != nil {
+		return err
+	}
+	// While the core is replacing its policy, a desired-state ACK cannot use
+	// the previous policy's cached closure result.
+	gate.Invalidate(core)
+	version, pending, err := engine.Apply(ctx, raw)
+	if err == nil && version != state.Version {
+		err = errors.New("flow core applied unexpected policy")
+	}
+	var current flowcontrol.Health
+	if err == nil {
+		current, err = engine.Health(ctx)
+		if err == nil && (current.PeerPID != health.PeerPID || current.JournalID != health.JournalID || current.PolicyVersion != version) {
+			err = errors.New("flow core changed before policy acknowledgement")
+		}
+	}
+	if err != nil {
+		return errors.Join(err, c.flowApply(ctx, core, health.JournalID, state.Version, "failed", 0))
+	}
+	if err := c.flowApply(ctx, core, current.JournalID, state.Version, "applied", pending); err != nil {
+		return err
+	}
+	identities := make([]flowcontrol.Identity, 0)
+	for _, account := range state.Accounts {
+		if account.GrantBytes == 0 {
+			continue
+		}
+		identities = append(identities, flowcontrol.Identity{UserID: account.UserID, CredentialTag: account.CredentialTag})
+		for _, device := range account.Devices {
+			identities = append(identities, flowcontrol.Identity{UserID: account.UserID, DeviceID: device.DeviceID, CredentialTag: device.CredentialTag})
+		}
+	}
+	gate.Applied(core, current, state.ExpiresAt, identities, pending)
+	if pending > 0 {
+		logger.WithField("core", core).Debug("flow policy is closing revoked sessions")
+	}
+	return nil
 }
 
 // RunFlowConnections aggregates all selected cores in one panel inventory.

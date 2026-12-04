@@ -33,7 +33,6 @@ import (
 type Loop struct {
 	apiClient          *api.Client
 	userManager        *user.Manager
-	trafficCounter     *traffic.Counter
 	aliveTracker       *alive.Tracker
 	coreManager        *core.Manager
 	registry           *protocol.Registry
@@ -59,7 +58,6 @@ type Loop struct {
 func NewLoop(
 	apiClient *api.Client,
 	userMgr *user.Manager,
-	trafficCtr *traffic.Counter,
 	aliveTrk *alive.Tracker,
 	coreMgr *core.Manager,
 	reg *protocol.Registry,
@@ -69,18 +67,17 @@ func NewLoop(
 	auditLog *audit.Logger,
 ) *Loop {
 	loop := &Loop{
-		apiClient:      apiClient,
-		userManager:    userMgr,
-		trafficCounter: trafficCtr,
-		aliveTracker:   aliveTrk,
-		coreManager:    coreMgr,
-		registry:       reg,
-		config:         cfg,
-		nodeConfig:     nodeCfg,
-		logger:         logger,
-		auditLog:       auditLog,
-		xrayStats:      traffic.NewXrayStatsCollector("", ""),
-		singboxStats:   traffic.NewXrayStatsCollector(protocol.SingBoxStatsAPIAddr, ""),
+		apiClient:    apiClient,
+		userManager:  userMgr,
+		aliveTracker: aliveTrk,
+		coreManager:  coreMgr,
+		registry:     reg,
+		config:       cfg,
+		nodeConfig:   nodeCfg,
+		logger:       logger,
+		auditLog:     auditLog,
+		xrayStats:    traffic.NewXrayStatsCollector("", ""),
+		singboxStats: traffic.NewXrayStatsCollector(protocol.SingBoxStatsAPIAddr, ""),
 	}
 	if cfg.NodeHeartbeat != nil {
 		loop.desiredClient, loop.desiredInitErr = nodeheartbeat.New(cfg.APIHost, cfg.APIPrefix, cfg.NodeHeartbeat.KeyID, cfg.NodeHeartbeat.SecretFile)
@@ -90,7 +87,7 @@ func NewLoop(
 
 func (l *Loop) SetFlowGate(gate *flowcontrol.Gate) { l.flowGate = gate }
 
-// SetTrafficReporter switches this loop to persisted, signed traffic batches.
+// SetTrafficReporter sets the durable reporting path for Stats API samples.
 func (l *Loop) SetTrafficReporter(reporter *traffic.Reporter) {
 	l.trafficReporter = reporter
 }
@@ -258,6 +255,9 @@ func (l *Loop) Start(ctx context.Context, pullInterval, pushInterval time.Durati
 	}
 
 	// 启动时立即执行一次同步，不等待第一个 tick
+	if ctx.Err() != nil {
+		return
+	}
 	if err := l.pullUsers(ctx); err != nil {
 		l.logger.WithError(err).Error("初始拉取用户失败")
 	}
@@ -376,19 +376,7 @@ func (l *Loop) pullUsers(ctx context.Context) (applyErr error) {
 		l.logger.WithField("reason", l.configDirtyWhy).Info("节点配置已变化，强制重建核心配置")
 	}
 
-	// 先确认配置可完整生成，再切换内存用户表；避免配置生成失败时内存状态
-	// 与当前运行核心不一致。
-	if err := l.regenerateConfigs(users); err != nil {
-		l.logger.WithError(err).Error("重新生成协议配置失败，跳过核心重载以保留当前运行配置")
-		return err
-	}
-
-	// Capture counters before restart clears the existing core session.
-	if err := l.collectCoreTraffic(); err != nil {
-		return fmt.Errorf("capture traffic before core restart: %w", err)
-	}
-	if err := l.reloadCores(); err != nil {
-		l.logger.WithError(err).Error("重载核心失败")
+	if err := l.applyManagedUsers(ctx, users); err != nil {
 		l.MarkConfigDirty("previous core reload failed")
 		return err
 	}
@@ -458,8 +446,29 @@ func (l *Loop) shouldDeferEmptyUsers(existing []*user.UserEntry, next []api.User
 	return false
 }
 
-// regenerateConfigs 根据当前用户列表重新生成所有协议配置文件
-func (l *Loop) regenerateConfigs(users []api.User) error {
+func (l *Loop) applyManagedUsers(ctx context.Context, users []api.User) error {
+	writes, err := l.generateConfigWrites(users)
+	if err != nil {
+		return fmt.Errorf("generate managed config: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := l.collectCoreTraffic(); err != nil {
+		return fmt.Errorf("capture traffic before core restart: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	rollback, err := applyConfigWrites(writes, l.coreManager.RuntimeConfigPaths())
+	if err != nil {
+		return err
+	}
+	return l.coreManager.RestartManaged(rollback)
+}
+
+// generateConfigWrites prepares all protocol configuration changes before writing any of them.
+func (l *Loop) generateConfigWrites(users []api.User) ([]configWrite, error) {
 	apiUsers := make([]*api.User, len(users))
 	for i := range users {
 		apiUsers[i] = &users[i]
@@ -591,15 +600,16 @@ func (l *Loop) regenerateConfigs(users []api.User) error {
 	}
 
 	if hasSingbox {
-		data, err := protocol.GenerateSingBoxStatsAPIConfigData(apiUsers)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("sing-box stats config: %w", err))
+		statsPath := protocol.SingBoxStatsConfigPath(l.config.Paths.SingBoxConf)
+		if l.config.NodeHeartbeat != nil && l.config.NodeHeartbeat.FlowControl {
+			writes = append(writes, configWrite{path: statsPath, remove: true})
 		} else {
-			writes = append(writes, configWrite{
-				path: protocol.SingBoxStatsConfigPath(l.config.Paths.SingBoxConf),
-				data: data,
-				perm: 0644,
-			})
+			data, err := protocol.GenerateSingBoxStatsAPIConfigData(apiUsers)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("sing-box stats config: %w", err))
+			} else {
+				writes = append(writes, configWrite{path: statsPath, data: data, perm: 0644})
+			}
 		}
 		if l.nodeConfig != nil {
 			routeData, err := routePkg.BuildSingBoxPanelRoute(l.nodeConfig.Routes)
@@ -616,14 +626,9 @@ func (l *Loop) regenerateConfigs(users []api.User) error {
 	}
 
 	if len(errs) > 0 {
-		return errors.Join(errs...)
+		return nil, errors.Join(errs...)
 	}
-
-	if err := applyConfigWrites(writes); err != nil {
-		return err
-	}
-
-	return nil
+	return writes, nil
 }
 
 func managedUsersEqual(existing []*user.UserEntry, next []api.User) bool {
@@ -714,9 +719,10 @@ func apiUsersFromEntries(entries []*user.UserEntry) []api.User {
 }
 
 type configWrite struct {
-	path string
-	data []byte
-	perm os.FileMode
+	path   string
+	data   []byte
+	perm   os.FileMode
+	remove bool
 }
 
 type configWriteBackup struct {
@@ -726,50 +732,63 @@ type configWriteBackup struct {
 	perm   os.FileMode
 }
 
-func applyConfigWrites(writes []configWrite) error {
-	backups := make(map[string]configWriteBackup, len(writes))
+func applyConfigWrites(writes []configWrite, additionalPaths []string) (func() error, error) {
+	paths := make([]string, 0, len(writes)+len(additionalPaths))
+	seen := make(map[string]bool, cap(paths))
 	for _, write := range writes {
-		if write.path == "" {
-			return fmt.Errorf("config write path must not be empty")
+		if write.path == "" || seen[write.path] {
+			return nil, fmt.Errorf("missing or duplicate config write target: %q", write.path)
 		}
-		if _, exists := backups[write.path]; exists {
-			return fmt.Errorf("duplicate config write target: %s", write.path)
+		paths = append(paths, write.path)
+		seen[write.path] = true
+	}
+	for _, path := range additionalPaths {
+		if !seen[path] {
+			paths = append(paths, path)
+			seen[path] = true
 		}
+	}
 
-		backup := configWriteBackup{path: write.path}
-		info, err := os.Stat(write.path)
+	backups := make(map[string]configWriteBackup, len(paths))
+	for _, path := range paths {
+		backup := configWriteBackup{path: path}
+		info, err := os.Lstat(path)
 		switch {
 		case err == nil:
-			if info.IsDir() {
-				return fmt.Errorf("config write target is a directory: %s", write.path)
+			if !info.Mode().IsRegular() {
+				return nil, fmt.Errorf("config target is not a regular file: %s", path)
 			}
-			data, readErr := os.ReadFile(write.path)
+			data, readErr := os.ReadFile(path)
 			if readErr != nil {
-				return fmt.Errorf("backup config %s: %w", write.path, readErr)
+				return nil, fmt.Errorf("backup config %s: %w", path, readErr)
 			}
 			backup.exists = true
 			backup.data = data
 			backup.perm = info.Mode().Perm()
 		case errors.Is(err, os.ErrNotExist):
-			backup.exists = false
-			backup.perm = write.perm
 		default:
-			return fmt.Errorf("stat config %s: %w", write.path, err)
+			return nil, fmt.Errorf("stat config %s: %w", path, err)
 		}
-
-		backups[write.path] = backup
+		backups[path] = backup
 	}
 
-	applied := make([]string, 0, len(writes))
-	for _, write := range writes {
-		if err := security.AtomicWrite(write.path, write.data, write.perm); err != nil {
-			rollbackErr := rollbackConfigWrites(applied, backups)
-			return errors.Join(fmt.Errorf("write config %s: %w", write.path, err), rollbackErr)
+	for i, write := range writes {
+		var err error
+		if write.remove {
+			err = os.Remove(write.path)
+			if errors.Is(err, os.ErrNotExist) {
+				err = nil
+			}
+		} else {
+			err = security.AtomicWrite(write.path, write.data, write.perm)
 		}
-		applied = append(applied, write.path)
+		if err != nil {
+			rollbackErr := rollbackConfigWrites(paths[:i], backups)
+			return nil, errors.Join(fmt.Errorf("update config %s: %w", write.path, err), rollbackErr)
+		}
 	}
 
-	return nil
+	return func() error { return rollbackConfigWrites(paths, backups) }, nil
 }
 
 func rollbackConfigWrites(paths []string, backups map[string]configWriteBackup) error {
@@ -777,11 +796,7 @@ func rollbackConfigWrites(paths []string, backups map[string]configWriteBackup) 
 	for i := len(paths) - 1; i >= 0; i-- {
 		backup := backups[paths[i]]
 		if backup.exists {
-			perm := backup.perm
-			if perm == 0 {
-				perm = 0644
-			}
-			if err := security.AtomicWrite(backup.path, backup.data, perm); err != nil {
+			if err := security.AtomicWrite(backup.path, backup.data, backup.perm); err != nil {
 				errs = append(errs, fmt.Errorf("restore %s: %w", backup.path, err))
 			}
 			continue
@@ -829,53 +844,7 @@ func isRealityProtocol(protoName string) bool {
 		protoName == "vless_reality_xhttp"
 }
 
-// reloadCores applies validated files by restarting each configured core's systemd unit.
-func (l *Loop) reloadCores() error {
-	hasXray := false
-	hasSingbox := false
-	for _, protoName := range l.config.Protocols {
-		if p, ok := l.registry.Get(protoName); ok {
-			switch p.CoreType() {
-			case "xray":
-				hasXray = true
-			case "singbox":
-				hasSingbox = true
-			}
-		}
-	}
-
-	var errs []error
-
-	if err := l.coreManager.EnsureRuntimeBaseConfigs(); err != nil {
-		l.logger.WithError(err).Warn("基础运行配置生成失败，跳过核心重载")
-		return fmt.Errorf("ensure runtime base configs: %w", err)
-	}
-
-	if hasXray {
-		if err := l.coreManager.RestartXray(); err != nil {
-			l.logger.WithError(err).Warn("Xray 重启失败")
-			errs = append(errs, fmt.Errorf("xray restart: %w", err))
-		} else {
-
-			l.logger.Info("Xray 重启成功")
-		}
-	}
-
-	if hasSingbox {
-		if err := l.coreManager.RestartSingBox(); err != nil {
-			l.logger.WithError(err).Warn("sing-box 重启失败")
-			errs = append(errs, fmt.Errorf("sing-box restart: %w", err))
-		} else {
-
-			l.logger.Info("sing-box 重启成功")
-		}
-	}
-
-	return errors.Join(errs...)
-}
-
-// collectCoreTraffic 从可用核心的 Stats API 采集流量并累加到 trafficCounter。
-// Stats API 不暴露真实客户端 IP，这里只能以占位 IP 标记用户在线。
+// collectCoreTraffic reads cumulative counters and persists their delta with the next batch.
 func (l *Loop) collectCoreTraffic() error {
 	if l.config.NodeHeartbeat != nil && l.config.NodeHeartbeat.FlowControl {
 		return nil
@@ -895,43 +864,35 @@ func (l *Loop) collectCoreTraffic() error {
 
 	var errs []error
 	collect := func(coreName string, collector *traffic.XrayStatsCollector) {
-		var stats map[string][2]int64
-		var err error
-		var epoch string
-		if l.trafficReporter != nil {
-			var statusErr error
-			epoch, statusErr = l.coreManager.TrafficEpoch(coreName)
-			if statusErr != nil {
-				errs = append(errs, statusErr)
-				return
-			}
-			if epoch == "" {
-				l.logger.WithField("core", coreName).Warn("核心未运行，最后采样之后的流量无法确认")
-				return
-			}
-			stats, err = collector.CollectCumulative()
-		} else {
-			stats, err = collector.Collect()
-		}
+		epoch, err := l.coreManager.TrafficEpoch(coreName)
 		if err != nil {
-			l.logger.WithError(err).WithField("core", coreName).Warn("采集核心流量失败")
-			if l.trafficReporter != nil {
-				errs = append(errs, err)
-			}
+			errs = append(errs, err)
 			return
 		}
-		if l.trafficReporter != nil {
-			after, epochErr := l.coreManager.TrafficEpoch(coreName)
-			if epochErr != nil || after != epoch {
-				errs = append(errs, fmt.Errorf("%s changed while capturing traffic", coreName))
-				return
+		if epoch == "" {
+			l.logger.WithField("core", coreName).Warn("核心未运行，最后采样之后的流量无法确认")
+			return
+		}
+		stats, err := collector.CollectCumulative()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s statistics: %w", coreName, err))
+			return
+		}
+		after, err := l.coreManager.TrafficEpoch(coreName)
+		if err != nil || after != epoch {
+			errs = append(errs, fmt.Errorf("%s changed while capturing traffic", coreName))
+			return
+		}
+		activeUsers, err := l.trafficReporter.Capture(coreName, epoch, stats)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s traffic ledger: %w", coreName, err))
+			return
+		}
+		if l.config.NodeHeartbeat == nil || !l.config.NodeHeartbeat.SignedTraffic {
+			// Preserve the UniProxy activity estimate. The Stats API supplies no peer IP or connection count.
+			for _, uid := range activeUsers {
+				l.aliveTracker.Track(uid, "127.0.0.1")
 			}
-			if err = l.trafficReporter.Capture(coreName, epoch, stats); err != nil {
-				l.logger.WithError(err).WithField("core", coreName).Warn("持久化核心流量失败")
-				errs = append(errs, err)
-			}
-		} else {
-			l.addStatsTraffic(stats)
 		}
 	}
 	if hasXray {
@@ -944,56 +905,22 @@ func (l *Loop) collectCoreTraffic() error {
 	return errors.Join(errs...)
 }
 
-func (l *Loop) addStatsTraffic(stats map[string][2]int64) {
-	for email, trafficData := range stats {
-		uid, ok := managedUserIDFromStatsName(email)
-		if !ok {
-			continue
-		}
-		if trafficData[0] > 0 || trafficData[1] > 0 {
-			l.trafficCounter.Add(uid, trafficData[0], trafficData[1])
-			// 有流量即视为在线，使用占位 IP 标记
-			// xboard alive 接口主要关心在线用户数量
-			l.aliveTracker.Track(uid, "127.0.0.1")
-		}
-	}
-}
-
-func managedUserIDFromStatsName(name string) (int, bool) {
-	if !strings.HasPrefix(name, "user_") {
-		return 0, false
-	}
-	rest := strings.TrimPrefix(name, "user_")
-	var uid int
-	if _, err := fmt.Sscanf(rest, "%d", &uid); err != nil || uid <= 0 {
-		return 0, false
-	}
-	return uid, true
-}
-
 // pushData 上报流量、在线用户、节点状态
 func (l *Loop) pushData(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// 初始化静态信息（仅首次生效，内部使用 sync.Once）
 	sysinfo.InitStaticInfo()
 
-	// 0. 从核心 Stats API 采集流量并累加到 trafficCounter
+	// Persist the sample before the batch is eligible for upload.
 	if err := l.collectCoreTraffic(); err != nil {
 		l.logger.WithError(err).Warn("流量采集不完整")
 	}
 
-	// 签名链路和旧链路互斥，旧节点仍保留原有上报行为。
-	if l.trafficReporter != nil {
-		if err := l.trafficReporter.Flush(ctx); err != nil {
-			l.logger.WithError(err).Warn("签名流量上报失败，已保留待发送批次")
-		}
-	} else if l.config.NodeHeartbeat == nil || !l.config.NodeHeartbeat.FlowControl {
-		snapshot := l.trafficCounter.Snapshot()
-		if len(snapshot) > 0 {
-			if err := l.apiClient.PushTraffic(ctx, snapshot); err != nil {
-				l.trafficCounter.Merge(snapshot)
-				l.logger.WithError(err).Warn("流量上报失败，已回滚")
-			}
-		}
+	// Only one reporting mode writes traffic for this node.
+	if err := l.FlushTraffic(ctx); err != nil {
+		l.logger.WithError(err).Warn("流量上报失败，已保留待发送数据")
 	}
 
 	// 2. 在线用户上报
@@ -1017,6 +944,14 @@ func (l *Loop) pushData(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// FlushTraffic sends previously captured traffic without reading or resetting core counters.
+func (l *Loop) FlushTraffic(ctx context.Context) error {
+	if l.trafficReporter == nil {
+		return nil // FlowControl reports directly from the core journal.
+	}
+	return l.trafficReporter.Flush(ctx)
 }
 
 // userCache 用户缓存结构

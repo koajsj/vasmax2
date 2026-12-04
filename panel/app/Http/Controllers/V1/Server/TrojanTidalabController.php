@@ -2,9 +2,7 @@
 
 namespace App\Http\Controllers\V1\Server;
 
-use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
-use App\Models\ServerTrojan;
 use App\Services\ServerService;
 use App\Services\UserService;
 use App\Utils\CacheKey;
@@ -54,15 +52,10 @@ class TrojanTidalabController extends Controller
         if ($server->type !== 'trojan') {
             return $this->fail([400, '节点不存在']);
         }
-        $data = json_decode(request()->getContent(), true);
-        Cache::put(CacheKey::get('SERVER_TROJAN_ONLINE_USER', $server->id), count($data), 3600);
+        $data = json_decode($request->getContent(), true);
+        $accepted = app(UserService::class)->trafficFetchRows($server, 'trojan', $data);
+        Cache::put(CacheKey::get('SERVER_TROJAN_ONLINE_USER', $server->id), $accepted, 3600);
         Cache::put(CacheKey::get('SERVER_TROJAN_LAST_PUSH_AT', $server->id), time(), 3600);
-        $userService = new UserService();
-        $formatData = [];
-        foreach ($data as $item) {
-            $formatData[$item['user_id']] = [$item['u'], $item['d']];
-        }
-        $userService->trafficFetch($server, 'trojan', $formatData);
 
         return response([
             'ret' => 1,

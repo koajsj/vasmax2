@@ -2,12 +2,14 @@ package subscription
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"vasmax/internal/security"
@@ -19,10 +21,8 @@ type RemoteSubscription struct {
 	Alias string // 节点别名后缀
 }
 
-const (
-	// RemoteSubFilePath 远程订阅 URL 列表持久化路径
-	RemoteSubFilePath = "subscribe_remote/remoteSubscribeUrl"
-)
+const remoteSubscriptionFile = "subscribe_remote/remoteSubscribeUrl"
+const privateSubscriptionBase = "/etc/vasmax"
 
 // ParseRemoteSubscription 解析远程订阅输入（格式：URL:别名）
 // URL 必须以 http:// 或 https:// 开头，别名不能为空
@@ -37,7 +37,7 @@ func ParseRemoteSubscription(input string) (*RemoteSubscription, error) {
 	rawURL := strings.TrimSpace(input[:lastColon])
 	alias := strings.TrimSpace(input[lastColon+1:])
 
-	if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
+	if err := security.ValidateHTTPURL(rawURL); err != nil {
 		return nil, fmt.Errorf("URL 必须以 http:// 或 https:// 开头")
 	}
 	if alias == "" {
@@ -48,18 +48,28 @@ func ParseRemoteSubscription(input string) (*RemoteSubscription, error) {
 
 // FetchRemote 获取远程订阅内容（直接请求完整 URL）
 func FetchRemote(sub *RemoteSubscription) ([]byte, error) {
-	client := &http.Client{Timeout: 15 * time.Second}
+	const maxRemoteSubscription = 4 << 20
+	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(next *http.Request, previous []*http.Request) error {
+		if len(previous) >= 5 || (next.URL.Scheme != "https" && next.URL.Scheme != previous[len(previous)-1].URL.Scheme) || next.URL.User != nil {
+			return http.ErrUseLastResponse
+		}
+		next.Header.Del("Referer")
+		return nil
+	}}
 	resp, err := client.Get(sub.URL)
 	if err != nil {
-		return nil, fmt.Errorf("请求远程订阅失败 %s: %w", sub.URL, err)
+		return nil, errors.New("请求远程订阅失败")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("远程订阅返回状态码 %d: %s", resp.StatusCode, sub.URL)
+		return nil, fmt.Errorf("远程订阅返回状态码 %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxRemoteSubscription+1))
 	if err != nil {
-		return nil, fmt.Errorf("读取远程订阅内容失败: %w", err)
+		return nil, errors.New("读取远程订阅内容失败")
+	}
+	if len(data) > maxRemoteSubscription {
+		return nil, errors.New("远程订阅超出大小限制")
 	}
 	return data, nil
 }
@@ -106,9 +116,17 @@ func MergeRemote(local []byte, remotes [][]byte, aliases []string) ([]byte, erro
 }
 
 // LoadRemoteSubscriptions 从文件加载远程订阅列表
-func LoadRemoteSubscriptions(baseDir string) ([]RemoteSubscription, error) {
-	path := filepath.Join(baseDir, RemoteSubFilePath)
-	data, err := os.ReadFile(path)
+func LoadRemoteSubscriptions(subscribeDir string) ([]RemoteSubscription, error) {
+	path := filepath.Join(privateSubscriptionBase, remoteSubscriptionFile)
+	data, err := readRemoteSubscriptions(path)
+	if os.IsNotExist(err) {
+		// Older versions derived storage from the exporter path, including
+		// its trailing slash. Reads keep that compatibility until saved.
+		previous := filepath.Join(filepath.Dir(subscribeDir), remoteSubscriptionFile)
+		if previous != path {
+			data, err = readRemoteSubscriptions(previous)
+		}
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -131,10 +149,35 @@ func LoadRemoteSubscriptions(baseDir string) ([]RemoteSubscription, error) {
 	return subs, nil
 }
 
+func readRemoteSubscriptions(path string) ([]byte, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(owner.Uid) != os.Geteuid() || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("远程订阅文件须由当前用户独占")
+	}
+	const maxBytes = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxBytes {
+		return nil, errors.New("远程订阅配置超出大小限制")
+	}
+	return data, nil
+}
+
 // SaveRemoteSubscriptions 保存远程订阅列表到文件
-func SaveRemoteSubscriptions(baseDir string, subs []RemoteSubscription) error {
-	path := filepath.Join(baseDir, RemoteSubFilePath)
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+func SaveRemoteSubscriptions(subs []RemoteSubscription) error {
+	path := filepath.Join(privateSubscriptionBase, remoteSubscriptionFile)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
 	var lines []string

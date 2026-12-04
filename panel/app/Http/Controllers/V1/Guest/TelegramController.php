@@ -24,11 +24,17 @@ class TelegramController extends Controller
 
     public function webhook(Request $request): void
     {
-        $expectedToken = md5(admin_setting('telegram_bot_token'));
-        if ($request->input('access_token') !== $expectedToken) {
+        $botToken = (string) admin_setting('telegram_bot_token', '');
+        abort_if($botToken === '' || (app()->environment('production') && !$request->isSecure()), 403);
+        $header = $request->headers->all('X-Telegram-Bot-Api-Secret-Token');
+        $legacyToken = $request->query('access_token');
+        $authenticated = count($header) === 1 && hash_equals(TelegramService::webhookSecret($botToken), $header[0]);
+        if (!$authenticated && ($header !== [] || admin_setting('telegram_webhook_header_auth', false)
+            || !is_string($legacyToken) || !hash_equals(md5($botToken), $legacyToken))) {
             throw new ApiException('access_token is error', 401);
         }
 
+        abort_if(strlen($request->getContent()) > 262144, 413);
         $data = $request->json()->all();
 
         $this->formatMessage($data);
@@ -51,7 +57,7 @@ class TelegramController extends Controller
             HookManager::call('telegram.message.after', [$msg]);
         } catch (\Exception $e) {
             HookManager::call('telegram.message.error', [$msg, $e]);
-            $this->telegramService->sendMessage($msg->chat_id, $e->getMessage());
+            $this->telegramService->sendMessage($msg->chat_id, '暂时无法处理此请求，请稍后再试。');
         }
     }
 

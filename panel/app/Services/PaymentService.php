@@ -47,41 +47,12 @@ class PaymentService
 
     public function notify(array $params): mixed
     {
-        // Disabled channels cannot start checkouts. Existing orders may still settle.
-        return $this->payment->notify($params);
+        throw new ApiException('此站点不处理支付回调。', 410);
     }
 
     public function pay($order)
     {
-        if (!($this->config['enable'] ?? false)) {
-            throw new ApiException('Payment method is not available', 409);
-        }
-        $notifyUrl = self::callbackUrl($this->method, $this->config['uuid'], $this->config['notify_domain']);
-        $baseUrl = rtrim((string) admin_setting('app_url', config('app.url')), '/');
-        if (!self::isHttpOrigin($baseUrl, allowPath: true)) {
-            throw new ApiException('Payment return URL is not configured safely', 422);
-        }
-
-        $result = $this->payment->pay([
-            'notify_url' => $notifyUrl,
-            'return_url' => $baseUrl . '/#/order/' . rawurlencode($order['trade_no']),
-            'trade_no' => $order['trade_no'],
-            'total_amount' => $order['total_amount'],
-            'user_id' => $order['user_id'],
-            'stripe_token' => $order['stripe_token']
-        ]);
-        if (($result['type'] ?? null) === 1 && (!is_string($result['data'] ?? null)
-            || !$this->isSafeRedirect($result['data']))) {
-            throw new ApiException('Payment redirect URL was invalid', 503);
-        }
-        return $result;
-    }
-
-    private function isSafeRedirect(string $url): bool
-    {
-        $parts = parse_url($url);
-        return $parts && isset($parts['host']) && !isset($parts['user']) && !isset($parts['pass'])
-            && in_array(strtolower($parts['scheme'] ?? ''), app()->environment('production') ? ['https'] : ['http', 'https'], true);
+        throw new ApiException('此站点不提供付款。', 410);
     }
 
     public static function minorUnits(mixed $amount): ?int

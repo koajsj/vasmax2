@@ -18,6 +18,11 @@ func GenerateInboundMessages(p Protocol, params *InboundParams) ([]json.RawMessa
 	if params == nil {
 		return nil, fmt.Errorf("inbound params are nil")
 	}
+	// An empty SOCKS user list enables anonymous access; Naive rejects it.
+	// Write an empty inbound list so the previous listener is removed on reload.
+	if len(params.Users) == 0 && (p.Name() == "socks5" || p.Name() == "naive") {
+		return []json.RawMessage{}, nil
+	}
 	if p.Name() != "vless_reality_vision" || params.Reality == nil || len(params.Reality.Targets) == 0 {
 		raw, err := p.GenerateInbound(params)
 		if err != nil {

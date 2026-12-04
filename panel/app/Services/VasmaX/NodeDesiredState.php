@@ -9,23 +9,26 @@ use App\Services\ServerService;
 
 final class NodeDesiredState
 {
-    public function snapshot(int $serverId, bool $managedFlow, bool $confirm = false): array
+    public function snapshot(int $serverId, bool $managedFlow, int $now, bool $confirm = false): array
     {
         $server = Server::query()->lockForUpdate()->findOrFail($serverId);
         if (config('vasmax.require_flow_core')) {
             abort_unless($managedFlow && FlowPolicy::requiredCore($server) !== null, 409, 'A managed flow core is required');
-            abort_if($confirm && !FlowPolicy::hasCurrentReceipt($server, time()), 409, 'A current flow policy receipt is required');
+        }
+        if ($managedFlow && $confirm) {
+            abort_unless(FlowPolicy::hasCurrentReceipt($server, $now), 409, 'A current flow policy receipt is required');
         }
         $available = ServerService::getAvailableUsers($server, signedFlow: $managedFlow)->sortBy('id')->values();
-        $accounts = User::query()->with('plan:id,archived_at,allowed_protocols,allowed_node_ids')->whereIn('id', $available->pluck('id'))->get()->keyBy('id');
+        $accounts = User::query()->with('plan:id,archived_at,allowed_protocols,allowed_node_ids')
+            ->whereIntegerInRaw('id', $available->pluck('id')->all())->get()->keyBy('id');
+        $exhausted = app(TrafficLedger::class)->exhaustedAccounts($accounts, $now);
         $users = [];
         foreach ($available as $row) {
             $account = $accounts->get($row->id);
             if (!$account || $account->proxyAccessBlocked() || !AccountPolicy::permits($account, $server)) {
                 continue;
             }
-            if (($account->daily_quota_bytes !== null || $account->monthly_quota_bytes !== null)
-                && !app(TrafficLedger::class)->allows($account)) {
+            if (isset($exhausted[$row->id])) {
                 continue;
             }
             $users[] = ['id' => (int) $row->id, 'uuid' => $row->uuid,
@@ -33,7 +36,7 @@ final class NodeDesiredState
         }
         $allowed = AccountPolicy::supportsDevice(AccountPolicy::protocol($server)) ? array_column($users, 'id') : [];
         $devices = [];
-        foreach (VasmaXDevice::query()->whereIn('user_id', $allowed)->whereNull('deleted_at')
+        foreach (VasmaXDevice::query()->whereIntegerInRaw('user_id', $allowed)->whereNull('deleted_at')
             ->whereNull('revoked_at')->orderBy('id')->get() as $device) {
             if ($device->credential_uuid !== null) {
                 $devices[] = ['device_id' => $device->id, 'user_id' => $device->user_id,

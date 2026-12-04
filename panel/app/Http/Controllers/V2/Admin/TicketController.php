@@ -7,6 +7,7 @@ use App\Models\Ticket;
 use App\Services\TicketService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class TicketController extends Controller
 {
@@ -36,11 +37,17 @@ class TicketController extends Controller
     }
     public function fetch(Request $request)
     {
-        if ($request->input('id')) {
-            return $this->fetchTicketById($request);
-        } else {
-            return $this->fetchTickets($request);
-        }
+        $request->validate([
+            'id' => 'sometimes|nullable|integer|min:1',
+            'pageSize' => 'sometimes|integer|between:1,200',
+            'current' => 'sometimes|integer|min:1',
+        ]);
+
+        $response = $request->filled('id')
+            ? $this->fetchTicketById($request)
+            : $this->fetchTickets($request);
+
+        return $response->header('Cache-Control', 'no-store, private');
     }
 
     /**
@@ -50,13 +57,17 @@ class TicketController extends Controller
      */
     private function fetchTicketById(Request $request)
     {
-        $ticket = Ticket::with('messages', 'user')->find($request->input('id'));
+        $ticket = Ticket::with('messages', 'user')
+            ->find($request->input('id'));
 
         if (!$ticket) {
             return $this->fail([400202, '工单不存在']);
         }
-        $result = $ticket->toArray();
-        $result['user'] = UserController::transformUserData($ticket->user);
+        $result = $ticket->attributesToArray();
+        $result['messages'] = $ticket->messages->map(function ($message) use ($ticket) {
+            return $message->setRelation('ticket', $ticket)->attributesToArray();
+        })->all();
+        $result['user'] = $this->ticketUser($ticket);
 
         return $this->success($result);
     }
@@ -84,15 +95,15 @@ class TicketController extends Controller
         $this->applyFiltersAndSorts($request, $ticketModel);
         $tickets = $ticketModel
             ->latest('updated_at')
+            ->orderByDesc('id')
             ->paginate(
                 perPage: $request->integer('pageSize', 10),
                 page: $request->integer('current', 1)
             );
 
-        // 获取items然后映射转换
-        $items = collect($tickets->items())->map(function ($ticket) {
-            $ticketData = $ticket->toArray();
-            $ticketData['user'] = UserController::transformUserData($ticket->user);
+        $items = collect($tickets->items())->map(function (Ticket $ticket) {
+            $ticketData = $ticket->attributesToArray();
+            $ticketData['user'] = $this->ticketUser($ticket);
             return $ticketData;
         })->all();
 
@@ -100,6 +111,16 @@ class TicketController extends Controller
             'data' => $items,
             'total' => $tickets->total()
         ]);
+    }
+
+    private function ticketUser(Ticket $ticket): ?array
+    {
+        $user = $ticket->user;
+        if (!$user) {
+            return null;
+        }
+
+        return UserController::transformUserData($user);
     }
 
     public function reply(Request $request)
@@ -128,10 +149,12 @@ class TicketController extends Controller
             'id.required' => '工单ID不能为空'
         ]);
         try {
-            $ticket = Ticket::findOrFail($request->input('id'));
-            $ticket->status = Ticket::STATUS_CLOSED;
-            $ticket->save();
-            return $this->success(true);
+            $closed = DB::transaction(function () use ($request) {
+                $ticket = Ticket::lockForUpdate()->findOrFail($request->input('id'));
+                $ticket->status = Ticket::STATUS_CLOSED;
+                return $ticket->save();
+            });
+            return $closed ? $this->success(true) : $this->fail([500101, '关闭失败']);
         } catch (ModelNotFoundException $e) {
             return $this->fail([400202, '工单不存在']);
         } catch (\Exception $e) {

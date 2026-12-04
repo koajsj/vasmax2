@@ -11,8 +11,11 @@ use Illuminate\Support\Facades\RateLimiter;
 
 class LoginService
 {
-    /** @param callable(string): array $verifyCaptcha */
-    public function login(string $identifier, #[\SensitiveParameter] string $password, callable $verifyCaptcha): array
+    /**
+     * @param callable(string): array $verifyCaptcha
+     * @param callable(User): bool $verifySecondFactor
+     */
+    public function login(string $identifier, #[\SensitiveParameter] string $password, callable $verifyCaptcha, callable $verifySecondFactor): array
     {
         $identifier = trim($identifier);
         $user = str_contains($identifier, '@')
@@ -25,9 +28,7 @@ class LoginService
         $limited = (bool) admin_setting('password_limit_enable', true);
 
         if ($limited && RateLimiter::tooManyAttempts($key, $limit)) {
-            return [false, [429, __('There are too many password errors, please try again after :minute minutes.', [
-                'minute' => (int) ceil(RateLimiter::availableIn($key) / 60),
-            ])]];
+            return $this->loginThrottled($key);
         }
 
         [$captchaValid, $captchaError] = $verifyCaptcha($user?->is_admin ? 'admin' : 'frontend');
@@ -35,10 +36,17 @@ class LoginService
             return [false, $captchaError];
         }
 
-        if (!$user || !WebCredentials::verifies($password, $user)) {
-            if ($limited) {
-                RateLimiter::hit($key, $decay);
+        if ($limited && !Cache::lock('reserve-attempt:' . $key, 5)->get(function () use ($key, $limit, $decay): bool {
+            if (RateLimiter::tooManyAttempts($key, $limit)) {
+                return false;
             }
+            RateLimiter::hit($key, $decay);
+            return true;
+        })) {
+            return $this->loginThrottled($key);
+        }
+
+        if (!$user || !WebCredentials::verifies($password, $user)) {
             return [false, [400, __('Incorrect email or password')]];
         }
         if (!$user->allowsWebLogin()) {
@@ -51,8 +59,20 @@ class LoginService
             return [false, [403, $message]];
         }
 
-        RateLimiter::clear($key);
+        if (!$verifySecondFactor($user)) {
+            return [false, [400, '登录验证失败']];
+        }
+        if ($limited) {
+            RateLimiter::clear($key);
+        }
         return [true, $user];
+    }
+
+    private function loginThrottled(string $key): array
+    {
+        return [false, [429, __('There are too many password errors, please try again after :minute minutes.', [
+            'minute' => max(1, (int) ceil(RateLimiter::availableIn($key) / 60)),
+        ])]];
     }
 
     public function resetPassword(string $email, string $emailCode, #[\SensitiveParameter] string $password, ?string $ip = null): array

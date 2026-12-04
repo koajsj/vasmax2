@@ -178,7 +178,7 @@ final class VasmaXOperationsController extends Controller
         $servers = Server::query()->where(function ($query) use ($user, $receipts): void {
             $query->whereIn('id', $receipts->keys()->all());
             if ($user->group_id !== null) {
-                $query->orWhereJsonContains('group_ids', (string) $user->group_id);
+                $query->orWhere(fn ($nodes) => $nodes->inGroup((int) $user->group_id));
             }
         })->get(['id', 'name', 'type', 'group_ids', 'protocol_settings', 'vasmax_drained_at']);
         $nodes = VasmaXNodeCredential::query()->whereIn('server_id', $servers->pluck('id'))->whereNull('revoked_at')

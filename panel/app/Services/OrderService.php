@@ -105,27 +105,40 @@ class OrderService
             $plan = Plan::findOrFail($order->plan_id);
             $this->user = User::lockForUpdate()->findOrFail($order->user_id);
             HookManager::call('order.open.before', $order);
+            $eventId = match ((int) $order->type) {
+                Order::TYPE_NEW_PURCHASE => admin_setting('new_order_event_id', 0),
+                Order::TYPE_RENEWAL => admin_setting('renew_order_event_id', 0),
+                Order::TYPE_UPGRADE => admin_setting('change_order_event_id', 0),
+                default => 0,
+            };
+            $period = (string) $order->period;
+            $reset = (int) $eventId === 1 || in_array($period, [Plan::PERIOD_ONETIME, Plan::PERIOD_RESET_TRAFFIC], true)
+                || $this->user->expired_at === null || (int) $order->type === Order::TYPE_NEW_PURCHASE;
 
             if ($order->refund_amount) {
                 $this->user->balance += $order->refund_amount;
             }
 
             if ($order->surplus_order_ids) {
-                Order::whereIn('id', $order->surplus_order_ids)
+                Order::where('user_id', $order->user_id)->where('status', Order::STATUS_COMPLETED)
+                    ->whereIn('id', $order->surplus_order_ids)
                     ->update(['status' => Order::STATUS_DISCOUNTED]);
             }
 
-            match ((string) $order->period) {
-                Plan::PERIOD_ONETIME => $this->buyByOneTime($plan),
-                Plan::PERIOD_RESET_TRAFFIC => app(TrafficResetService::class)->performReset($this->user, TrafficResetLog::SOURCE_ORDER),
-                default => $this->buyByPeriod($order, $plan),
-            };
+            if ($period === Plan::PERIOD_ONETIME) {
+                $this->buyByOneTime($plan);
+            } elseif ($period !== Plan::PERIOD_RESET_TRAFFIC) {
+                $this->buyByPeriod($order, $plan);
+            }
 
             $this->setSpeedLimit($plan->speed_limit);
             $this->setDeviceLimit($plan->device_limit);
 
             if (!$this->user->save()) {
                 throw new \RuntimeException('用户信息保存失败');
+            }
+            if ($reset && !app(TrafficResetService::class)->performReset($this->user, TrafficResetLog::SOURCE_ORDER)) {
+                throw new \RuntimeException('订单流量重置失败');
             }
 
             $order->status = Order::STATUS_COMPLETED;
@@ -136,17 +149,6 @@ class OrderService
         });
         if (!$order) {
             return;
-        }
-
-        $eventId = match ((int) $order->type) {
-            Order::TYPE_NEW_PURCHASE => admin_setting('new_order_event_id', 0),
-            Order::TYPE_RENEWAL => admin_setting('renew_order_event_id', 0),
-            Order::TYPE_UPGRADE => admin_setting('change_order_event_id', 0),
-            default => 0,
-        };
-
-        if ($eventId) {
-            $this->openEvent($eventId);
         }
 
         HookManager::call('order.open.after', $order);
@@ -312,8 +314,10 @@ class OrderService
                 return 'order_rejected';
             }
             if ($order->status !== Order::STATUS_PENDING) {
-                return $order->paid_at > 0 && hash_equals((string) $order->callback_no, $reference)
-                    ? 'duplicate' : 'order_rejected';
+                if (!($order->paid_at > 0 && hash_equals((string) $order->callback_no, $reference))) {
+                    return 'order_rejected';
+                }
+                return $order->status === Order::STATUS_PROCESSING ? 'activation_pending' : 'duplicate';
             }
 
             // Include existing historical orders before the unique transaction claim was introduced.
@@ -330,7 +334,10 @@ class OrderService
             return 'accepted';
         }, 3);
 
-        return $status === 'accepted' && !$this->activate() ? 'gateway_error' : $status;
+        if (in_array($status, ['accepted', 'activation_pending'], true) && !$this->activate()) {
+            return 'gateway_error';
+        }
+        return $status === 'activation_pending' ? 'duplicate' : $status;
     }
 
     private function recordPaid(Order $order, string $reference): void
@@ -358,7 +365,9 @@ class OrderService
         try {
             $order = DB::transaction(function (): ?Order {
                 $order = Order::lockForUpdate()->findOrFail($this->order->id);
-                if ($order->status !== Order::STATUS_PENDING) {
+                // A bound gateway may still accept payment after a client disconnect
+                // or timeout. The plugin contract cannot confirm gateway closure.
+                if (!$order->canCancel()) {
                     return null;
                 }
                 HookManager::call('order.cancel.before', $order);
@@ -398,9 +407,6 @@ class OrderService
             $this->user->expired_at = time();
         }
         $this->user->transfer_enable = $plan->transfer_enable * 1073741824;
-        // 从一次性转换到循环或者新购的时候，重置流量
-        if ($this->user->expired_at === NULL || $order->type === Order::TYPE_NEW_PURCHASE)
-            app(TrafficResetService::class)->performReset($this->user, TrafficResetLog::SOURCE_ORDER);
         $this->user->plan_id = $plan->id;
         $this->user->group_id = $plan->group_id;
         $this->user->expired_at = $this->getTime($order->period, $this->user->expired_at);
@@ -408,7 +414,6 @@ class OrderService
 
     private function buyByOneTime(Plan $plan)
     {
-        app(TrafficResetService::class)->performReset($this->user, TrafficResetLog::SOURCE_ORDER);
         $this->user->transfer_enable = $plan->transfer_enable * 1073741824;
         $this->user->plan_id = $plan->id;
         $this->user->group_id = $plan->group_id;
@@ -433,17 +438,6 @@ class OrderService
         }
 
         throw new ApiException('无效的套餐周期');
-    }
-
-    private function openEvent($eventId)
-    {
-        switch ((int) $eventId) {
-            case 0:
-                break;
-            case 1:
-                app(TrafficResetService::class)->performReset($this->user, TrafficResetLog::SOURCE_ORDER);
-                break;
-        }
     }
 
     protected function applyCoupon(string $couponCode): void

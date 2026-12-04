@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -323,6 +324,14 @@ class Server extends Model
         return $result;
     }
 
+    public function scopeInGroup(Builder $query, int $groupId): Builder
+    {
+        // Older nodes store group IDs as strings. The React editor sends integers.
+        return $query->where(fn (Builder $nodes) => $nodes
+            ->whereJsonContains('group_ids', $groupId)
+            ->orWhereJsonContains('group_ids', (string) $groupId));
+    }
+
     public function getProtocolSettingsAttribute($value)
     {
         $settings = json_decode($value, true) ?? [];
@@ -356,7 +365,7 @@ class Server extends Model
 
         $config = self::CIPHER_CONFIGURATIONS[$cipher];
         // Use parent's created_at if this is a child node
-        $serverCreatedAt = $this->parent_id ? $this->parent->created_at : $this->created_at;
+        $serverCreatedAt = $this->parent?->created_at ?? $this->created_at;
         $serverKey = Helper::getServerKey($serverCreatedAt, $config['serverKeySize']);
         $userKey = Helper::uuidToBase64($user->uuid, $config['userKeySize']);
         return "{$serverKey}:{$userKey}";

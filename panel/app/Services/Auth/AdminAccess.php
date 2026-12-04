@@ -4,13 +4,14 @@ namespace App\Services\Auth;
 
 use App\Http\Controllers\VasmaXWebController;
 use App\Models\User;
+use App\Providers\RouteServiceProvider;
 use Illuminate\Http\Request;
 
 final class AdminAccess
 {
     public const ROLES = [
         'operations' => ['overview', 'nodes', 'online', 'audit', 'traffic'],
-        'billing' => ['plans', 'orders', 'payments'],
+        'billing' => ['plans'],
         'observer' => ['overview', 'traffic'],
     ];
 
@@ -25,10 +26,7 @@ final class AdminAccess
             'GET server/route/fetch', 'GET vasmax/node-details/{id}',
         ],
         'billing' => [
-            'GET plan/fetch', 'POST plan/save', 'POST plan/drop', 'POST plan/update', 'POST plan/sort',
-            'GET order/fetch', 'POST order/fetch', 'POST order/detail', 'POST order/cancel',
-            'GET payment/fetch', 'GET payment/getPaymentMethods', 'GET payment/callbacks',
-            'POST payment/getPaymentForm', 'POST payment/show',
+            'GET plan/fetch', 'POST plan/save', 'POST plan/drop', 'POST plan/sort',
             'GET server/group/fetch', 'GET vasmax/options',
         ],
         'observer' => [],
@@ -50,15 +48,25 @@ final class AdminAccess
             return false;
         }
 
-        $prefix = 'api/v2/' . VasmaXWebController::adminPath() . '/';
-        $uri = $request->route()?->uri() ?? '';
-        if (!str_starts_with($uri, $prefix)) {
+        $path = self::routePath($request->route()?->uri() ?? '');
+        if ($path === null) {
             return false;
         }
-
-        $route = $request->method() . ' ' . substr($uri, strlen($prefix));
+        $route = $request->method() . ' ' . $path;
         return $route === 'GET vasmax/admin-session'
             || in_array($route, self::ROUTES[$role], true)
             || (in_array('overview', self::ROLES[$role], true) && in_array($route, self::DASHBOARD, true));
+    }
+
+    public static function routePath(string $uri): ?string
+    {
+        $adminPath = '/' . VasmaXWebController::adminPath() . '/';
+        foreach ([RouteServiceProvider::apiPrefix(2), '/api/v2'] as $apiPrefix) {
+            $prefix = ltrim($apiPrefix, '/') . $adminPath;
+            if (str_starts_with($uri, $prefix)) {
+                return substr($uri, strlen($prefix));
+            }
+        }
+        return null;
     }
 }

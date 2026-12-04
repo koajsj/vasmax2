@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Services\Auth\AdminAccess;
+use App\Services\Auth\WebCredentials;
 use Illuminate\Support\Facades\Auth;
 use Laravel\Sanctum\PersonalAccessToken;
 use Closure;
@@ -22,8 +23,10 @@ class Admin
         /** @var User|null $user */
         abort_if(app()->environment('production') && !$request->isSecure(), 403, 'HTTPS required');
         $user = Auth::guard('sanctum')->user();
-        
-        if (!$user || !($user->currentAccessToken() instanceof PersonalAccessToken) || !$user->is_admin || !$user->allowsWebLogin() || $user->must_change_password) {
+        $token = $user?->currentAccessToken();
+
+        if (!$token instanceof PersonalAccessToken || !$user->is_admin || !$user->allowsWebLogin()
+            || WebCredentials::requiresPasswordChange($user, $token)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
         

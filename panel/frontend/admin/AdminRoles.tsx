@@ -5,7 +5,7 @@ export type AdminRequest = (path: string, init?: RequestInit) => Promise<any>;
 
 const roles: Record<string, string> = {
     full: "完整权限",
-    billing: "账务",
+    billing: "权限方案",
     operations: "节点运营",
     observer: "只读观察",
 };
@@ -80,13 +80,13 @@ export function AdminRoles({ request }: { request: AdminRequest }) {
     return (
         <section className="panel">
             <h2>管理员与权限</h2>
-            <p>按用户 ID 分配范围。账务可管理套餐、处理订单和启停渠道，节点运营可查看审计并发起断连，只读观察可查看总览和流量。</p>
+            <p>按用户 ID 分配范围。权限方案管理员可管理方案，节点运营可查看审计并发起断连，只读观察可查看总览和流量。</p>
             {error && <p role="alert" className="alert error">{error}</p>}
             {message && <p role="status" className="alert success">{message}</p>}
             <form className="toolbar wrap" onSubmit={changeRole}>
                 <label>用户 ID <input required value={id} inputMode="numeric" pattern="[1-9][0-9]{0,9}" onChange={(e) => setId(e.target.value)} /></label>
                 <label>权限 <select value={role} onChange={(e) => setRole(e.target.value)}>
-                    <option value="operations">节点运营</option><option value="billing">账务</option>
+                    <option value="operations">节点运营</option><option value="billing">权限方案</option>
                     <option value="observer">只读观察</option><option value="">撤销权限</option>
                 </select></label>
                 <Button type="submit" disabled={saving || !id}>保存权限</Button>

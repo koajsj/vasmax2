@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -58,18 +59,19 @@ func (m *Manager) UpdateGeoData(ctx context.Context) error {
 
 	// 重载核心
 	needed := m.neededCores()
+	var reloadErrors []error
 	if needed["xray"] {
 		if err := m.RestartXray(); err != nil {
-			m.logWarn(err, "重启 Xray 失败")
+			reloadErrors = append(reloadErrors, fmt.Errorf("重启 Xray: %w", err))
 		}
 	}
 	if needed["singbox"] {
 		if err := m.RestartSingBox(); err != nil {
-			m.logWarn(err, "重启 sing-box 失败")
+			reloadErrors = append(reloadErrors, fmt.Errorf("重启 sing-box: %w", err))
 		}
 	}
 
-	return nil
+	return errors.Join(reloadErrors...)
 }
 
 // InstallGeoDataCron 安装 GeoData 自动更新定时任务

@@ -34,7 +34,10 @@ function settingValue(field: SettingField, value: string) {
     return value || null;
 }
 
-function SystemConfigEditor({ request, section }: Props & { section: string }) {
+function SystemConfigEditor({ request, section, setSection }: Props & {
+    section: string;
+    setSection: (section: string) => void;
+}) {
     const group = settings[section];
     const resource = useResource<Record<string, SectionData>>(
         request,
@@ -105,6 +108,21 @@ function SystemConfigEditor({ request, section }: Props & { section: string }) {
     }
 
     return (
+        <>
+        <div className="toolbar wrap settings-sections" role="group" aria-label="配置分类">
+            {Object.entries(settings).map(([id, category]) => (
+                <Button type="button" key={id}
+                    variant={section === id ? "default" : "outline"}
+                    aria-pressed={section === id}
+                    disabled={operation.pending}
+                    onClick={() => {
+                        if (id !== section && (!dirty || window.confirm("放弃当前分类中未保存的更改？"))) {
+                            setSection(id);
+                        }
+                    }}
+                >{category.label}</Button>
+            ))}
+        </div>
         <section className="panel settings-editor" aria-label={group.label}>
             <div className="panel-head">
                 <h2>{group.label}</h2>
@@ -236,27 +254,11 @@ function SystemConfigEditor({ request, section }: Props & { section: string }) {
                 </>
             )}
         </section>
+        </>
     );
 }
 
 export function SystemConfigPage({ request }: Props) {
     const [section, setSection] = useState("site");
-    return (
-        <>
-            <div className="toolbar wrap settings-sections" role="group" aria-label="配置分类">
-                {Object.entries(settings).map(([id, group]) => (
-                    <Button
-                        type="button"
-                        key={id}
-                        variant={section === id ? "default" : "outline"}
-                        aria-pressed={section === id}
-                        onClick={() => setSection(id)}
-                    >
-                        {group.label}
-                    </Button>
-                ))}
-            </div>
-            <SystemConfigEditor key={section} request={request} section={section} />
-        </>
-    );
+    return <SystemConfigEditor key={section} request={request} section={section} setSection={setSection} />;
 }

@@ -97,6 +97,7 @@ class ServerSave extends FormRequest
     private function getBaseRules(): array
     {
         return [
+            'id' => 'nullable|integer|min:1',
             'type' => 'required|in:' . implode(',', Server::VALID_TYPES),
             'spectific_key' => 'nullable|string',
             'code' => 'nullable|string',
@@ -126,7 +127,7 @@ class ServerSave extends FormRequest
 
     public function rules(): array
     {
-        $type = $this->input('type');
+        $type = is_string($this->input('type')) ? $this->input('type') : '';
         $rules = $this->getBaseRules();
 
         $protocolRules = self::PROTOCOL_RULES[$type] ?? [];

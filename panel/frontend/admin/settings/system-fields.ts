@@ -28,10 +28,7 @@ export const settings: Record<string, { label: string; fields: SettingField[] }>
             { id: "subscribe_url", label: "订阅域名", description: "多个地址以逗号分隔。" },
             { id: "logo", label: "站点标志地址" },
             { id: "tos_url", label: "服务条款地址" },
-            { id: "currency", label: "币种代码" },
-            { id: "currency_symbol", label: "货币符号" },
             { id: "force_https", label: "生成 HTTPS 地址", input: "boolean" },
-            { id: "ticket_must_wait_reply", label: "工单回复后才允许继续发送", input: "boolean" },
             { id: "stop_register", label: "自主注册", readOnly: true },
         ],
     },
@@ -100,8 +97,6 @@ export const settings: Record<string, { label: string; fields: SettingField[] }>
         label: "订阅",
         fields: [
             { id: "subscribe_path", label: "订阅路径" },
-            { id: "plan_change_enable", label: "允许用户换套餐", input: "boolean" },
-            { id: "surplus_enable", label: "换套餐抵扣剩余价值", input: "boolean" },
             {
                 id: "reset_traffic_method",
                 label: "流量重置周期",
@@ -118,9 +113,6 @@ export const settings: Record<string, { label: string; fields: SettingField[] }>
             { id: "show_protocol_to_server_enable", label: "在节点名称中显示协议", input: "boolean" },
             { id: "default_remind_expire", label: "默认提醒到期", input: "boolean" },
             { id: "default_remind_traffic", label: "默认提醒流量不足", input: "boolean" },
-            { id: "new_order_event_id", label: "新订单事件编号", input: "number" },
-            { id: "renew_order_event_id", label: "续费订单事件编号", input: "number" },
-            { id: "change_order_event_id", label: "更换套餐事件编号", input: "number" },
         ],
     },
     subscribe_template: {
@@ -196,23 +188,6 @@ export const settings: Record<string, { label: string; fields: SettingField[] }>
             { id: "telegram_bot_token", label: "机器人密钥", input: "secret" },
             { id: "telegram_webhook_url", label: "Webhook 基地址" },
             { id: "telegram_discuss_link", label: "讨论群地址" },
-        ],
-    },
-    invite: {
-        label: "推荐与分佣",
-        fields: [
-            { id: "invite_commission", label: "推荐佣金（%）", input: "number" },
-            { id: "invite_gen_limit", label: "邀请码数量", input: "number" },
-            { id: "invite_never_expire", label: "邀请码长期有效", input: "boolean" },
-            { id: "commission_first_time_enable", label: "只对首单返佣", input: "boolean" },
-            { id: "commission_auto_check_enable", label: "自动结算佣金", input: "boolean" },
-            { id: "commission_withdraw_limit", label: "最低可提现金额", input: "number" },
-            { id: "commission_withdraw_method", label: "提现方式", input: "csv" },
-            { id: "withdraw_close_enable", label: "关闭提现", input: "boolean" },
-            { id: "commission_distribution_enable", label: "多级分佣", input: "boolean" },
-            { id: "commission_distribution_l1", label: "一级分佣（%）", input: "number" },
-            { id: "commission_distribution_l2", label: "二级分佣（%）", input: "number" },
-            { id: "commission_distribution_l3", label: "三级分佣（%）", input: "number" },
         ],
     },
     app: {

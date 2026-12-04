@@ -252,6 +252,24 @@ class StatController extends Controller
         ];
     }
 
+    public function getRanking(Request $request)
+    {
+        $data = $request->validate([
+            'type' => 'required|in:server_traffic_rank,user_consumption_rank,invite_rank',
+            'limit' => 'sometimes|integer|min:1|max:100',
+            'start_time' => 'sometimes|required_with:end_time|integer|min:1',
+            'end_time' => 'sometimes|required_with:start_time|integer|gt:start_time',
+        ]);
+        abort_if(isset($data['start_time']) !== isset($data['end_time']), 422, '请提供完整的排行日期范围');
+        $end = (int) ($data['end_time'] ?? time());
+        $start = (int) ($data['start_time'] ?? $end - 7 * 86400);
+        abort_if($end > time() || $end - $start > 90 * 86400, 422, '排行日期范围最多为 90 天');
+
+        $this->service->setStartAt($start);
+        $this->service->setEndAt($end);
+        return $this->success($this->service->getRanking($data['type'], (int) ($data['limit'] ?? 20)));
+    }
+
     /**
      * Get comprehensive statistics data including income, users, and growth rates
      */

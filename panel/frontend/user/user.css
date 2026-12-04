@@ -120,6 +120,7 @@ nav button:disabled {
     font-size: 13px;
 }
 .main {
+    min-width: 0;
     width: min(1200px, 100%);
     padding: 40px 48px 80px;
     margin: 0 auto;
@@ -156,7 +157,7 @@ h2 {
 }
 .overview {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     background: white;
     border: 1px solid #e0e8e4;
     border-radius: 7px;
@@ -177,6 +178,11 @@ h2 {
 }
 .overview strong {
     font-size: 16px;
+}
+.overview small {
+    display: block;
+    margin-top: 5px;
+    color: #52665e;
 }
 .periods {
     display: flex;
@@ -235,6 +241,9 @@ code {
     align-items: center;
     gap: 15px;
 }
+.format > div:first-child {
+    min-width: 0;
+}
 .protocol-title {
     padding-bottom: 8px;
 }
@@ -276,6 +285,16 @@ details summary {
     margin: 18px 0;
     font-size: 13px;
 }
+.announcements article p {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.announcements article img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+
 .security {
     max-width: 480px;
     background: white;
@@ -287,16 +306,26 @@ details summary {
     margin: 10px 0 25px;
 }
 .qr-modal {
-    max-width: 430px;
+    width: min(430px, calc(100% - 32px));
 }
 .qr-content {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     justify-items: center;
     gap: 18px;
 }
 .qr-content img {
     max-width: 100%;
     width: 280px;
+    height: auto;
+}
+.qr-content code {
+    max-width: 100%;
+    user-select: all;
+}
+.qr-content code:focus-visible {
+    outline: 2px solid #176657;
+    outline-offset: 4px;
 }
 @media (max-width: 700px) {
     .layout {
@@ -312,10 +341,12 @@ details summary {
     }
     .sidebar nav {
         display: flex;
+        flex-wrap: wrap;
     }
     .sidebar nav button {
         flex: 1;
         text-align: center;
+        min-width: fit-content;
     }
     .sidebar-bottom {
         display: flex;
@@ -326,7 +357,7 @@ details summary {
         padding: 28px 18px 60px;
     }
     .overview {
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .overview div:nth-child(3n) {
         border-right: 1px solid #edf1ef;
@@ -337,6 +368,12 @@ details summary {
     .link-row {
         align-items: flex-start;
         flex-direction: column;
+    }
+    .section-head,
+    .format {
+        align-items: flex-start;
+        flex-wrap: wrap;
+        gap: 10px;
     }
     .device-add {
         flex-wrap: wrap;
@@ -383,4 +420,16 @@ details summary {
     display: block;
     overflow-wrap: anywhere;
     color: #52665e;
+}
+.skip-link {
+    position: fixed;
+    z-index: 20;
+    top: 12px;
+    left: 12px;
+    padding: 10px 14px;
+    background: #fff;
+    border: 2px solid #176657;
+}
+.skip-link:not(:focus) {
+    transform: translateY(-180%);
 }

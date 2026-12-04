@@ -90,8 +90,7 @@ class TrafficResetService
     } catch (\Exception $e) {
       Log::error(__('traffic_reset.reset_failed'), [
         'user_id' => $user->id,
-        'email' => $user->email,
-        'error' => $e->getMessage(),
+        'exception' => $e::class,
         'trigger_source' => $triggerSource,
       ]);
 
@@ -136,7 +135,7 @@ class TrafficResetService
    */
   private function getNextMonthFirstDay(Carbon $from): Carbon
   {
-    return $from->copy()->addMonth()->startOfMonth();
+    return $from->copy()->startOfMonth()->addMonth();
   }
 
   /**
@@ -154,7 +153,7 @@ class TrafficResetService
     $resetDay = $expiredAt->day;
     $resetTime = [$expiredAt->hour, $expiredAt->minute, $expiredAt->second];
     
-    $currentMonthTarget = $from->copy()->day($resetDay)->setTime(...$resetTime);
+    $currentMonthTarget = $from->copy()->day(min($resetDay, $from->daysInMonth))->setTime(...$resetTime);
     if ($currentMonthTarget->timestamp > $from->timestamp) {
       return $currentMonthTarget;
     }
@@ -177,7 +176,7 @@ class TrafficResetService
    */
   private function getNextYearFirstDay(Carbon $from): Carbon
   {
-    return $from->copy()->addYear()->startOfYear();
+    return $from->copy()->startOfYear()->addYear();
   }
 
   /**
@@ -196,7 +195,8 @@ class TrafficResetService
     $resetDay = $expiredAt->day;
     $resetTime = [$expiredAt->hour, $expiredAt->minute, $expiredAt->second];
 
-    $currentYearTarget = $from->copy()->month($resetMonth)->day($resetDay)->setTime(...$resetTime);
+    $currentYearMonth = $from->copy()->startOfYear()->month($resetMonth);
+    $currentYearTarget = $currentYearMonth->day(min($resetDay, $currentYearMonth->daysInMonth))->setTime(...$resetTime);
     if ($currentYearTarget->timestamp > $from->timestamp) {
       return $currentYearTarget;
     }

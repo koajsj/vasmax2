@@ -24,6 +24,9 @@ import (
 const maxAccountPolicies = 20000
 const maxDevicePolicies = 80000
 
+// ProtocolVersion is the local node-to-core control contract advertised by health.
+const ProtocolVersion = 1
+
 var connectionIDPattern = regexp.MustCompile(`^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
 
 var instance struct {
@@ -158,14 +161,15 @@ func parseBody(w http.ResponseWriter, r *http.Request, limit int64, value any) (
 func (c *control) health(w http.ResponseWriter, _ *http.Request) {
 	e := c.engine
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.journal.broken {
+	broken, id, version := e.journal.broken, e.journal.id, e.journal.version
+	e.mu.Unlock()
+	if broken {
 		http.Error(w, "journal unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	jsonResponse(w, map[string]any{
-		"protocol": 1, "core_type": e.coreType, "journal_id": e.journal.id,
-		"policy_version": e.journal.version,
+		"protocol": ProtocolVersion, "core_type": e.coreType, "journal_id": id,
+		"policy_version": version, "journal_bound_ack": true,
 	})
 }
 
@@ -174,7 +178,11 @@ func (c *control) connections(w http.ResponseWriter, _ *http.Request) {
 	e.mu.Lock()
 	items := make([]connectionInfo, 0, len(e.flows))
 	for _, flow := range e.flows {
-		items = append(items, flow.info)
+		item := flow.info
+		if flow.ctx.Err() != nil {
+			item.ConnectionStatus = "closing"
+		}
+		items = append(items, item)
 	}
 	e.mu.Unlock()
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
@@ -217,10 +225,10 @@ func (c *control) closeFlows(w http.ResponseWriter, r *http.Request) {
 	e := c.engine
 	e.mu.Lock()
 	targets := e.match(request)
-	e.mu.Unlock()
 	for _, flow := range targets {
-		go flow.terminate()
+		e.terminate(flow)
 	}
+	e.mu.Unlock()
 	wait, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	for _, flow := range targets {
@@ -337,6 +345,9 @@ func (c *control) state(w http.ResponseWriter, r *http.Request) {
 	}
 	if request.Version == e.journal.version {
 		denied := e.denied(now)
+		for _, flow := range denied {
+			e.terminate(flow)
+		}
 		e.mu.Unlock()
 		jsonResponse(w, map[string]int64{"version": request.Version, "pending_closures": int64(len(denied))})
 		return
@@ -380,23 +391,30 @@ func (c *control) state(w http.ResponseWriter, r *http.Request) {
 		}
 		if prev != nil {
 			account.rates = prev.rates
+		} else {
+			account.rates = new(buckets)
 		}
 		account.rates.update(account.config.ratePolicy, now)
 		for deviceID, device := range account.devices {
 			if prev != nil && prev.devices[deviceID] != nil {
 				device.rates = prev.devices[deviceID].rates
+			} else {
+				device.rates = new(buckets)
 			}
 			device.rates.update(device.config.ratePolicy, now)
 		}
 	}
 	e.accounts = accounts
 	e.expiresAt = now.Add(ttl)
-	c.hash = hash
-	denied := e.denied(now)
-	e.mu.Unlock()
-	for _, flow := range denied {
-		go flow.terminate()
+	for grant := range e.waiting {
+		e.signalBudget(grant)
 	}
+	c.hash = hash
+	denied := e.denied(time.Now())
+	for _, flow := range denied {
+		e.terminate(flow)
+	}
+	e.mu.Unlock()
 	jsonResponse(w, map[string]int64{"version": request.Version, "pending_closures": int64(len(denied))})
 }
 
@@ -408,9 +426,9 @@ func (e *Engine) denied(now time.Time) []*Flow {
 		limit := 0
 		for _, flow := range group {
 			account, _, err := e.authorized(flow, now)
-			if err != nil || (account.config.GrantBytes >= 0 && e.journal.spent[account.config.GrantID] >= account.config.GrantBytes) {
+			if err != nil || e.exhausted(account) || flow.ctx.Err() != nil {
 				denied = append(denied, flow)
-			} else if flow.ctx.Err() == nil {
+			} else {
 				limit = account.config.ConnectionLimit
 				permitted = append(permitted, flow)
 			}
@@ -432,19 +450,20 @@ func (e *Engine) denied(now time.Time) []*Flow {
 func (e *Engine) sweep() {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	for now := range ticker.C {
+	var nextSeal time.Time
+	for range ticker.C {
 		e.mu.Lock()
-		if now.Second()%10 == 0 {
+		now := time.Now()
+		if !now.Before(nextSeal) {
 			room := maxPending - 2 - len(e.journal.entries) - len(e.journal.intents) - len(e.flows)
 			e.journal.sealPastGrants(now, min(128, room))
+			nextSeal = now.Add(10 * time.Second)
 		}
 		targets := e.denied(now)
-		e.mu.Unlock()
 		for _, flow := range targets {
-			if flow.ctx.Err() == nil {
-				go flow.terminate()
-			}
+			e.terminate(flow)
 		}
+		e.mu.Unlock()
 	}
 }
 
@@ -466,24 +485,28 @@ func (c *control) journalPage(w http.ResponseWriter, r *http.Request) {
 
 func (c *control) acknowledge(w http.ResponseWriter, r *http.Request) {
 	var request struct {
-		Sequence int64 `json:"sequence"`
+		JournalID string `json:"journal_id"`
+		Sequence  int64  `json:"sequence"`
 	}
 	if _, ok := parseBody(w, r, 1024, &request); !ok {
 		return
 	}
 	e := c.engine
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	j := e.journal
-	if request.Sequence < 0 || request.Sequence >= j.next {
+	if request.JournalID != j.id || request.Sequence < 0 || request.Sequence >= j.next {
+		e.mu.Unlock()
 		http.Error(w, "invalid acknowledgement", http.StatusConflict)
 		return
 	}
 	if request.Sequence > j.acked {
 		if err := j.write(record{Ack: &request.Sequence}); err != nil {
+			e.mu.Unlock()
 			http.Error(w, "journal unavailable", http.StatusServiceUnavailable)
 			return
 		}
 	}
-	jsonResponse(w, map[string]int64{"sequence": j.acked})
+	id, acked := j.id, j.acked
+	e.mu.Unlock()
+	jsonResponse(w, map[string]any{"journal_id": id, "sequence": acked})
 }

@@ -8,10 +8,10 @@ use App\Jobs\TrafficFetchJob;
 use App\Models\Order;
 use App\Models\Plan;
 use App\Models\Server;
-use App\Models\VasmaXNodeCredential;
 use Illuminate\Support\Facades\DB;
 use App\Models\User;
 use App\Services\Plugin\HookManager;
+use App\Services\VasmaX\LegacyTrafficLedger;
 use App\Services\TrafficResetService;
 use App\Models\TrafficResetLog;
 use App\Utils\Helper;
@@ -115,25 +115,67 @@ class UserService
         return true;
     }
 
-    public function trafficFetch(Server $server, string $protocol, array $data)
+    public function trafficFetchRows(Server $server, string $protocol, mixed $rows): int
+    {
+        abort_unless(is_array($rows) && array_is_list($rows) && count($rows) <= 20000, 422, 'Invalid traffic rows');
+        $data = [];
+        foreach ($rows as $row) {
+            abort_unless(is_array($row), 422, 'Invalid traffic row');
+            $id = self::trafficInteger($row['user_id'] ?? null, 1, 4294967295);
+            abort_if(isset($data[$id]), 422, 'Duplicate traffic account');
+            $data[$id] = [$row['u'] ?? null, $row['d'] ?? null];
+        }
+        return $this->trafficFetch($server, $protocol, $data);
+    }
+
+    private static function trafficInteger(mixed $value, int $minimum, int $maximum): int
+    {
+        $number = is_int($value) || (is_string($value) && ctype_digit($value))
+            ? filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => $minimum, 'max_range' => $maximum]])
+            : false;
+        abort_if($number === false, 422, 'Invalid traffic integer');
+        return $number;
+    }
+
+    public function trafficFetch(Server $server, string $protocol, array $data): int
     {
         abort_if(config('vasmax.require_flow_core'), 409, 'The flow journal is required');
-        DB::transaction(function () use ($server, $protocol, $data): void {
-            // Serialize legacy submission with the signed-node switch. Already queued
-            // legacy jobs must be drained before enabling signed_traffic on a node.
-            $credential = VasmaXNodeCredential::query()->where('server_id', $server->id)->lockForUpdate()->first();
-            abort_if($credential && ($credential->signed_traffic_at !== null || $credential->flow_journal_from !== null),
-                409, 'Node uses signed traffic reporting');
+        abort_if(count($data) > 20000, 422, 'Too many traffic accounts');
+        foreach ($data as $id => $bytes) {
+            self::trafficInteger($id, 1, 4294967295);
+            abort_unless(is_array($bytes) && array_is_list($bytes) && count($bytes) === 2, 422, 'Invalid traffic counters');
+            $data[$id] = [
+                self::trafficInteger($bytes[0], 0, 9000000000000),
+                self::trafficInteger($bytes[1], 0, 9000000000000),
+            ];
+        }
+        if ($data === []) {
+            return 0;
+        }
+        return DB::transaction(function () use ($server, $protocol, $data): int {
+            $ledger = app(LegacyTrafficLedger::class);
+            [$server, $credential] = $ledger->lockTrafficNode($server);
+            $ledger->requireUnversionedMode($server, $credential);
+            // Older clients still have no stable batch identifier. Keep their
+            // existing queues isolated from the versioned endpoint.
+            $allowed = $ledger->authorizedUsers($server, array_keys($data));
+            $data = array_intersect_key($data, $allowed->all());
+            if ($data === []) {
+                return 0;
+            }
+            $count = count($data);
             $server->rate = $server->getCurrentRate();
+            abort_if(!is_finite($server->rate) || $server->rate < 0, 409, 'Invalid node traffic multiplier');
             $details = $server->toArray();
             [$details, $protocol, $data] = HookManager::filter('traffic.process.before', [$details, $protocol, $data]);
             [$details, $protocol, $data] = HookManager::filter('traffic.before_process', [$details, $protocol, $data]);
             $timestamp = strtotime(date('Y-m-d'));
             collect($data)->chunk(1000)->each(function ($chunk) use ($timestamp, $details, $protocol) {
-                TrafficFetchJob::dispatch($details, $chunk->toArray(), $protocol, $timestamp);
-                StatUserJob::dispatch($details, $chunk->toArray(), $protocol, 'd');
-                StatServerJob::dispatch($details, $chunk->toArray(), $protocol, 'd');
+                TrafficFetchJob::dispatch($details, $chunk->toArray(), $protocol, $timestamp)->afterCommit();
+                StatUserJob::dispatch($details, $chunk->toArray(), $protocol, 'd')->afterCommit();
+                StatServerJob::dispatch($details, $chunk->toArray(), $protocol, 'd')->afterCommit();
             });
+            return $count;
         }, 3);
     }
 

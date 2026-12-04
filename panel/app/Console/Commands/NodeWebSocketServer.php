@@ -19,7 +19,7 @@ class NodeWebSocketServer extends Command
     protected $signature = 'ws-server
         {action=start : start | stop | restart | reload | status}
         {--d : Start in daemon mode}
-        {--host=0.0.0.0 : Listen address}
+        {--host=127.0.0.1 : Listen address}
         {--port=8076 : Listen port}';
 
     protected $description = 'Start the WebSocket server for node-panel synchronization';
@@ -29,6 +29,7 @@ class NodeWebSocketServer extends Command
 
     /** Ping interval in seconds */
     private const PING_INTERVAL = 55;
+    private const PRESENCE_TTL = self::PING_INTERVAL * 3;
 
     public function handle(): void
     {
@@ -51,7 +52,7 @@ class NodeWebSocketServer extends Command
         // 设置日志和 PID 文件路径
         $logPath = storage_path('logs');
         if (!is_dir($logPath)) {
-            mkdir($logPath, 0777, true);
+            mkdir($logPath, 0750, true);
         }
         Worker::$logFile = $logPath . '/xboard-ws-server.log'; // 指向具体文件，避免某些环境 php://stdout 的 stat 失败
         Worker::$pidFile = $logPath . '/xboard-ws-server.pid';
@@ -96,11 +97,11 @@ class NodeWebSocketServer extends Command
             parse_str($queryString, $params);
 
             $token = $params['token'] ?? '';
-            $nodeId = (int) ($params['node_id'] ?? 0);
+            $nodeId = filter_var($params['node_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 
             // Authenticate
             $serverToken = admin_setting('server_token', '');
-            if ($token === '' || $serverToken === '' || !hash_equals($serverToken, $token)) {
+            if (!is_string($token) || !is_string($serverToken) || $serverToken === '' || !hash_equals($serverToken, $token)) {
                 $conn->close(json_encode([
                     'event' => 'error',
                     'data' => ['message' => 'invalid token'],
@@ -108,7 +109,7 @@ class NodeWebSocketServer extends Command
                 return;
             }
 
-            $node = Server::find($nodeId);
+            $node = $nodeId === false ? null : Server::find($nodeId);
             if (!$node) {
                 $conn->close(json_encode([
                     'event' => 'error',
@@ -120,11 +121,12 @@ class NodeWebSocketServer extends Command
             // Auth passed — cancel timeout, register connection
             if (isset($conn->authTimer)) {
                 Timer::del($conn->authTimer);
+                unset($conn->authTimer);
             }
 
             $conn->nodeId = $nodeId;
             NodeRegistry::add($nodeId, $conn);
-            Cache::put("node_ws_alive:{$nodeId}", true, 86400);
+            Cache::put("node_ws_alive:{$nodeId}", true, self::PRESENCE_TTL);
 
             Log::debug("[WS] Node#{$nodeId} connected", [
                 'remote' => $conn->getRemoteIp(),
@@ -142,23 +144,23 @@ class NodeWebSocketServer extends Command
         };
 
         $worker->onMessage = function (TcpConnection $conn, $data) {
+            $nodeId = $conn->nodeId ?? null;
+            if (!$nodeId || NodeRegistry::get($nodeId) !== $conn || !is_string($data) || strlen($data) > 262144) {
+                return;
+            }
             $msg = json_decode($data, true);
             if (!is_array($msg)) {
                 return;
             }
 
             $event = $msg['event'] ?? '';
-            $nodeId = $conn->nodeId ?? null;
-
             switch ($event) {
                 case 'pong':
                     // Heartbeat response — node is alive
-                    if ($nodeId) {
-                        Cache::put("node_ws_alive:{$nodeId}", true, 86400);
-                    }
+                    Cache::put("node_ws_alive:{$nodeId}", true, self::PRESENCE_TTL);
                     break;
                 case 'node.status':
-                    if ($nodeId && isset($msg['data'])) {
+                    if (is_array($msg['data'] ?? null)) {
                         $this->handleNodeStatus($nodeId, $msg['data']);
                     }
                     break;
@@ -169,7 +171,10 @@ class NodeWebSocketServer extends Command
         };
 
         $worker->onClose = function (TcpConnection $conn) {
-            if (!empty($conn->nodeId)) {
+            if (isset($conn->authTimer)) {
+                Timer::del($conn->authTimer);
+            }
+            if (!empty($conn->nodeId) && NodeRegistry::get($conn->nodeId) === $conn) {
                 $nodeId = $conn->nodeId;
                 NodeRegistry::remove($nodeId);
                 Cache::forget("node_ws_alive:{$nodeId}");
@@ -259,7 +264,6 @@ class NodeWebSocketServer extends Command
         $nodeId = $conn->nodeId;
         // Push config
         $config = ServerService::buildNodeConfig($node);
-        Log::debug("[WS] Node#{$nodeId} config: ", $config);
         $conn->send(json_encode([
             'event' => 'sync.config',
             'data' => ['config' => $config]

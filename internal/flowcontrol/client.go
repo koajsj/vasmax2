@@ -10,12 +10,16 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
+
+	"vasmax/flowcore"
 )
 
 const maxResponse = 16 << 20
@@ -27,11 +31,17 @@ type Client struct {
 	core string
 	http *http.Client
 }
+type peerConnection struct {
+	net.Conn
+	pid int32
+}
 type Health struct {
-	Protocol      int    `json:"protocol"`
-	CoreType      string `json:"core_type"`
-	JournalID     string `json:"journal_id"`
-	PolicyVersion int64  `json:"policy_version"`
+	Protocol        int    `json:"protocol"`
+	CoreType        string `json:"core_type"`
+	JournalID       string `json:"journal_id"`
+	PolicyVersion   int64  `json:"policy_version"`
+	JournalBoundAck bool   `json:"journal_bound_ack"`
+	PeerPID         int32  `json:"-"`
 }
 type Connection struct {
 	ID            string `json:"connection_id"`
@@ -99,11 +109,12 @@ func New(core string) (*Client, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err = checkPeer(conn); err != nil {
+		pid, err := peerPID(conn)
+		if err != nil {
 			conn.Close()
 			return nil, err
 		}
-		return conn, nil
+		return &peerConnection{Conn: conn, pid: pid}, nil
 	}
 	return &Client{path: path, core: core, http: &http.Client{Transport: &http.Transport{DialContext: dial, DisableKeepAlives: true}, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
@@ -136,12 +147,19 @@ func (c *Client) call(ctx context.Context, method, path string, body []byte, res
 }
 func (c *Client) Health(ctx context.Context) (Health, error) {
 	var h Health
+	var pid atomic.Int32
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		if conn, ok := info.Conn.(*peerConnection); ok {
+			pid.Store(conn.pid)
+		}
+	}})
 	err := c.call(ctx, "GET", "/health", nil, &h)
+	h.PeerPID = pid.Load()
 	expected := c.core
 	if expected == "singbox" {
 		expected = "sing-box"
 	}
-	if err == nil && (h.Protocol != 1 || h.CoreType != expected || !journalID.MatchString(h.JournalID)) {
+	if err == nil && (h.Protocol != flowcore.ProtocolVersion || h.CoreType != expected || !journalID.MatchString(h.JournalID) || h.PeerPID <= 0) {
 		err = errors.New("flow core capability mismatch")
 	}
 	return h, err
@@ -180,13 +198,20 @@ func (c *Client) Journal(ctx context.Context, after int64) (Journal, error) {
 	}
 	return out, err
 }
-func (c *Client) Ack(ctx context.Context, sequence int64) error {
-	data, _ := json.Marshal(map[string]int64{"sequence": sequence})
-	var out struct {
-		Sequence int64 `json:"sequence"`
+func (c *Client) Ack(ctx context.Context, journal string, sequence int64) error {
+	if !journalID.MatchString(journal) || sequence <= 0 {
+		return errors.New("invalid flow journal acknowledgement")
 	}
-	err := c.call(ctx, "POST", "/journal/ack", data, &out)
-	if err == nil && out.Sequence != sequence {
+	var out struct {
+		JournalID string `json:"journal_id"`
+		Sequence  int64  `json:"sequence"`
+	}
+	data, err := json.Marshal(map[string]any{"journal_id": journal, "sequence": sequence})
+	if err != nil {
+		return err
+	}
+	err = c.call(ctx, "POST", "/journal/ack", data, &out)
+	if err == nil && (out.JournalID != journal || out.Sequence != sequence) {
 		return errors.New("flow journal acknowledgement mismatch")
 	}
 	return err

@@ -5,6 +5,7 @@ namespace App\Services\VasmaX;
 use App\Models\Server;
 use App\Models\User;
 use App\Models\VasmaXDevice;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 final class TrafficLedger
@@ -84,14 +85,16 @@ final class TrafficLedger
         return ['batch_id' => $payload['batch_id'], 'accepted' => $accepted, 'duplicates' => $duplicates];
     }
 
-    public function summary(User $user): array
+    public function summary(User $user, ?int $now = null): array
     {
+        $now ??= time();
+        $current = ['daily' => gmdate('Y-m-d', $now), 'monthly' => gmdate('Y-m', $now)];
         $periods = DB::table('v2_vasmax_traffic_periods')->where('user_id', $user->id)
-            ->whereIn('period', [gmdate('Y-m-d'), gmdate('Y-m')])->get()->keyBy('period');
+            ->whereIn('period', $current)->get()->keyBy('period');
         $result = ['timezone' => 'UTC', 'measurement_status' => 'partial'];
-        foreach (['daily' => gmdate('Y-m-d'), 'monthly' => gmdate('Y-m')] as $key => $period) {
+        foreach ($current as $key => $period) {
             $row = $periods->get($period);
-            $used = $row ? (int) $row->upload_bytes + (int) $row->download_bytes : 0;
+            $used = $this->usedBytes($row);
             $limit = $user->{$key . '_quota_bytes'};
             $warning = $limit !== null && ($limit === 0 || $used >= $limit * .8);
             $result[$key] = [
@@ -105,6 +108,9 @@ final class TrafficLedger
 
     public function allows(User $user): bool
     {
+        if ($user->daily_quota_bytes === null && $user->monthly_quota_bytes === null) {
+            return true;
+        }
         $summary = $this->summary($user);
         foreach (['daily', 'monthly'] as $period) {
             if ($summary[$period]['remaining_bytes'] === 0) {
@@ -112,5 +118,34 @@ final class TrafficLedger
             }
         }
         return true;
+    }
+
+    /** @param Collection<int, User> $users @return array<int, true> */
+    public function exhaustedAccounts(Collection $users, int $now): array
+    {
+        $limited = $users->filter(fn (User $user): bool => $user->daily_quota_bytes !== null || $user->monthly_quota_bytes !== null);
+        if ($limited->isEmpty()) {
+            return [];
+        }
+        $day = gmdate('Y-m-d', $now);
+        $month = gmdate('Y-m', $now);
+        $periods = DB::table('v2_vasmax_traffic_periods')->whereIntegerInRaw('user_id', $limited->pluck('id')->all())
+            ->whereIn('period', [$day, $month])->get()->groupBy('user_id');
+        $exhausted = [];
+        foreach ($limited as $user) {
+            $rows = $periods->get($user->id)?->keyBy('period');
+            if (($user->daily_quota_bytes !== null && $this->usedBytes($rows?->get($day)) >= $user->daily_quota_bytes)
+                || ($user->monthly_quota_bytes !== null && $this->usedBytes($rows?->get($month)) >= $user->monthly_quota_bytes)) {
+                $exhausted[$user->id] = true;
+            }
+        }
+        return $exhausted;
+    }
+
+    private function usedBytes(?object $row): int
+    {
+        $up = (int) ($row->upload_bytes ?? 0);
+        $down = (int) ($row->download_bytes ?? 0);
+        return min($up, PHP_INT_MAX - $down) + $down;
     }
 }

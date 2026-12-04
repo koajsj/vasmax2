@@ -4,19 +4,20 @@ package flowcontrol
 
 import (
 	"errors"
-	"golang.org/x/sys/unix"
 	"net"
 	"os"
+
+	"golang.org/x/sys/unix"
 )
 
-func checkPeer(conn net.Conn) error {
+func peerPID(conn net.Conn) (int32, error) {
 	unixConn, ok := conn.(*net.UnixConn)
 	if !ok {
-		return errors.New("invalid flow socket connection")
+		return 0, errors.New("invalid flow socket connection")
 	}
 	raw, err := unixConn.SyscallConn()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var credential *unix.Ucred
 	var peerErr error
@@ -24,13 +25,13 @@ func checkPeer(conn net.Conn) error {
 		credential, peerErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if peerErr != nil {
-		return peerErr
+		return 0, peerErr
 	}
-	if credential == nil || int(credential.Uid) != os.Geteuid() {
-		return errors.New("flow socket peer identity mismatch")
+	if credential == nil || int(credential.Uid) != os.Geteuid() || credential.Pid <= 0 {
+		return 0, errors.New("flow socket peer identity mismatch")
 	}
-	return nil
+	return credential.Pid, nil
 }

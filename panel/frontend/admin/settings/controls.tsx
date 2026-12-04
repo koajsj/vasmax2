@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PropsWithChildren, type ReactNode } from "react";
 import { Button } from "../components/ui/button";
 import type { AdminRequest } from "../AdminRoles";
 
@@ -25,8 +25,8 @@ const errorText = (error: unknown) =>
     error instanceof Error && error.message ? error.message : "请求失败，请重试。";
 
 export function useResource<T>(request: AdminRequest, path: string | null, postBody?: string) {
-    const key = path === null ? null : JSON.stringify([path, postBody]);
     const [revision, setRevision] = useState(0);
+    const key = path === null ? null : JSON.stringify([path, postBody, revision]);
     const [result, setResult] = useState<{ key: string; data?: T; error?: string } | null>(null);
 
     useEffect(() => {
@@ -286,4 +286,21 @@ export function configuredValue(text: string, field: ConfigField) {
         }
     }
     return text;
+}
+
+export function ModalFrame({ label, busy, onClose, children }: PropsWithChildren<{
+    label: string;
+    busy?: boolean;
+    onClose: () => void;
+}>) {
+    const ref = useRef<HTMLDialogElement>(null);
+    useEffect(() => {
+        const dialog = ref.current;
+        dialog?.showModal();
+        return () => dialog?.close();
+    }, []);
+    return <dialog ref={ref} className="modal-frame" aria-label={label} onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onClose();
+    }}>{children}</dialog>;
 }

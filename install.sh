@@ -569,10 +569,15 @@ do_update() {
 }
 
 install_node_binary() (
-    local action="$1" staged_binary="" backup_file="" was_active=0 stopped=0 replaced=0 created_service=0
+    local action="$1" staged_binary="" backup_file="" was_active=0 stopped=0 replaced=0 created_service=0 candidate_started=0 state
     finish_installation() {
         local rc=$? restore error=0
         trap - EXIT
+        if [[ "$rc" -ne 0 && "$candidate_started" -eq 1 ]]; then
+            systemctl stop VasmaX.service || red "无法确认新节点已停止，请先核对服务状态。"
+            red "新节点可能已写入状态。请核对配置和 WAL 兼容性后恢复。原二进制备份：${backup_file:-无}"
+            exit "$rc"
+        fi
         if [[ "$rc" -ne 0 && ( "$stopped" -eq 1 || "$replaced" -eq 1 || "$created_service" -eq 1 ) ]]; then
             red "安装未完成，正在恢复原状态"
             if [[ "$OS_TYPE" != alpine && ( "$was_active" -eq 1 || "$created_service" -eq 1 ) ]]; then
@@ -611,8 +616,13 @@ install_node_binary() (
 
     stage_binary
     init_dirs
-    if [[ "$node_service" -eq 1 ]] && systemctl is-active --quiet VasmaX.service; then
-        was_active=1
+    if [[ "$node_service" -eq 1 ]]; then
+        state="$(systemctl show VasmaX.service --property=ActiveState --value)"
+        case "$state" in
+            active) was_active=1 ;;
+            inactive|failed) ;;
+            *) red "VasmaX 服务状态为 ${state:-未知}，请等待服务状态稳定后再执行安装"; return 1 ;;
+        esac
     fi
     if [[ -f "$INSTALL_PATH" ]]; then
         backup_file="$(mktemp "${INSTALL_PATH}.bak.$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")"
@@ -628,14 +638,15 @@ install_node_binary() (
     if [[ "$action" == install ]]; then
         setup_service
     fi
-    if [[ "$OS_TYPE" != alpine && ( "$was_active" -eq 1 || "$created_service" -eq 1 ) ]]; then
-        systemctl start VasmaX.service
-        systemctl is-active --quiet VasmaX.service
-    fi
     install_self_script
     install_menu_alias
     write_config_reference
     install_geodata_cron
+    if [[ "$OS_TYPE" != alpine && "${VASMAX_DEFER_NODE_START:-0}" != 1 && ( "$was_active" -eq 1 || "$created_service" -eq 1 ) ]]; then
+        candidate_started=1
+        systemctl start VasmaX.service
+        systemctl is-active --quiet VasmaX.service
+    fi
     green "节点二进制已安装或更新，原停止状态保持不变"
 )
 
@@ -646,7 +657,30 @@ main() {
         exit 1
     fi
 
+    if [[ "${1:-}" == vps ]]; then
+        shift
+        local deploy_entry
+        deploy_entry="$(dirname -- "${BASH_SOURCE[0]}")/deploy/vps.sh"
+        if [[ ! -f "$deploy_entry" ]]; then
+            deploy_entry=/var/lib/vasmax2/current/deploy/vps.sh
+        fi
+        [[ -f "$deploy_entry" ]] || { red '请从已审阅的 VasmaX2 源码目录调用 install.sh vps。'; return 1; }
+        exec bash "$deploy_entry" "$@"
+    fi
+
     lock_installation
+
+    local source_state=/var/lib/vasmax2 source_mode=
+    if [[ -e "$source_state/transaction" || -L "$source_state/transaction" ]]; then
+        red '源码部署事务未完成，请先使用 install.sh vps recover。'
+        return 1
+    fi
+    if [[ ! -e "$source_state/uninstalled" && -f "$source_state/current/deploy-mode" ]]; then
+        IFS= read -r source_mode < "$source_state/current/deploy-mode" || return 1
+        case "$source_mode" in
+            node|all) red '当前节点使用源码部署。请使用 install.sh vps 管理安装、更新和卸载。'; return 1 ;;
+        esac
+    fi
 
     case "${1:-}" in
         install) do_install ;;
@@ -656,4 +690,7 @@ main() {
     esac
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    VASMAX_DEFER_NODE_START=0
+    main "$@"
+fi

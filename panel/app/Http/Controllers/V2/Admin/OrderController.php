@@ -159,6 +159,7 @@ class OrderController extends Controller
         $values = $order->toArray();
         unset($values['callback_no']);
         $values['period'] = PlanService::getLegacyPeriod((string) $order->period);
+        $values['can_cancel'] = $order->canCancel();
         $values['payment_source'] = match (true) {
             !$order->paid_at => null,
             $order->callback_no === 'manual_operation' => 'manual_legacy',
@@ -180,7 +181,7 @@ class OrderController extends Controller
     {
         $data = $request->validate(['trade_no' => ['required', 'string', 'max:36']]);
         $order = Order::where('trade_no', $data['trade_no'])->firstOrFail();
-        abort_unless((new OrderService($order))->cancel(), 409, '只有待支付订单可以取消。');
+        abort_unless((new OrderService($order))->cancel(), 409, '只有未绑定支付渠道的待支付订单可以取消。');
         return $this->success(true);
     }
 

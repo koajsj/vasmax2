@@ -1,12 +1,16 @@
 package nginx
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
-	"path/filepath"
+	"regexp"
 	"strings"
 	"vasmax/internal/security"
 )
+
+var redirectPathPattern = regexp.MustCompile(`^/[A-Za-z0-9/_.%~-]*$`)
 
 // AddRedirect adds a 302 redirect rule to the Nginx config.
 // sourcePath must start with "/" and contain no "..".
@@ -19,8 +23,8 @@ func (m *Manager) AddRedirect(domain, sourcePath, targetURL string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	confPath := filepath.Join(m.confDir, domain+".conf")
-	if err := m.validateNginxPath(confPath); err != nil {
+	confPath, _, err := m.ExistingConfig(domain)
+	if err != nil {
 		return err
 	}
 
@@ -39,41 +43,30 @@ func (m *Manager) AddRedirect(domain, sourcePath, targetURL string) error {
 	}
 
 	// Remove existing redirect for this path if present.
-	content = removeBlock(content, tag)
+	content, _ = removeMarkedBlock(content, tag, redirectLocation(sourcePath))
 	content = strings.Replace(content, marker, block+"\n"+marker, 1)
 
-	if err := security.AtomicWrite(confPath, []byte(content), 0644); err != nil {
-		return fmt.Errorf("failed to write nginx config: %w", err)
-	}
-
-	// Validate and reload.
-	if err := m.Validate(); err != nil {
-		// Restore original config on validation failure.
-		_ = security.AtomicWrite(confPath, data, 0644)
-		return fmt.Errorf("redirect config invalid, reverted: %w", err)
-	}
-
-	if err := m.Reload(); err != nil {
+	if err := m.writeRedirectConfig(confPath, data, content); err != nil {
 		return err
 	}
 
 	if m.logger != nil {
-		m.logger.Infof("added redirect: %s -> %s", sourcePath, targetURL)
+		m.logger.Infof("added redirect to the nginx config for %s", domain)
 	}
 	return nil
 }
 
 // RemoveRedirect removes a redirect rule from the Nginx config.
 func (m *Manager) RemoveRedirect(domain, sourcePath string) error {
-	if !strings.HasPrefix(sourcePath, "/") {
-		return fmt.Errorf("source path must start with /")
+	if err := validateRedirectPath(sourcePath); err != nil {
+		return err
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	confPath := filepath.Join(m.confDir, domain+".conf")
-	if err := m.validateNginxPath(confPath); err != nil {
+	confPath, _, err := m.ExistingConfig(domain)
+	if err != nil {
 		return err
 	}
 
@@ -83,39 +76,59 @@ func (m *Manager) RemoveRedirect(domain, sourcePath string) error {
 	}
 
 	tag := redirectTag(sourcePath)
-	content := removeBlock(string(data), tag)
-
-	if err := security.AtomicWrite(confPath, []byte(content), 0644); err != nil {
-		return fmt.Errorf("failed to write nginx config: %w", err)
+	content, removed := removeMarkedBlock(string(data), tag, redirectLocation(sourcePath))
+	if !removed {
+		return nil
 	}
-
-	if err := m.Validate(); err != nil {
-		_ = security.AtomicWrite(confPath, data, 0644)
-		return fmt.Errorf("config invalid after removing redirect, reverted: %w", err)
-	}
-
-	if err := m.Reload(); err != nil {
+	if err := m.writeRedirectConfig(confPath, data, content); err != nil {
 		return err
 	}
 
 	if m.logger != nil {
-		m.logger.Infof("removed redirect: %s", sourcePath)
+		m.logger.Infof("removed redirect from the nginx config for %s", domain)
+	}
+	return nil
+}
+
+func (m *Manager) writeRedirectConfig(path string, previous []byte, content string) error {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("refusing to replace an unavailable or non-regular nginx config: %s", path)
+	}
+	mode := info.Mode().Perm()
+	if err := security.AtomicWrite(path, []byte(content), mode); err != nil {
+		return fmt.Errorf("failed to write nginx config: %w", err)
+	}
+	if err := m.Reload(); err != nil {
+		return errors.Join(err, security.AtomicWrite(path, previous, mode))
 	}
 	return nil
 }
 
 // validateRedirectInput validates redirect source path and target URL.
 func validateRedirectInput(sourcePath, targetURL string) error {
-	if !strings.HasPrefix(sourcePath, "/") {
-		return fmt.Errorf("source path must start with /")
+	if err := validateRedirectPath(sourcePath); err != nil {
+		return err
 	}
-	if strings.Contains(sourcePath, "..") {
-		return fmt.Errorf("source path must not contain parent directory segments")
-	}
-	if !strings.HasPrefix(targetURL, "http://") && !strings.HasPrefix(targetURL, "https://") {
-		return fmt.Errorf("target URL must start with http:// or https://")
+	target, err := url.Parse(targetURL)
+	if err != nil || (target.Scheme != "http" && target.Scheme != "https") ||
+		target.Hostname() == "" || target.User != nil || strings.ContainsAny(targetURL, "\x00\r\n\t \\\"$") {
+		return fmt.Errorf("target must be an HTTP or HTTPS URL without credentials or nginx variables")
 	}
 	return nil
+}
+
+func validateRedirectPath(path string) error {
+	if !redirectPathPattern.MatchString(path) || strings.Contains(path, "..") {
+		return fmt.Errorf("invalid redirect source path")
+	}
+	return nil
+}
+
+func redirectLocation(path string) func(string) bool {
+	return func(block string) bool {
+		return strings.Contains(block, "location = "+path+" {")
+	}
 }
 
 // redirectTag generates a unique tag for a redirect block.
@@ -129,7 +142,7 @@ func generateRedirectBlock(tag, sourcePath, targetURL string) string {
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("    # --- BEGIN %s ---\n", tag))
 	b.WriteString(fmt.Sprintf("    location = %s {\n", sourcePath))
-	b.WriteString(fmt.Sprintf("        return 302 %s;\n", targetURL))
+	fmt.Fprintf(&b, "        return 302 %q;\n", targetURL)
 	b.WriteString("    }\n")
 	b.WriteString(fmt.Sprintf("    # --- END %s ---\n", tag))
 	return b.String()

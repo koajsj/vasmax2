@@ -468,7 +468,7 @@ class Stash extends AbstractProtocol
             'type' => 'socks5',
             'server' => $server['host'],
             'port' => $server['port'],
-            'username' => $password,
+            'username' => $server['auth_username'] ?? $password,
             'password' => $password,
             'udp' => true,
         ];

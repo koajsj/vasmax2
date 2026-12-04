@@ -12,7 +12,7 @@ builds:
       - arm64
     flags:
       - -trimpath
-      - -buildvcs=false
+      - -buildvcs=true
     ldflags:
       - -s -w -X main.version={{.Version}}
 archives:

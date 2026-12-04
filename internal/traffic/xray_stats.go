@@ -27,27 +27,14 @@ func NewXrayStatsCollector(apiAddr, xrayPath string) *XrayStatsCollector {
 	return &XrayStatsCollector{APIAddr: apiAddr, XrayPath: xrayPath}
 }
 
-// Collect reads and resets counters over the local Stats API. Values contain
-// account-level bytes by authenticated core name, with no destination or IP.
-func (x *XrayStatsCollector) Collect() (map[string][2]int64, error) {
-	return x.collect(true)
-}
-
 // CollectCumulative reads counters without resetting them so an interrupted
 // collection can be retried from the persisted baseline.
 func (x *XrayStatsCollector) CollectCumulative() (map[string][2]int64, error) {
-	return x.collect(false)
-}
-
-func (x *XrayStatsCollector) collect(reset bool) (map[string][2]int64, error) {
 	const maxOutput = 32 << 20
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
 	args := []string{"api", "statsquery", "--server=" + x.APIAddr, "-pattern", "user>>>"}
-	if reset {
-		args = append(args, "-reset")
-	}
 	cmd := exec.CommandContext(ctx, x.XrayPath, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

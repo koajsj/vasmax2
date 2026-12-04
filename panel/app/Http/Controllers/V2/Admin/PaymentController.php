@@ -35,10 +35,7 @@ class PaymentController extends Controller
                 // An invalid callback base is reported separately from the enabled flag.
             }
             $row = $payment->toArray();
-            unset($row['uuid']);
-            if (!$full) {
-                $row['notify_domain'] = null;
-            }
+            $row['notify_domain'] = $full ? $payment->notify_domain : null;
             return $row + [
                 'notify_url' => $full ? $notifyUrl : null,
                 'notify_ready' => $notifyUrl !== null,

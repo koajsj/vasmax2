@@ -26,7 +26,7 @@ class PlanController extends Controller
                     ->where(fn ($account) => $account->where('expired_at', '>', time())->orWhereNull('expired_at')),
             ])->get();
 
-        return $this->success($plans)->header('Cache-Control', 'no-store, private');
+        return $this->success($plans->makeHidden(['prices', 'show', 'sell', 'renew']))->header('Cache-Control', 'no-store, private');
     }
 
     public function save(PlanSave $request): JsonResponse
@@ -72,22 +72,6 @@ class PlanController extends Controller
             $plan->archived_at = time();
             $plan->saveOrFail();
         }, 3);
-
-        return $this->success(true);
-    }
-
-    public function update(Request $request): JsonResponse
-    {
-        $data = $request->validate([
-            'id' => ['required', 'integer', 'min:1'],
-            'show' => ['sometimes', 'boolean'],
-            'renew' => ['sometimes', 'boolean'],
-            'sell' => ['sometimes', 'boolean'],
-        ]);
-        $id = $data['id'];
-        unset($data['id']);
-        abort_if($data === [], 422, '请选择需要更新的套餐状态。');
-        DB::transaction(fn () => Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($id)->update($data), 3);
 
         return $this->success(true);
     }

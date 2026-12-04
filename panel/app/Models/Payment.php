@@ -12,7 +12,7 @@ class Payment extends Model
     protected $guarded = ['id'];
     private const ENCRYPTED_PREFIX = 'enc:v1:';
 
-    protected $hidden = ['config'];
+    protected $hidden = ['config', 'uuid', 'notify_domain'];
     protected $casts = [
         'created_at' => 'timestamp',
         'updated_at' => 'timestamp',

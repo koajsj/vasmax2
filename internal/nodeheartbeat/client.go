@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -56,12 +55,8 @@ type heartbeatResponse struct {
 
 // New prepares an HTTPS heartbeat sender from the managed panel configuration.
 func New(baseURL, apiPrefix, keyID, secretFile string) (*Client, error) {
-	if security.ValidateURL(baseURL) != nil {
-		return nil, errors.New("node heartbeat requires a valid HTTPS api_host")
-	}
-	base, err := url.Parse(baseURL)
-	if err != nil || base.Hostname() == "" || base.User != nil || base.ForceQuery || base.RawQuery != "" || strings.Contains(baseURL, "#") {
-		return nil, errors.New("node heartbeat api_host must have a hostname and omit credentials, query, and fragment")
+	if err := security.ValidatePanelURL(baseURL, true); err != nil {
+		return nil, err
 	}
 	if err := security.ValidateAPIPrefix(apiPrefix); err != nil {
 		return nil, errors.New("node heartbeat api_prefix is invalid")
@@ -78,7 +73,7 @@ func New(baseURL, apiPrefix, keyID, secretFile string) (*Client, error) {
 		return nil, err
 	}
 	return &Client{
-		endpoint: strings.TrimRight(base.String(), "/") + "/" + prefix + serverPath,
+		endpoint: strings.TrimRight(baseURL, "/") + "/" + prefix + serverPath,
 		keyID:    keyID,
 		key:      key,
 		httpClient: &http.Client{

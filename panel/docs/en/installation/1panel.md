@@ -1,5 +1,7 @@
 # Quick Deployment Guide for 1Panel
 
+> Historical Xboard-Plus instructions. Use the [VasmaX2 deployment and recovery guide](../../../../deploy/VPS.md) for this repository.
+
 This guide explains how to deploy Xboard-Plus using 1Panel.
 
 ## 1. Environment Preparation

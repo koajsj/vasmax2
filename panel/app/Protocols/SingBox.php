@@ -21,7 +21,6 @@ class SingBox extends AbstractProtocol
         Server::TYPE_HTTP,
     ];
     private $config;
-    const CUSTOM_TEMPLATE_FILE = 'resources/rules/custom.sing-box.json';
     const DEFAULT_TEMPLATE_FILE = 'resources/rules/default.sing-box.json';
 
     /**
@@ -76,7 +75,6 @@ class SingBox extends AbstractProtocol
         $appName = admin_setting('app_name', 'XBoard');
         $this->config = $this->loadConfig();
         $this->buildOutbounds();
-        $this->buildRule();
         $this->adaptConfigForVersion();
         $user = $this->user;
 
@@ -89,9 +87,14 @@ class SingBox extends AbstractProtocol
 
     protected function loadConfig()
     {
-        $jsonData = subscribe_template('singbox');
-
-        return is_array($jsonData) ? $jsonData : json_decode($jsonData, true);
+        $builtIn = json_decode(file_get_contents(base_path(self::DEFAULT_TEMPLATE_FILE)), true, flags: JSON_THROW_ON_ERROR);
+        $content = subscribe_template('singbox');
+        $config = $content === null || trim($content) === '' ? $builtIn : json_decode($content, true, flags: JSON_THROW_ON_ERROR);
+        $version = $this->getSingBoxCoreVersion();
+        if ($config == $builtIn && ($version === null || version_compare($version, '1.13.0', '>='))) {
+            return $this->modernBuiltInConfig($builtIn);
+        }
+        return $config;
     }
 
     protected function buildOutbounds()
@@ -151,20 +154,24 @@ class SingBox extends AbstractProtocol
         return $outbounds;
     }
 
-    /**
-     * Build rule
-     */
-    protected function buildRule()
+    private function modernBuiltInConfig(array $config): array
     {
-        $rules = $this->config['route']['rules'];
-        // Force the nodes ip to be a direct rule
-        // array_unshift($rules, [
-        //     'ip_cidr' => collect($this->servers)->pluck('host')->map(function ($host) {
-        //         return filter_var($host, FILTER_VALIDATE_IP) ? [$host] : Helper::getIpByDomainName($host);
-        //     })->flatten()->unique()->values(),
-        //     'outbound' => 'direct',
-        // ]);
-        $this->config['route']['rules'] = $rules;
+        $config['dns']['servers'] = [
+            ['type' => 'https', 'tag' => 'remote', 'server' => '1.1.1.1', 'detour' => '节点选择'],
+            ['type' => 'https', 'tag' => 'local', 'server' => '223.5.5.5', 'detour' => 'direct'],
+        ];
+        array_shift($config['dns']['rules']);
+        $config['dns']['final'] = 'remote';
+
+        foreach ($config['inbounds'] as &$inbound) {
+            unset($inbound['domain_strategy'], $inbound['endpoint_independent_nat'], $inbound['sniff'], $inbound['sniff_override_destination']);
+        }
+        unset($inbound);
+        $config['outbounds'] = array_values(array_filter($config['outbounds'], fn (array $item): bool => $item['type'] !== 'dns'));
+        array_shift($config['route']['rules']);
+        array_unshift($config['route']['rules'], ['action' => 'sniff'], ['protocol' => 'dns', 'action' => 'hijack-dns']);
+        $config['route']['default_domain_resolver'] = 'local';
+        return $config;
     }
 
     /**

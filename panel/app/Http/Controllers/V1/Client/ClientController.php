@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\Server;
 use App\Protocols\General;
 use App\Services\Plugin\HookManager;
-use App\Services\ServerService;
 use App\Services\SubscriptionCatalog;
 use App\Services\UserService;
 use App\Utils\Helper;
@@ -36,7 +35,7 @@ class ClientController extends Controller
     {
         HookManager::call('client.subscribe.before');
         $selection = $request->validate([
-            'types' => ['nullable', 'string'],
+            'types' => ['nullable', 'string', 'max:512'],
             'filter' => ['nullable', 'string'],
             'flag' => ['nullable', 'string'],
         ] + SubscriptionCatalog::selectionRules());
@@ -52,10 +51,14 @@ class ClientController extends Controller
         }
 
         $deviceServers = null;
+        $deviceUrl = null;
         $device = $request->attributes->get('subscription.device');
         if ($device !== null) {
             $deviceServers = $catalog->forDeviceServers($user, $device, $catalog->serversFor($user, $request));
             abort_if($deviceServers === [], 503, 'Device credentials are awaiting node confirmation');
+            $deviceUrl = $catalog->deviceUrl($user, $device);
+            abort_if($deviceUrl === null, 503, 'Subscription URL is not configured safely');
+            $request->attributes->set('subscription.feed.url', $deviceUrl);
             $user = clone $user;
             $user->uuid = $device->credential_uuid;
         }
@@ -75,23 +78,20 @@ class ClientController extends Controller
             );
             $instance->restrictExportableServers($matches);
             if (in_array($format, ['surge', 'surfboard'], true)) {
-                $url = $device ? $catalog->deviceUrl($user, $device) : $catalog->baseUrl($user);
+                $url = $deviceUrl ?? $catalog->baseUrl($user);
+                abort_if($url === null, 503, 'Subscription URL is not configured safely');
                 $request->attributes->set('subscription.feed.url', $catalog->link($url, $format, $protocol));
             }
             return $instance->handle();
         }
 
-        if ($device !== null) {
-            $request->attributes->set('subscription.feed.url', $catalog->deviceUrl($user, $device));
-        }
         return $this->doSubscribe($request, $user, $deviceServers);
     }
 
     public function doSubscribe(Request $request, $user, $servers = null)
     {
         if ($servers === null) {
-            $servers = ServerService::getAvailableServers($user);
-            $servers = HookManager::filter('client.subscribe.servers', $servers, $user, $request);
+            $servers = app(SubscriptionCatalog::class)->serversFor($user, $request);
         }
 
         $clientInfo = $this->getClientInfo($request);
@@ -131,12 +131,12 @@ class ClientController extends Controller
             return Server::VALID_TYPES;
         }
 
-        $requested = collect(preg_split('/[|,｜]+/', $typeInputString))
-            ->map(fn($type) => trim($type))
-            ->filter() // Remove empty strings that might result from multiple delimiters
-            ->all();
+        $requested = array_map(static function (string $type): ?string {
+            $type = strtolower(trim($type));
+            return $type === 'hysteria2' ? $type : Server::normalizeType($type);
+        }, preg_split('/[|,｜]+/', $typeInputString));
 
-        return array_values(array_intersect($requested, Server::VALID_TYPES));
+        return array_values(array_intersect($requested, [...Server::VALID_TYPES, 'hysteria2']));
     }
 
     /**
@@ -160,9 +160,12 @@ class ClientController extends Controller
     private function filterServers(array $servers, array $allowedTypes, ?array $filterKeywords): array
     {
         return collect($servers)->filter(function ($server) use ($allowedTypes, $filterKeywords) {
-            // Condition 1: Server type must be in the list of allowed types
-            if ($allowedTypes && !in_array($server['type'], $allowedTypes)) {
-                return false; // Filter out (don't keep)
+            $type = $server['type'];
+            $selectedHysteria2 = $type === Server::TYPE_HYSTERIA
+                && (int) data_get($server, 'protocol_settings.version', 1) === 2
+                && in_array('hysteria2', $allowedTypes, true);
+            if (!in_array($type, $allowedTypes, true) && !$selectedHysteria2) {
+                return false;
             }
 
             // Condition 2: If filterKeywords are provided, at least one keyword must match

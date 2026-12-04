@@ -56,12 +56,17 @@ class ConfigController extends Controller
         if (blank($hookUrl)) {
             return $this->fail([422, 'Telegram Webhook地址未配置']);
         }
+        $parsed = parse_url($hookUrl);
+        abort_unless($parsed && strtolower($parsed['scheme'] ?? '') === 'https' && isset($parsed['host'])
+            && !isset($parsed['user']) && !isset($parsed['pass']) && !isset($parsed['query']) && !isset($parsed['fragment']),
+            422, 'Telegram Webhook 必须使用不含凭证和查询参数的 HTTPS 地址。');
         $token = (string) admin_setting('telegram_bot_token', '');
         abort_if($token === '', 422, '请先保存 Telegram 机器人密钥。');
 
         $telegramService = new TelegramService();
         $telegramService->getMe();
-        $telegramService->setWebhook(url: $hookUrl . '?' . http_build_query(['access_token' => md5($token)]));
+        $telegramService->setWebhook($hookUrl, TelegramService::webhookSecret($token));
+        admin_setting(['telegram_webhook_header_auth' => true]);
         $telegramService->registerBotCommands();
         return $this->success(['success' => true])->header('Cache-Control', 'no-store');
     }
@@ -91,21 +96,6 @@ class ConfigController extends Controller
     private function getConfigMappings(): array
     {
         return [
-            'invite' => [
-                'invite_force' => (bool) admin_setting('invite_force', 0),
-                'invite_commission' => admin_setting('invite_commission', 10),
-                'invite_gen_limit' => admin_setting('invite_gen_limit', 5),
-                'invite_never_expire' => (bool) admin_setting('invite_never_expire', 0),
-                'commission_first_time_enable' => (bool) admin_setting('commission_first_time_enable', 1),
-                'commission_auto_check_enable' => (bool) admin_setting('commission_auto_check_enable', 1),
-                'commission_withdraw_limit' => admin_setting('commission_withdraw_limit', 100),
-                'commission_withdraw_method' => admin_setting('commission_withdraw_method', Dict::WITHDRAW_METHOD_WHITELIST_DEFAULT),
-                'withdraw_close_enable' => (bool) admin_setting('withdraw_close_enable', 0),
-                'commission_distribution_enable' => (bool) admin_setting('commission_distribution_enable', 0),
-                'commission_distribution_l1' => admin_setting('commission_distribution_l1'),
-                'commission_distribution_l2' => admin_setting('commission_distribution_l2'),
-                'commission_distribution_l3' => admin_setting('commission_distribution_l3')
-            ],
             'site' => [
                 'logo' => admin_setting('logo'),
                 'force_https' => (int) admin_setting('force_https', 0),
@@ -117,17 +107,9 @@ class ConfigController extends Controller
                 'try_out_plan_id' => (int) admin_setting('try_out_plan_id', 0),
                 'try_out_hour' => (int) admin_setting('try_out_hour', 1),
                 'tos_url' => admin_setting('tos_url'),
-                'currency' => admin_setting('currency', 'CNY'),
-                'currency_symbol' => admin_setting('currency_symbol', '¥'),
-                'ticket_must_wait_reply' => (bool) admin_setting('ticket_must_wait_reply', 0),
             ],
             'subscribe' => [
-                'plan_change_enable' => (bool) admin_setting('plan_change_enable', 1),
                 'reset_traffic_method' => (int) admin_setting('reset_traffic_method', 0),
-                'surplus_enable' => (bool) admin_setting('surplus_enable', 1),
-                'new_order_event_id' => (int) admin_setting('new_order_event_id', 0),
-                'renew_order_event_id' => (int) admin_setting('renew_order_event_id', 0),
-                'change_order_event_id' => (int) admin_setting('change_order_event_id', 0),
                 'show_info_to_server_enable' => (bool) admin_setting('show_info_to_server_enable', 0),
                 'show_protocol_to_server_enable' => (bool) admin_setting('show_protocol_to_server_enable', 0),
                 'default_remind_expire' => (bool) admin_setting('default_remind_expire', 1),

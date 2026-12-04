@@ -3,8 +3,10 @@ import { createRoot } from "react-dom/client";
 import { Button } from "./components/ui/button";
 import { AdminRoles } from "./AdminRoles";
 import { NodeDetails } from "./NodeDetails";
-import { OrdersPage, PlansPage } from "./Commerce";
-import { PaymentsPage, PluginsPage, SystemConfigPage } from "./SettingsPages";
+import { PlansPage } from "./PlansPage";
+import { PluginsPage, SystemConfigPage } from "./SettingsPages";
+import { NoticesPage } from "./NoticesPage";
+import { ModalFrame } from "./settings/controls";
 import "./admin.css";
 
 declare global {
@@ -17,10 +19,9 @@ type RecordValue = Record<string, any>;
 type Section =
     | "administrators"
     | "plans"
-    | "orders"
-    | "payments"
     | "plugins"
     | "config"
+    | "notices"
     | "overview"
     | "users"
     | "traffic"
@@ -34,6 +35,7 @@ type Section =
     | "settings";
 const prefix = `/api/v2/${encodeURIComponent(window.VASMAX_ADMIN_PATH)}`;
 const sessionKey = "vasmax.admin.authorization";
+const sessionExpiredKey = "vasmax.admin.session-expired";
 // The existing published admin stores its bearer in a JSON envelope under this key.
 try {
     const saved = JSON.parse(
@@ -53,14 +55,13 @@ const labels: Record<Section, string> = {
     overview: "系统总览",
     users: "用户管理",
     devices: "设备管理",
-    plans: "套餐管理",
-    orders: "订单管理",
-    payments: "支付管理",
+    plans: "权限方案",
     subscriptions: "订阅管理",
     nodes: "节点管理",
     online: "在线监控",
     audit: "网站访问审计",
     traffic: "流量分析",
+    notices: "公告",
     plugins: "插件管理",
     administrators: "管理员管理",
     security: "安全设置",
@@ -84,6 +85,8 @@ const bytes = (v: unknown) => {
     }
     return `${value.toFixed(2)} ${units[unit]}`;
 };
+const combinedBytes = (upload: unknown, download: unknown) =>
+    upload == null || download == null ? "—" : bytes(Number(upload) + Number(download));
 const date = (v: unknown) =>
     v ? new Date(Number(v) * 1000).toLocaleString("zh-CN") : "—";
 const randomPassword = () => {
@@ -126,8 +129,18 @@ async function request(
         referrerPolicy: "no-referrer",
     });
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok)
-        throw new Error(payload.message || `请求失败 (${response.status})`);
+    if (!response.ok) {
+        if (auth && token && sessionStorage.getItem(sessionKey) === token && path.startsWith(`${prefix}/`) &&
+            (response.status === 401 || (response.status === 403 && payload.message === "Unauthorized"))) {
+            sessionStorage.removeItem(sessionKey);
+            localStorage.removeItem("XBOARD_ACCESS_TOKEN");
+            sessionStorage.setItem(sessionExpiredKey, "1");
+            window.location.reload();
+        }
+        const details = Object.values(payload.errors || {}).flat().join("，");
+        throw new Error(details || payload.message || `请求失败 (${response.status})`);
+    }
+    if (!payload || !Object.hasOwn(payload, "data")) throw new Error("服务端响应格式无效");
     return payload.data;
 }
 const adminRequest = (path: string, init?: RequestInit) => request(`${prefix}/${path}`, init);
@@ -357,26 +370,36 @@ function Login({ onLogin }: { onLogin: () => void }) {
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
     const [answers, setAnswers] = useState<RecordValue>({});
-    const [error, setError] = useState("");
+    const [error, setError] = useState(() => sessionStorage.getItem(sessionExpiredKey) ? "管理会话已失效，请重新登录。" : "");
     const [busy, setBusy] = useState(false);
+    const [passwordSetup, setPasswordSetup] = useState(false);
     const captchaHost = useRef<HTMLDivElement>(null);
     const providerRef = useRef<any>(null);
     const siteKey = useRef("");
     const [externalToken, setExternalToken] = useState("");
     const [captchaReady, setCaptchaReady] = useState(false);
+    const [captchaError, setCaptchaError] = useState("");
+    const [captchaLoading, setCaptchaLoading] = useState(true);
+    const captchaScripts = useRef(new Map<string, Promise<void>>());
     const refresh = useCallback(async () => {
+        setCaptchaLoading(true);
+        setCaptchaError("");
+        setBundle(null);
+        setAnswers({});
+        setExternalToken("");
+        setCaptchaReady(false);
         try {
             setBundle(
                 await request("/api/v2/captcha/bundle?scene=admin", {}, false),
             );
-            setAnswers({});
-            setExternalToken("");
-            setCaptchaReady(false);
         } catch (e) {
-            setError((e as Error).message);
+            setCaptchaError((e as Error).message);
+        } finally {
+            setCaptchaLoading(false);
         }
     }, []);
     useEffect(() => {
+        sessionStorage.removeItem(sessionExpiredKey);
         void refresh();
     }, [refresh]);
     const external = bundle?.types?.some(
@@ -411,15 +434,26 @@ function Login({ onLogin }: { onLogin: () => void }) {
                         : provider === "recaptcha-v3"
                           ? `https://www.google.com/recaptcha/api.js?render=${encodeURIComponent(key)}`
                           : "https://www.google.com/recaptcha/api.js?render=explicit";
-                await new Promise<void>((resolve, reject) => {
-                    const script = document.createElement("script");
-                    script.src = url;
-                    script.async = true;
-                    script.onload = () => resolve();
-                    script.onerror = () =>
-                        reject(new Error("无法加载验证码服务"));
-                    document.head.appendChild(script);
-                });
+                const scripts = captchaScripts.current;
+                let scriptReady = scripts.get(url);
+                if (!scriptReady) {
+                    scriptReady = new Promise<void>((resolve, reject) => {
+                        const script = document.createElement("script");
+                        script.src = url;
+                        script.async = true;
+                        script.onload = () => resolve();
+                        script.onerror = () => {
+                            script.remove();
+                            reject(new Error("无法加载验证码服务"));
+                        };
+                        document.head.appendChild(script);
+                    }).catch((err: unknown) => {
+                        scripts.delete(url);
+                        throw err;
+                    });
+                    scripts.set(url, scriptReady);
+                }
+                await scriptReady;
                 if (!active) return;
                 providerRef.current =
                     provider === "turnstile"
@@ -432,13 +466,19 @@ function Login({ onLogin }: { onLogin: () => void }) {
                     captchaHost.current.replaceChildren();
                     providerRef.current.render(captchaHost.current, {
                         sitekey: key,
-                        callback: (value: string) => setExternalToken(value),
-                        "expired-callback": () => setExternalToken(""),
+                        callback: (value: string) => { if (active) setExternalToken(value); },
+                        "expired-callback": () => { if (active) setExternalToken(""); },
+                        "error-callback": () => {
+                            if (active) {
+                                setExternalToken("");
+                                setCaptchaError("验证码暂不可用，请重试。");
+                            }
+                        },
                     });
                 }
                 setCaptchaReady(true);
             } catch (e) {
-                if (active) setError((e as Error).message);
+                if (active) setCaptchaError((e as Error).message);
             }
         })();
         return () => {
@@ -447,8 +487,10 @@ function Login({ onLogin }: { onLogin: () => void }) {
     }, [bundle, provider]);
     async function submit(e: React.FormEvent) {
         e.preventDefault();
+        if (busy || !bundle || captchaError || (external && (!captchaReady || (provider !== "recaptcha-v3" && !externalToken)))) return;
         setBusy(true);
         setError("");
+        setPasswordSetup(false);
         try {
             const form: RecordValue = {
                 ...(username.includes("@")
@@ -486,12 +528,20 @@ function Login({ onLogin }: { onLogin: () => void }) {
                           : "recaptcha_data"
                 ] = token;
             }
-            const data = await send("/api/v1/passport/auth/login", form);
+            const data = await request("/api/v1/passport/auth/login", { method: "POST", body: JSON.stringify(form) }, false);
             if (!data?.auth_data) throw new Error("登录响应缺少认证信息");
+            if (!data.is_admin || data.must_change_password) {
+                await request("/api/v1/passport/auth/logout", {
+                    method: "POST", headers: { Authorization: data.auth_data },
+                }, false).catch(() => undefined);
+                setPasswordSetup(Boolean(data.must_change_password));
+                throw new Error(data.must_change_password ? "请先到个人中心修改初始密码。" : "此账号没有管理权限。");
+            }
             sessionStorage.setItem(sessionKey, data.auth_data);
             setPassword("");
             onLogin();
         } catch (error) {
+            setPassword("");
             setError((error as Error).message);
             await refresh();
         } finally {
@@ -575,10 +625,17 @@ function Login({ onLogin }: { onLogin: () => void }) {
                         {error}
                     </p>
                 )}
+                {passwordSetup && <a href="/account">前往个人中心修改密码</a>}
+                {captchaError && <p className="error" role="alert">{captchaError}</p>}
+                {captchaError && <Button type="button" variant="outline" disabled={busy || captchaLoading}
+                    onClick={() => void refresh()}>重试加载验证码</Button>}
+                {!captchaError && (captchaLoading || (external && !captchaReady)) &&
+                    <p role="status">正在准备验证码…</p>}
                 <Button
                     disabled={
                         busy ||
                         !bundle ||
+                        Boolean(captchaError) ||
                         (external &&
                             (!captchaReady ||
                                 (provider !== "recaptcha-v3" &&
@@ -617,6 +674,7 @@ type LiveConnection = {
     destination_ip?: string | null;
     start_time?: number | null;
     last_seen?: number | null;
+    reported_at?: number | null;
     connection_status?: string | null;
     upload_bytes?: number | null;
     download_bytes?: number | null;
@@ -676,16 +734,56 @@ function OnlineConnections({
     const [results, setResults] = useState<DisconnectResult[]>([]);
     const [metrics, setMetrics] = useState<RecordValue | null>(null);
     const [lookup, setLookup] = useState<ConnectionSnapshot | null>(null);
+    const [lookingUp, setLookingUp] = useState(false);
+    const [inventoryLoading, setInventoryLoading] = useState(true);
+    const lookupRequest = useRef<AbortController | null>(null);
+    const disconnectPending = useRef(false);
     const [error, setError] = useState("");
     const [statusError, setStatusError] = useState("");
+    const [receiptTimedOut, setReceiptTimedOut] = useState(false);
+    const [receiptRevision, setReceiptRevision] = useState(0);
     const [submitting, setSubmitting] = useState(false);
     const [refreshCount, setRefreshCount] = useState(0);
+    const selection = target.trim();
+    const validSelection = (scope === "account" ? /^[1-9]\d{0,9}$/ : /^[a-f0-9]{32}$/).test(selection);
+    useEffect(() => () => lookupRequest.current?.abort(), []);
+
+    function clearLookup() {
+        lookupRequest.current?.abort();
+        lookupRequest.current = null;
+        setLookup(null);
+        setLookingUp(false);
+    }
+    async function findConnections() {
+        if (!validSelection) return;
+        clearLookup();
+        const controller = new AbortController();
+        const { signal } = controller;
+        lookupRequest.current = controller;
+        setLookingUp(true);
+        setError("");
+        const params = new URLSearchParams({ [scope === "account" ? "user_id" : "device_id"]: selection });
+        try {
+            const data = await request(`${endpoint}/lookup?${params}`, { signal });
+            if (!signal.aborted) setLookup(data);
+        } catch (err) {
+            if (!signal.aborted) setError((err as Error).message);
+        } finally {
+            if (lookupRequest.current === controller) {
+                lookupRequest.current = null;
+                setLookingUp(false);
+            }
+        }
+    }
     const load = useCallback(
         async (signal: AbortSignal) => {
+            setInventoryLoading(true);
             setError("");
+            let hasInventory = false;
             try {
                 const inventory = await request(endpoint, { signal });
                 if (signal.aborted) return;
+                hasInventory = true;
                 setNodes(inventory.items);
                 setMetrics(inventory.metrics || null);
                 if (
@@ -704,9 +802,15 @@ function OnlineConnections({
                 }
             } catch (e) {
                 if (!signal.aborted) {
+                    if (!hasInventory) {
+                        setNodes([]);
+                        setMetrics(null);
+                    }
                     setSnapshot(null);
                     setError((e as Error).message);
                 }
+            } finally {
+                if (!signal.aborted) setInventoryLoading(false);
             }
         },
         [endpoint, server],
@@ -718,13 +822,15 @@ function OnlineConnections({
     }, [load, refreshCount]);
     useEffect(() => {
         if (!batch?.id) return;
+        const id = batch.id;
         const controller = new AbortController();
         let timer: number;
         const deadline = Date.now() + 130_000;
+        setReceiptTimedOut(false);
         async function poll() {
             try {
                 const response = await request(
-                    `${endpoint}/disconnect/${batch?.id}`,
+                    `${endpoint}/disconnect/${id}`,
                     { signal: controller.signal },
                 );
                 if (controller.signal.aborted) return;
@@ -745,26 +851,30 @@ function OnlineConnections({
                 setStatusError((e as Error).message);
             }
             if (Date.now() < deadline) timer = window.setTimeout(poll, 5000);
+            else setReceiptTimedOut(true);
         }
         void poll();
         return () => {
             controller.abort();
             window.clearTimeout(timer);
         };
-    }, [batch?.id, endpoint]);
-    async function disconnect(body: object) {
-        if (!window.confirm("断开当前匹配的代理连接？客户端仍可重连。")) return;
+    }, [batch?.id, endpoint, receiptRevision]);
+    async function disconnect(body: object, targetLabel: string) {
+        if (disconnectPending.current || !window.confirm(`断开${targetLabel}的代理连接？客户端仍可重连。`)) return;
+        disconnectPending.current = true;
         setSubmitting(true);
         setError("");
         setStatusError("");
         try {
             const data = await send(`${endpoint}/disconnect`, body);
-            setLookup(null);
+            clearLookup();
             setResults([]);
+            setReceiptTimedOut(false);
             setBatch(data);
         } catch (e) {
             setError((e as Error).message);
         } finally {
+            disconnectPending.current = false;
             setSubmitting(false);
         }
     }
@@ -779,19 +889,25 @@ function OnlineConnections({
                 </div>
                 <Button
                     variant="outline"
+                    disabled={inventoryLoading}
                     onClick={() => setRefreshCount((value) => value + 1)}
                 >
                     刷新
                 </Button>
             </div>
             {error && <p role="alert">{error}</p>}
+            {inventoryLoading && <p role="status">正在读取节点快照…</p>}
+            {!inventoryLoading && !error && !nodes.length && <p className="empty">当前没有已登记节点。</p>}
             {metrics && (
                 <p>
                     节点覆盖 {number(metrics.covered_nodes)} /{" "}
-                    {number(metrics.total_nodes)} · 在线连接{" "}
-                    {number(metrics.online_connections)} · 在线用户{" "}
-                    {number(metrics.online_users)} · 在线设备{" "}
-                    {number(metrics.online_devices)}
+                    {number(metrics.total_nodes)} · 登记设备 {number(metrics.registered_devices)} ·{" "}
+                    {metrics.online_connections == null ? "已观测连接" : "在线连接"}{" "}
+                    {number(metrics.online_connections ?? metrics.observed_connections)} ·{" "}
+                    {metrics.online_users == null ? "已观测用户" : "在线用户"}{" "}
+                    {number(metrics.online_users ?? metrics.observed_users)} ·{" "}
+                    {metrics.online_devices == null ? "已观测在线设备" : "在线设备"}{" "}
+                    {number(metrics.online_devices ?? metrics.observed_devices)}
                 </p>
             )}
             <div className="table-scroll">
@@ -819,7 +935,7 @@ function OnlineConnections({
                                 <td>
                                     <Button
                                         variant="outline"
-                                        disabled={node.status !== "ready"}
+                                        disabled={node.status !== "ready" || inventoryLoading}
                                         onClick={() => {
                                             const next = String(node.id);
                                             if (next === server)
@@ -842,14 +958,15 @@ function OnlineConnections({
             </div>
             {nodes.some((node) => node.status === "ready") && (
                 <form
-                    className="toolbar"
+                    className="toolbar wrap connection-actions"
                     onSubmit={(event) => {
                         event.preventDefault();
-                        const selection = target.trim();
+                        if (!validSelection) return;
                         void disconnect(
                             scope === "account"
                                 ? { scope, user_id: selection }
                                 : { scope, device_id: selection },
+                            `${scope === "account" ? "用户" : "设备"} ${selection}`,
                         );
                     }}
                 >
@@ -864,7 +981,7 @@ function OnlineConnections({
                                         : "account",
                                 );
                                 setTarget("");
-                                setLookup(null);
+                                clearLookup();
                             }}
                         >
                             <option value="account">账号</option>
@@ -877,8 +994,12 @@ function OnlineConnections({
                             value={target}
                             onChange={(event) => {
                                 setTarget(event.target.value);
-                                setLookup(null);
+                                clearLookup();
                             }}
+                            inputMode={scope === "account" ? "numeric" : "text"}
+                            maxLength={scope === "account" ? 10 : 32}
+                            autoComplete="off"
+                            spellCheck={false}
                             required
                             pattern={
                                 scope === "account"
@@ -890,23 +1011,12 @@ function OnlineConnections({
                     <Button
                         type="button"
                         variant="outline"
-                        disabled={!target.trim() || submitting}
-                        onClick={() => {
-                            const params = new URLSearchParams({
-                                [scope === "account" ? "user_id" : "device_id"]:
-                                    target.trim(),
-                            });
-                            setError("");
-                            void request(`${endpoint}/lookup?${params}`)
-                                .then(setLookup)
-                                .catch((error) =>
-                                    setError((error as Error).message),
-                                );
-                        }}
+                        disabled={!validSelection || submitting || lookingUp}
+                        onClick={() => void findConnections()}
                     >
-                        查询匹配连接
+                        {lookingUp ? "查询中…" : "查询匹配连接"}
                     </Button>
-                    <Button type="submit" disabled={submitting}>
+                    <Button type="submit" disabled={!validSelection || submitting}>
                         断开匹配连接
                     </Button>
                 </form>
@@ -918,7 +1028,7 @@ function OnlineConnections({
                             <h3>
                                 {index === 0
                                     ? `${nodes.find((node) => String(node.id) === server)?.name || "节点"} · 连接快照`
-                                    : "账号或设备匹配结果"}
+                                    : `${scope === "account" ? "用户" : "设备"} ${selection} · 匹配结果`}
                             </h3>
                             <p>
                                 {index === 0
@@ -927,7 +1037,7 @@ function OnlineConnections({
                                 · 显示 {view.items.length} / {view.count} 条
                                 {view.truncated ? "，结果已截断" : ""}
                             </p>
-                            <div className="table-scroll">
+                            {view.items.length === 0 ? <p className="empty">当前快照没有匹配的连接。</p> : <div className="table-scroll">
                                 <table>
                                     <thead>
                                         <tr>
@@ -942,22 +1052,24 @@ function OnlineConnections({
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {view.items.map((item) => (
+                                        {view.items.map((item) => {
+                                            const nodeId = item.node_id ?? (index === 0 ? Number(server) : 0);
+                                            return (
                                             <tr
-                                                key={`${item.node_id || server}-${item.connection_id}`}
+                                                key={`${nodeId}-${item.connection_id}`}
                                             >
                                                 <td>
                                                     {item.node_name ||
                                                         nodes.find(
                                                             (n) =>
-                                                                String(n.id) ===
-                                                                server,
+                                                                n.id === nodeId,
                                                         )?.name ||
                                                         "—"}
                                                     <small>
                                                         {item.core_type ||
                                                             "核心未知"}
                                                     </small>
+                                                    {index !== 0 && item.reported_at != null && <small>快照 {date(item.reported_at)}</small>}
                                                 </td>
                                                 <td>
                                                     <code>
@@ -1000,28 +1112,25 @@ function OnlineConnections({
                                                 <td>
                                                     <Button
                                                         variant="outline"
-                                                        disabled={submitting}
+                                                        disabled={submitting || !nodeId || (index === 0 && inventoryLoading)}
                                                         onClick={() =>
                                                             void disconnect({
                                                                 scope: "connection",
-                                                                server_id:
-                                                                    item.node_id ||
-                                                                    Number(
-                                                                        server,
-                                                                    ),
+                                                                server_id: nodeId,
                                                                 connection_id:
                                                                     item.connection_id,
-                                                            })
+                                                            }, `连接 ${item.connection_id}`)
                                                         }
                                                     >
                                                         断开此连接
                                                     </Button>
                                                 </td>
                                             </tr>
-                                        ))}
+                                            );
+                                        })}
                                     </tbody>
                                 </table>
-                            </div>
+                            </div>}
                         </div>
                     ),
             )}
@@ -1035,6 +1144,10 @@ function OnlineConnections({
                     {statusError && (
                         <p role="alert">回执读取失败。{statusError}</p>
                     )}
+                    {receiptTimedOut && <div className="toolbar wrap">
+                        <span role="status">等待回执已超时，节点执行结果仍待确认。</span>
+                        <Button variant="outline" onClick={() => setReceiptRevision((value) => value + 1)}>继续查询回执</Button>
+                    </div>}
                     <ul>
                         {[...batch.unavailable, ...results].map((item) => (
                             <li key={item.server_id}>
@@ -1082,12 +1195,14 @@ function App() {
         per_page: 20,
     });
     const [query, setQuery] = useState("");
+    const [queryDraft, setQueryDraft] = useState("");
     const [stateFilter, setStateFilter] = useState("");
     const [page, setPage] = useState(1);
     const [sort, setSort] = useState("id");
     const [direction, setDirection] = useState("desc");
     const [options, setOptions] = useState<RecordValue>({});
     const [detail, setDetail] = useState<RecordValue | null>(null);
+    const [detailLoading, setDetailLoading] = useState(false);
     const [devices, setDevices] = useState<RecordValue[]>([]);
     const [devicePolicy, setDevicePolicy] = useState<RecordValue | null>(null);
     const [accountPolicy, setAccountPolicy] = useState<RecordValue | null>(
@@ -1110,6 +1225,14 @@ function App() {
     const [flowDomainData, setFlowDomainData] = useState<RecordValue | null>(
         null,
     );
+    const [flowDomainQuery, setFlowDomainQuery] = useState<URLSearchParams | null>(null);
+    const [flowDomainLoading, setFlowDomainLoading] = useState(false);
+    const flowDomainRequest = useRef<AbortController | null>(null);
+    const detailRequest = useRef<AbortController | null>(null);
+    const detailTarget = useRef<number | null>(null);
+    const [reading, setReading] = useState(false);
+    const [readError, setReadError] = useState("");
+    const [readRevision, setReadRevision] = useState(0);
     const [directoryPage, setDirectoryPage] = useState(1);
     const [directory, setDirectory] = useState<RecordValue | null>(null);
     const [directoryUser, setDirectoryUser] = useState("");
@@ -1124,7 +1247,10 @@ function App() {
     const [confirmPassword, setConfirmPassword] = useState("");
     const [forceChange, setForceChange] = useState(true);
     const [resetTarget, setResetTarget] = useState<number | null>(null);
+    const writing = useRef(false);
     const run = useCallback(async (fn: () => Promise<any>, success = "") => {
+        if (writing.current) return undefined;
+        writing.current = true;
         setError("");
         setMessage("");
         setBusy(true);
@@ -1133,13 +1259,14 @@ function App() {
             if (success) setMessage(success);
             return result;
         } catch (e) {
-            setError((e as Error).message);
+            if (!(e instanceof DOMException && e.name === "AbortError")) setError((e as Error).message);
             return undefined;
         } finally {
+            writing.current = false;
             setBusy(false);
         }
     }, []);
-    const loadUsers = useCallback(async () => {
+    const loadUsers = useCallback(async (signal: AbortSignal) => {
         const params = new URLSearchParams({
             q: query,
             state: stateFilter,
@@ -1148,40 +1275,53 @@ function App() {
             sort,
             direction,
         });
-        const data = await request(`${prefix}/vasmax/users?${params}`);
-        setList(data);
+        const data = await request(`${prefix}/vasmax/users?${params}`, { signal });
+        if (!signal.aborted) setList(data);
     }, [query, stateFilter, page, sort, direction]);
-    const loadDetail = useCallback(async (id: number) => {
-        const [user, deviceList] = await Promise.all([
-            request(`${prefix}/vasmax/users/${id}`),
-            request(`${prefix}/user/${id}/devices`),
-        ]);
-        setDetail(user);
-        setDevices(deviceList.items || []);
-        setDeviceTraffic({});
-        setAccountPolicy(null);
-        void request(`${prefix}/vasmax/users/${id}/flow-policy`)
-            .then(setAccountPolicy)
-            .catch(() => setAccountPolicy(null));
-        try {
-            const traffic = await request(
-                `${prefix}/user/${id}/devices/traffic`,
-            );
-            setDeviceTraffic(
-                Object.fromEntries(
-                    traffic.devices.map((item: RecordValue) => [
-                        item.device_id,
-                        item,
-                    ]),
-                ),
-            );
-        } catch {
+    const loadDetail = useCallback(async (id: number, select = false) => {
+        if (!select && detailTarget.current !== id) return;
+        detailRequest.current?.abort();
+        const controller = new AbortController();
+        const { signal } = controller;
+        setReadError("");
+        if (detailTarget.current !== id) {
+            setDetail(null);
+            setDevices([]);
             setDeviceTraffic({});
+            setAccountPolicy(null);
+        }
+        detailTarget.current = id;
+        detailRequest.current = controller;
+        const readAccount = Promise.all([
+            request(`${prefix}/vasmax/users/${id}`, { signal }),
+            request(`${prefix}/user/${id}/devices`, { signal }),
+        ]).then(([user, deviceList]) => {
+            if (signal.aborted) return;
+            setDetail(user);
+            setDevices(deviceList.items || []);
+        });
+        try {
+            const [account, policy, traffic] = await Promise.allSettled([
+                readAccount,
+                request(`${prefix}/vasmax/users/${id}/flow-policy`, { signal }),
+                request(`${prefix}/user/${id}/devices/traffic`, { signal }),
+            ]);
+            if (signal.aborted) return;
+            if (account.status === "rejected") throw account.reason;
+            setAccountPolicy(policy.status === "fulfilled" ? policy.value : null);
+            setDeviceTraffic(traffic.status === "fulfilled" ? Object.fromEntries(
+                traffic.value.devices.map((item: RecordValue) => [item.device_id, item]),
+            ) : {});
+            if (policy.status === "rejected" || traffic.status === "rejected") {
+                setReadError("部分用户策略或设备流量暂不可用。");
+            }
+        } finally {
+            if (detailRequest.current === controller) detailRequest.current = null;
         }
     }, []);
-    const loadNodes = useCallback(async () => {
-        const result = await adminRequest("vasmax/nodes");
-        setNodes(Array.isArray(result) ? result : result.items || []);
+    const loadNodes = useCallback(async (signal: AbortSignal) => {
+        const result = await adminRequest("vasmax/nodes", { signal });
+        if (!signal.aborted) setNodes(Array.isArray(result) ? result : result.items || []);
     }, []);
     useEffect(() => {
         if (!logged) return;
@@ -1192,53 +1332,90 @@ function App() {
             .catch((err: Error) => { if (!controller.signal.aborted) setAdminSessionError(err.message); });
         return () => controller.abort();
     }, [logged, sessionRetry]);
+    const dashboardSection = section === "overview" || section === "traffic";
+    const accountSection = section === "users" || section === "subscriptions";
+    const dashboardFilter = dashboardSection ? (days !== "custom" ? `days=${days}` : start && end ? String(new URLSearchParams({ start, end })) : "") : "";
+    const activeUserLoader = accountSection ? loadUsers : null;
+    const directorySection = section === "devices" || section === "security" ? section : null;
+    const directoryQuery = directorySection ? String(new URLSearchParams({ page: String(directoryPage), ...(directoryUser ? { user_id: directoryUser } : {}) })) : "";
+    const logQuery = section === "operations" ? String(new URLSearchParams({ page: String(logPage), ...logFilter })) : "";
+    useEffect(() => {
+        if (!logged || !accountSection) return;
+        const controller = new AbortController();
+        void request(`${prefix}/vasmax/options`, { signal: controller.signal })
+            .then((value) => { if (!controller.signal.aborted) setOptions(value); })
+            .catch((err: Error) => { if (!controller.signal.aborted) setReadError(err.message); });
+        return () => controller.abort();
+    }, [logged, accountSection, readRevision]);
     useEffect(() => {
         if (!logged || !section) return;
-        void run(async () => {
-            if (
-                (section === "overview" || section === "traffic") &&
-                (days !== "custom" || (start && end))
-            )
-                setOverview(
-                    await request(
-                        `${prefix}/dashboard/vasmax?${days === "custom" ? new URLSearchParams({ start, end }) : `days=${days}`}`,
-                    ),
-                );
-            if (section === "users" || section === "subscriptions") {
-                await loadUsers();
-                setOptions(await request(`${prefix}/vasmax/options`));
-            }
-            if (section === "nodes") await loadNodes();
-            if (section === "devices" || section === "security") {
-                const params = new URLSearchParams({
-                    page: String(directoryPage),
-                });
-                if (directoryUser) params.set("user_id", directoryUser);
-                setDirectory(
-                    await request(`${prefix}/vasmax/${section}?${params}`),
-                );
-            }
-            if (section === "operations") {
-                const params = new URLSearchParams({ page: String(logPage), ...logFilter });
-                setOperations(await adminRequest(`vasmax/operations?${params}`));
-            }
-            if (section === "settings")
-                setSettings(await request(`${prefix}/vasmax/settings`));
+        const controller = new AbortController();
+        const { signal } = controller;
+        let pending: Promise<unknown> | undefined;
+        const read = (path: string, update: (value: any) => void) =>
+            adminRequest(path, { signal }).then((value) => { if (!signal.aborted) update(value); });
+
+        if (dashboardFilter) pending = read(`dashboard/vasmax?${dashboardFilter}`, setOverview);
+        if (activeUserLoader) pending = activeUserLoader(signal);
+        if (section === "nodes") pending = loadNodes(signal);
+        if (directorySection) pending = read(`vasmax/${directorySection}?${directoryQuery}`, setDirectory);
+        if (logQuery) pending = read(`vasmax/operations?${logQuery}`, setOperations);
+        if (section === "settings") pending = read("vasmax/settings", setSettings);
+        setReadError("");
+        setReading(!!pending);
+        void pending?.catch((err: Error) => {
+            if (!signal.aborted) setReadError(err.message);
+        }).finally(() => { if (!signal.aborted) setReading(false); });
+        return () => controller.abort();
+    }, [section, logged, dashboardFilter, activeUserLoader, loadNodes, directorySection, directoryQuery, logQuery, readRevision]);
+    useEffect(() => () => {
+        detailRequest.current?.abort();
+        flowDomainRequest.current?.abort();
+    }, []);
+    const closeDetail = () => {
+        detailTarget.current = null;
+        detailRequest.current?.abort();
+        setDetail(null);
+        setDetailLoading(false);
+    };
+    const openDetail = (id: number) => {
+        setDetailLoading(true);
+        setError("");
+        void loadDetail(id, true).catch((err: Error) => {
+            if (detailTarget.current === id) setError(err.message);
+        }).finally(() => {
+            if (detailTarget.current === id) setDetailLoading(false);
         });
-    }, [
-        section,
-        days,
-        start,
-        end,
-        logged,
-        loadUsers,
-        loadNodes,
-        run,
-        directoryPage,
-        directoryUser,
-        logPage,
-        logFilter,
-    ]);
+    };
+    async function fetchDomainPage(nextPage: number, fresh = false) {
+        const params = fresh ? new URLSearchParams({ period: flowDomainPeriod, per_page: "50" })
+            : flowDomainQuery && new URLSearchParams(flowDomainQuery);
+        if (!params) return;
+        if (fresh) {
+            if (auditUser) params.set("user_id", auditUser);
+            if (auditServer) params.set("server_id", auditServer);
+            if (flowDomainDevice) params.set("device_id", flowDomainDevice);
+            if (flowDomainCore) params.set("core", flowDomainCore);
+        }
+        params.set("page", String(nextPage));
+        flowDomainRequest.current?.abort();
+        const controller = new AbortController();
+        const { signal } = controller;
+        flowDomainRequest.current = controller;
+        setFlowDomainLoading(true);
+        setError("");
+        try {
+            const data = await adminRequest(`vasmax/flows/domains?${params}`, { signal });
+            if (signal.aborted) return;
+            setFlowDomainQuery(params);
+            setFlowDomainPage(nextPage);
+            setFlowDomainData(data);
+        } catch (err) {
+            if (!signal.aborted) setError((err as Error).message);
+        } finally {
+            if (!signal.aborted) setFlowDomainLoading(false);
+        }
+    }
     async function action(
         url: string,
         body: object,
@@ -1249,14 +1426,16 @@ function App() {
         if (!window.confirm(confirmation)) return;
         await run(async () => {
             await send(url, body, method);
+            setMessage(success);
+            setReadRevision((n) => n + 1);
             if (detail) await loadDetail(detail.id);
-            if (section === "users" || section === "subscriptions")
-                await loadUsers();
-        }, success);
+        });
     }
     async function saveUser(e: React.FormEvent) {
         e.preventDefault();
         if (!form) return;
+        const editedUser = formMode === "edit" ? Number(form.id) : null;
+        if (editedUser !== null && (!Number.isSafeInteger(editedUser) || editedUser <= 0)) return;
         const data: RecordValue = { ...form };
         for (const field of ["email", "remarks"])
             if (!data[field]) data[field] = null;
@@ -1284,19 +1463,27 @@ function App() {
             data.password = password;
             data.password_confirmation = confirmPassword;
             data.force_password_change = forceChange;
+            for (const field of ["transfer_enable", "speed_limit", "device_limit"]) {
+                if (data[field] === null) delete data[field];
+            }
         } else {
             delete data.id;
             delete data.state;
         }
         const saved = await run(
-            () =>
-                send(
+            async () => {
+                const result = await send(
                     formMode === "create"
                         ? `${prefix}/user/create`
-                        : `${prefix}/vasmax/users/${detail?.id}`,
+                        : `${prefix}/vasmax/users/${editedUser}`,
                     data,
                     formMode === "create" ? "POST" : "PATCH",
-                ),
+                );
+                if (formMode === "create" && (!Number.isSafeInteger(result?.id) || result.id < 1)) {
+                    throw new Error("服务端未确认账号已创建，请刷新用户列表核对。");
+                }
+                return result;
+            },
             formMode === "create"
                 ? "账号已创建，请妥善保存初始密码。节点应用状态需另行确认。"
                 : "账号资料已保存，节点应用状态需另行确认。",
@@ -1305,14 +1492,28 @@ function App() {
             setForm(null);
             setPassword("");
             setConfirmPassword("");
-            await run(loadUsers);
-            if (detail) await run(() => loadDetail(detail.id));
+            setReadRevision((n) => n + 1);
+            if (editedUser !== null) {
+                void loadDetail(editedUser).catch((err: Error) => setReadError(err.message));
+            }
         }
     }
     const clearLogin = () => {
         sessionStorage.removeItem(sessionKey);
         localStorage.removeItem("XBOARD_ACCESS_TOKEN");
         window.location.reload();
+    };
+    const closeUserForm = () => {
+        setForm(null);
+        setPassword("");
+        setConfirmPassword("");
+        setError("");
+    };
+    const closePasswordReset = () => {
+        setResetTarget(null);
+        setPassword("");
+        setConfirmPassword("");
+        setError("");
     };
     if (!logged) return <Login onLogin={() => setLogged(true)} />;
     if (!adminSession || !section) {
@@ -1346,7 +1547,9 @@ function App() {
         setDirectory(null);
         setSection(s);
         setNodeDetailsId(null);
-        setDetail(null);
+        closeDetail();
+        flowDomainRequest.current?.abort();
+        setFlowDomainLoading(false);
         setForm(null);
         setError("");
         setMessage("");
@@ -1355,6 +1558,7 @@ function App() {
     const currentNodePage = Math.min(nodePage, Math.max(1, Math.ceil(visibleNodes.length / 20)));
     return (
         <div className="shell">
+            <a href="#vasmax-admin-content" className="skip-link">跳到主要内容</a>
             <aside className="sidebar">
                 <div className="brand">
                     <span className="brandmark">V</span>
@@ -1394,7 +1598,7 @@ function App() {
                     </button>
                 </div>
             </aside>
-            <main>
+            <main id="vasmax-admin-content" tabIndex={-1}>
                 <header>
                     <div>
                         <p className="eyebrow">VasmaX / 管理中心</p>
@@ -1412,17 +1616,19 @@ function App() {
                         {message}
                     </div>
                 )}
-                {busy && (
+                {readError && <div className="alert error" role="alert">
+                    {readError} <Button variant="outline" onClick={() => setReadRevision((n) => n + 1)}>重试读取</Button>
+                </div>}
+                {(busy || reading || detailLoading) && (
                     <div className="progress" role="status">
                         正在处理…
                     </div>
                 )}
                 {section === "administrators" && <AdminRoles request={adminRequest} />}
                 {section === "plans" && <PlansPage request={adminRequest} />}
-                {section === "orders" && <OrdersPage request={adminRequest} canAssign={fullAccess} />}
-                {section === "payments" && <PaymentsPage request={adminRequest} editableConfig={fullAccess} />}
                 {section === "plugins" && <PluginsPage request={adminRequest} />}
                 {section === "config" && <SystemConfigPage request={adminRequest} />}
+                {fullAccess && section === "notices" && <NoticesPage request={adminRequest} />}
                 {(section === "overview" || section === "traffic") && overview?.managed_traffic && (
                     <section className="panel">
                         <h2>托管核心流量（UTC）</h2>
@@ -1586,16 +1792,22 @@ function App() {
                 {(section === "users" || section === "subscriptions") &&
                     !detail && (
                         <>
-                            <div className="toolbar wrap">
+                            <form className="toolbar wrap" onSubmit={(event) => {
+                                event.preventDefault();
+                                setQuery(queryDraft.trim());
+                                setPage(1);
+                            }}>
                                 <input
+                                    type="search"
+                                    aria-label="搜索用户"
                                     placeholder="搜索用户名或邮箱"
-                                    value={query}
-                                    onChange={(e) => {
-                                        setQuery(e.target.value);
-                                        setPage(1);
-                                    }}
+                                    maxLength={100}
+                                    value={queryDraft}
+                                    onChange={(e) => setQueryDraft(e.target.value)}
                                 />
+                                <Button type="submit" variant="outline">搜索</Button>
                                 <select
+                                    aria-label="用户状态"
                                     value={stateFilter}
                                     onChange={(e) => {
                                         setStateFilter(e.target.value);
@@ -1618,7 +1830,7 @@ function App() {
                                 <select
                                     aria-label="排序字段"
                                     value={sort}
-                                    onChange={(e) => setSort(e.target.value)}
+                                    onChange={(e) => { setSort(e.target.value); setPage(1); }}
                                 >
                                     <option value="id">编号</option>
                                     <option value="username">用户名</option>
@@ -1628,16 +1840,17 @@ function App() {
                                 <select
                                     aria-label="排序方向"
                                     value={direction}
-                                    onChange={(e) =>
-                                        setDirection(e.target.value)
-                                    }
+                                    onChange={(e) => { setDirection(e.target.value); setPage(1); }}
                                 >
                                     <option value="desc">降序</option>
                                     <option value="asc">升序</option>
                                 </select>
                                 <Button
+                                    type="button"
                                     onClick={() => {
                                         setFormMode("create");
+                                        setMessage("");
+                                        setError("");
                                         setPassword("");
                                         setConfirmPassword("");
                                         setForceChange(true);
@@ -1646,7 +1859,7 @@ function App() {
                                             email: "",
                                             plan_id: "",
                                             expired_at: "",
-                                            transfer_enable: 0,
+                                            transfer_enable: "",
                                             daily_quota_bytes: "",
                                             monthly_quota_bytes: "",
                                             upload_mbps: "",
@@ -1661,7 +1874,7 @@ function App() {
                                 >
                                     添加用户
                                 </Button>
-                            </div>
+                            </form>
                             <section className="panel table-wrap">
                                 <table>
                                     <thead>
@@ -1691,10 +1904,7 @@ function App() {
                                                 <td>{stateLabel(u.state)}</td>
                                                 <td>{date(u.expired_at)}</td>
                                                 <td>
-                                                    {bytes(
-                                                        Number(u.u || 0) +
-                                                            Number(u.d || 0),
-                                                    )}
+                                                    {combinedBytes(u.u, u.d)}
                                                 </td>
                                                 <td>
                                                     {number(u.device_limit)}
@@ -1702,13 +1912,7 @@ function App() {
                                                 <td>
                                                     <Button
                                                         variant="outline"
-                                                        onClick={() =>
-                                                            void run(() =>
-                                                                loadDetail(
-                                                                    u.id,
-                                                                ),
-                                                            )
-                                                        }
+                                                        onClick={() => openDetail(u.id)}
                                                     >
                                                         查看
                                                     </Button>
@@ -1717,7 +1921,7 @@ function App() {
                                         ))}
                                     </tbody>
                                 </table>
-                                {!list.items?.length && (
+                                {!reading && !readError && !list.items?.length && (
                                     <p className="empty">没有匹配的用户</p>
                                 )}
                             </section>
@@ -1725,16 +1929,16 @@ function App() {
                                 <span>共 {number(list.total)} 位用户</span>
                                 <Button
                                     variant="outline"
-                                    disabled={page <= 1}
+                                    disabled={reading || page <= 1}
                                     onClick={() => setPage(page - 1)}
                                 >
                                     上一页
                                 </Button>
-                                <span>{page}</span>
+                                <span>第 {list.page} 页</span>
                                 <Button
                                     variant="outline"
                                     disabled={
-                                        page * (list.per_page || 20) >=
+                                        reading || page * (list.per_page || 20) >=
                                         list.total
                                     }
                                     onClick={() => setPage(page + 1)}
@@ -1750,7 +1954,7 @@ function App() {
                             <div className="toolbar wrap">
                                 <Button
                                     variant="ghost"
-                                    onClick={() => setDetail(null)}
+                                    onClick={closeDetail}
                                 >
                                     ← 返回用户列表
                                 </Button>
@@ -1775,7 +1979,7 @@ function App() {
                                     variant="outline"
                                     onClick={() => {
                                         setConnectionTarget(String(detail.id));
-                                        setSection("online");
+                                        changeSection("online");
                                     }}
                                 >
                                     管理在线连接
@@ -1837,7 +2041,7 @@ function App() {
                                         <dd>{detail.remarks || "—"}</dd>
                                     </dl>
                                     <p className="notice">
-                                        当前节点版本仅保存速率和连接数限制。代理核心尚无这两项策略的执行回执。
+                                        托管节点的速率和连接数限制以有效策略回执为准。缺少回执的节点无法确认执行状态。
                                     </p>
                                 </section>
                                 <section className="panel">
@@ -1906,6 +2110,8 @@ function App() {
                                         <Button
                                             variant="outline"
                                             onClick={() => {
+                                                setError("");
+                                                setMessage("");
                                                 setResetTarget(detail.id);
                                                 setPassword("");
                                                 setConfirmPassword("");
@@ -1917,15 +2123,25 @@ function App() {
                                         <Button
                                             variant="outline"
                                             onClick={() =>
-                                                void action(
-                                                    `${prefix}/user/refreshSubscription`,
-                                                    { id: detail.id },
-                                                    "刷新该用户订阅？订阅令牌保持不变。",
-                                                    "订阅目录已刷新。",
-                                                )
+                                                void run(async () => {
+                                                    const result = await send(`${prefix}/user/refreshSubscription`, { id: detail.id });
+                                                    const labels: Record<string, string> = {
+                                                        active: "可用",
+                                                        account_blocked: "账号已停用",
+                                                        expired: "账号已到期",
+                                                        no_subscription: "无有效订阅",
+                                                        no_nodes: "无可用节点",
+                                                        quota_exhausted: "配额已用尽",
+                                                        https_required: "需要配置 HTTPS",
+                                                    };
+                                                    if (typeof result?.status !== "string" || !Number.isSafeInteger(result.node_count) || result.node_count < 0) {
+                                                        throw new Error("服务端未返回有效的订阅状态。");
+                                                    }
+                                                    setMessage(`当前订阅状态为「${labels[result.status] ?? result.status}」，可用节点 ${result.node_count} 个。`);
+                                                })
                                             }
                                         >
-                                            刷新订阅
+                                            检查订阅状态
                                         </Button>
                                         <Button
                                             variant="outline"
@@ -1964,8 +2180,7 @@ function App() {
                                             variant="outline"
                                             onClick={() => {
                                                 setAuditUser(String(detail.id));
-                                                setDetail(null);
-                                                setSection("audit");
+                                                changeSection("audit");
                                             }}
                                         >
                                             查看访问记录
@@ -2390,7 +2605,7 @@ function App() {
                 {section === "nodes" && <NodeShareLink />}
                 {section === "nodes" && nodeDetailsId !== null && <NodeDetails
                     key={nodeDetailsId} id={nodeDetailsId} request={adminRequest} editable={fullAccess}
-                    onChanged={() => void run(loadNodes)} onClose={() => setNodeDetailsId(null)}
+                    onChanged={() => setReadRevision((n) => n + 1)} onClose={() => setNodeDetailsId(null)}
                 />}
                 {section === "nodes" && (
                     <section className="panel">
@@ -2401,7 +2616,7 @@ function App() {
                             </div>
                             <Button
                                 variant="outline"
-                                onClick={() => void run(loadNodes)}
+                                onClick={() => setReadRevision((n) => n + 1)}
                             >
                                 刷新
                             </Button>
@@ -2525,10 +2740,7 @@ function App() {
                                 统计周期
                                 <select
                                     value={flowDomainPeriod}
-                                    onChange={(e) => {
-                                        setFlowDomainPeriod(e.target.value);
-                                        setFlowDomainPage(1);
-                                    }}
+                                    onChange={(e) => setFlowDomainPeriod(e.target.value)}
                                 >
                                     <option value="daily">今日</option>
                                     <option value="monthly">本月</option>
@@ -2579,34 +2791,8 @@ function App() {
                                     <option value="sing-box">sing-box</option>
                                 </select>
                             </label>
-                            <Button
-                                onClick={() =>
-                                    void run(async () => {
-                                        const query = new URLSearchParams({
-                                            period: flowDomainPeriod,
-                                            page: String(flowDomainPage),
-                                            per_page: "50",
-                                        });
-                                        if (auditUser)
-                                            query.set("user_id", auditUser);
-                                        if (auditServer)
-                                            query.set("server_id", auditServer);
-                                        if (flowDomainDevice)
-                                            query.set(
-                                                "device_id",
-                                                flowDomainDevice,
-                                            );
-                                        if (flowDomainCore)
-                                            query.set("core", flowDomainCore);
-                                        setFlowDomainData(
-                                            await request(
-                                                `${prefix}/vasmax/flows/domains?${query}`,
-                                            ),
-                                        );
-                                    })
-                                }
-                            >
-                                查询统计
+                            <Button disabled={flowDomainLoading} onClick={() => void fetchDomainPage(1, true)}>
+                                {flowDomainLoading ? "查询中…" : "查询统计"}
                             </Button>
                         </div>
                         {flowDomainData && (
@@ -2678,28 +2864,19 @@ function App() {
                                 <div className="pagination">
                                     <Button
                                         variant="outline"
-                                        disabled={flowDomainPage <= 1}
-                                        onClick={() =>
-                                            setFlowDomainPage(
-                                                flowDomainPage - 1,
-                                            )
-                                        }
+                                        disabled={flowDomainLoading || flowDomainPage <= 1}
+                                        onClick={() => void fetchDomainPage(flowDomainPage - 1)}
                                     >
                                         上一页
                                     </Button>
                                     <span>第 {flowDomainPage} 页</span>
                                     <Button
                                         variant="outline"
-                                        disabled={!flowDomainData.has_more}
-                                        onClick={() =>
-                                            setFlowDomainPage(
-                                                flowDomainPage + 1,
-                                            )
-                                        }
+                                        disabled={flowDomainLoading || !flowDomainData.has_more}
+                                        onClick={() => void fetchDomainPage(flowDomainPage + 1)}
                                     >
                                         下一页
                                     </Button>
-                                    <span>更改页码后点击查询</span>
                                 </div>
                             </>
                         )}
@@ -2933,11 +3110,7 @@ function App() {
                                                                 changeSection(
                                                                     "users",
                                                                 );
-                                                                void run(() =>
-                                                                    loadDetail(
-                                                                        item.user_id,
-                                                                    ),
-                                                                );
+                                                                openDetail(item.user_id);
                                                             }}
                                                         >
                                                             查看与管理
@@ -3101,7 +3274,7 @@ function App() {
                     </section>
                 )}
                 {form && (
-                    <div className="modal-overlay">
+                    <ModalFrame label={formMode === "create" ? "添加用户" : "编辑用户"} busy={busy} onClose={closeUserForm}>
                         <form className="modal" onSubmit={saveUser}>
                             <div className="panel-head">
                                 <h2>
@@ -3113,15 +3286,16 @@ function App() {
                                     type="button"
                                     className="close"
                                     aria-label="关闭"
-                                    onClick={() => {
-                                        setForm(null);
-                                        setPassword("");
-                                        setConfirmPassword("");
-                                    }}
+                                    disabled={busy}
+                                    onClick={closeUserForm}
                                 >
                                     ×
                                 </button>
                             </div>
+                            {error && <p className="alert error" role="alert">{error}</p>}
+                            {!error && formMode === "create" && message && (
+                                <p className="alert success" role="status">{message}</p>
+                            )}
                             <div className="form-grid">
                                 {[
                                     ["username", "用户名", "text"],
@@ -3133,7 +3307,7 @@ function App() {
                                     ],
                                     [
                                         "transfer_enable",
-                                        "总流量配额（字节）",
+                                        formMode === "create" ? "总流量配额（字节，留空沿用套餐）" : "总流量配额（字节）",
                                         "number",
                                     ],
                                     [
@@ -3423,17 +3597,15 @@ function App() {
                                 )}
                             </div>
                             <p className="notice">
-                                速率和连接数限制仅保存配置，当前节点不会执行。
+                                {formMode === "create" && "分配套餐后，留空的总流量、总速率和设备上限沿用套餐。订阅还需要套餐权限组中有可用节点。"}
+                                {formMode !== "create" && "速率和连接限制的应用状态以节点回执为准。"}
                             </p>
                             <div className="modal-actions">
                                 <Button
                                     type="button"
                                     variant="outline"
-                                    onClick={() => {
-                                        setForm(null);
-                                        setPassword("");
-                                        setConfirmPassword("");
-                                    }}
+                                    disabled={busy}
+                                    onClick={closeUserForm}
                                 >
                                     取消
                                 </Button>
@@ -3442,10 +3614,10 @@ function App() {
                                 </Button>
                             </div>
                         </form>
-                    </div>
+                    </ModalFrame>
                 )}
                 {devicePolicy && (
-                    <div className="modal-overlay">
+                    <ModalFrame label="设备限速" busy={busy} onClose={() => setDevicePolicy(null)}>
                         <form
                             className="modal narrow"
                             onSubmit={(event) => {
@@ -3468,11 +3640,13 @@ function App() {
                                         "PATCH",
                                     );
                                     setDevicePolicy(null);
+                                    setMessage("设备策略已保存，执行情况以节点回执为准。");
                                     if (detail) await loadDetail(detail.id);
-                                }, "设备策略已保存，执行情况以节点回执为准。");
+                                });
                             }}
                         >
                             <h2>设备限速</h2>
+                            {error && <p className="alert error" role="alert">{error}</p>}
                             <p className="notice">
                                 单位为 Mbps。留空或 0
                                 表示不追加设备限制，账号限制仍然适用。执行结果以节点实际回执为准。
@@ -3503,6 +3677,7 @@ function App() {
                                 <Button
                                     type="button"
                                     variant="outline"
+                                    disabled={busy}
                                     onClick={() => setDevicePolicy(null)}
                                 >
                                     取消
@@ -3512,12 +3687,14 @@ function App() {
                                 </Button>
                             </div>
                         </form>
-                    </div>
+                    </ModalFrame>
                 )}
                 {nodeKey && (
-                    <div className="modal-overlay">
+                    <ModalFrame label="节点签名密钥" onClose={() => setNodeKey(null)}>
                         <div className="modal narrow">
                             <h2>节点签名密钥</h2>
+                            {error && <p className="alert error" role="alert">{error}</p>}
+                            {message && <p className="alert success" role="status">{message}</p>}
                             <p className="notice">
                                 请立即妥善保存并配置到节点，关闭后无法再次查看。
                             </p>
@@ -3552,10 +3729,10 @@ function App() {
                                 </Button>
                             </div>
                         </div>
-                    </div>
+                    </ModalFrame>
                 )}
                 {resetTarget !== null && (
-                    <div className="modal-overlay">
+                    <ModalFrame label="重置登录密码" busy={busy} onClose={closePasswordReset}>
                         <form
                             className="modal narrow"
                             onSubmit={(e) => {
@@ -3571,12 +3748,15 @@ function App() {
                                 )
                                     return;
                                 void run(async () => {
-                                    await send(`${prefix}/user/resetPassword`, {
+                                    const result = await send(`${prefix}/user/resetPassword`, {
                                         id: resetTarget,
                                         password,
                                         password_confirmation: confirmPassword,
                                         force_password_change: forceChange,
                                     });
+                                    if (result?.requires_login !== true) {
+                                        throw new Error("服务端未确认密码已重置，请核对后再重试。");
+                                    }
                                     setPassword("");
                                     setConfirmPassword("");
                                     setResetTarget(null);
@@ -3584,6 +3764,8 @@ function App() {
                             }}
                         >
                             <h2>重置登录密码</h2>
+                            {error && <p className="alert error" role="alert">{error}</p>}
+                            {!error && message && <p className="alert success" role="status">{message}</p>}
                             <label>
                                 新密码
                                 <input
@@ -3652,11 +3834,8 @@ function App() {
                                 <Button
                                     type="button"
                                     variant="outline"
-                                    onClick={() => {
-                                        setResetTarget(null);
-                                        setPassword("");
-                                        setConfirmPassword("");
-                                    }}
+                                    disabled={busy}
+                                    onClick={closePasswordReset}
                                 >
                                     取消
                                 </Button>
@@ -3665,7 +3844,7 @@ function App() {
                                 </Button>
                             </div>
                         </form>
-                    </div>
+                    </ModalFrame>
                 )}
             </main>
         </div>

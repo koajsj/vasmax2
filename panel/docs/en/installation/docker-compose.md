@@ -1,5 +1,7 @@
 # Quick Deployment Guide with Docker Compose
 
+> Historical Xboard-Plus instructions. Use the [VasmaX2 deployment and recovery guide](../../../../deploy/VPS.md) for this repository.
+
 This guide explains how to quickly deploy Xboard-Plus using Docker Compose. By default, it uses SQLite database, eliminating the need for a separate MySQL installation.
 
 ### 1. Environment Preparation

@@ -2459,7 +2459,7 @@ func domainNeedsNginxProxy(installed []protocol.Protocol, protocolDomains map[st
 }
 
 // autoConfigNginxMultiDomain 支持多域名的 Nginx 自动配置
-func (m *InstallMenu) autoConfigNginxMultiDomain(installed []protocol.Protocol, protocolDomains map[string]string, domainCerts map[string]*certPair) error {
+func (m *InstallMenu) autoConfigNginxMultiDomain(installed []protocol.Protocol, protocolDomains map[string]string, domainCerts map[string]*certPair) (returnedErr error) {
 	// 按域名分组收集需要 Nginx 反代的协议
 	type domainGroup struct {
 		domain    string
@@ -2503,7 +2503,23 @@ func (m *InstallMenu) autoConfigNginxMultiDomain(installed []protocol.Protocol, 
 		return nil
 	}
 
-	// 检测 Nginx 版本，如果太旧则自动升级
+	PrintInfo("正在自动配置 Nginx 反向代理...")
+	replaceExisting := make(map[string]bool, len(domainOrder))
+	for _, domain := range domainOrder {
+		path, exists, err := m.nginxMgr.ExistingConfig(domain)
+		if err != nil {
+			return err
+		}
+		if exists {
+			PrintWarning(fmt.Sprintf("重新生成会覆盖 %s 的全部内容，包括自定义修改；请先备份并审阅。", path))
+			if !Confirm("确认覆盖此 Nginx 配置?") {
+				return fmt.Errorf("已取消覆盖 %s", path)
+			}
+			replaceExisting[domain] = true
+		}
+	}
+
+	// Check for replacement approval before upgrading a legacy Nginx package.
 	if nginx.NeedUpgrade() {
 		oldVer := nginx.NginxVersionString()
 		PrintWarning(fmt.Sprintf("Nginx 版本过低（%s），需要 1.25.1+ 才支持 http2 指令", oldVer))
@@ -2515,9 +2531,12 @@ func (m *InstallMenu) autoConfigNginxMultiDomain(installed []protocol.Protocol, 
 		PrintSuccess(fmt.Sprintf("Nginx 已升级: %s → %s", oldVer, newVer))
 	}
 
-	PrintInfo("正在自动配置 Nginx 反向代理...")
-
 	tx := m.nginxMgr.BeginConfigTransaction()
+	defer func() {
+		if err := tx.Rollback(); err != nil {
+			returnedErr = errors.Join(returnedErr, err)
+		}
+	}()
 	for _, domain := range domainOrder {
 		g := groups[domain]
 		certFile := g.certFile
@@ -2541,9 +2560,11 @@ func (m *InstallMenu) autoConfigNginxMultiDomain(installed []protocol.Protocol, 
 			Domain:                domain,
 			CertFile:              certFile,
 			KeyFile:               keyFile,
+			SubscribeDir:          m.config.Paths.Subscribe,
 			Protocols:             g.locations,
 			LongConnectionTimeout: m.config.Nginx.LongConnectionTimeout,
 			Connection:            m.config.Connection,
+			ReplaceExisting:       replaceExisting[domain],
 		}
 
 		if err := tx.GenerateConfig(params); err != nil {
@@ -2554,19 +2575,6 @@ func (m *InstallMenu) autoConfigNginxMultiDomain(installed []protocol.Protocol, 
 	// 验证并重载 Nginx
 	if err := tx.Reload(); err != nil {
 		return fmt.Errorf("nginx 重载失败，请手动检查 Nginx 配置 nginx -t: %w", err)
-	}
-
-	for _, domain := range domainOrder {
-		subTx := m.nginxMgr.BeginConfigTransaction()
-		if err := subTx.SetupSubscribeServer(domain); err != nil {
-			if m.logger != nil {
-				m.logWarn(err, "配置订阅路径失败")
-			}
-		} else if err := subTx.Reload(); err != nil {
-			if m.logger != nil {
-				m.logWarn(err, "重载订阅路径失败")
-			}
-		}
 	}
 
 	PrintSuccess("Nginx 反向代理已自动配置")

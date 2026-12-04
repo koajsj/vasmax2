@@ -18,8 +18,9 @@ use App\Protocols\Stash;
 use App\Protocols\Surfboard;
 use App\Protocols\Surge;
 use App\Services\Plugin\HookManager;
-use App\Services\VasmaX\TrafficLedger;
 use App\Services\VasmaX\AccountPolicy;
+use App\Services\VasmaX\FlowPolicy;
+use App\Services\VasmaX\TrafficLedger;
 use Illuminate\Support\Facades\DB;
 use App\Support\AbstractProtocol;
 use App\Utils\Helper;
@@ -77,11 +78,15 @@ class SubscriptionCatalog
         $applied = DB::table('v2_vasmax_node_device_apply')->where('device_id', $device->id)
             ->where('desired_enabled', true)->where('credential_version', $device->credential_version)
             ->where('status', 'applied')->pluck('server_id')->map(fn ($id) => (int) $id)->all();
-        $managed = VasmaXNodeCredential::query()->whereIn('server_id', $applied)
-            ->whereNull('revoked_at')->where('last_seen_at', '>=', time() - 180)
-            ->pluck('server_id')->map(fn ($id) => (int) $id)->all();
+        $now = time();
+        $managed = VasmaXNodeCredential::query()->whereIntegerInRaw('server_id', $applied)
+            ->whereNull('revoked_at')->whereBetween('last_seen_at', [$now - 180, $now])
+            ->pluck('server_id', 'server_id')->all();
+        if (config('vasmax.require_flow_core')) {
+            $managed = array_intersect_key($managed, FlowPolicy::subscriptionCores($user, $now, $device->id)->all());
+        }
         $servers = array_filter($servers, function (array $server) use ($managed): bool {
-            return in_array((int) ($server['id'] ?? 0), $managed, true)
+            return isset($managed[(int) ($server['id'] ?? 0)])
                 && AccountPolicy::supportsDevice((string) $this->protocolFor($server));
         });
         return array_values(array_map(function (array $server) use ($device, $user): array {
@@ -121,7 +126,7 @@ class SubscriptionCatalog
             'period_traffic' => app(TrafficLedger::class)->summary($user),
         ];
         $url = $status === 'active' ? ($device ? $this->deviceUrl($user, $device) : $this->baseUrl($user)) : null;
-        if ($url !== null && app()->environment('production') && !preg_match('#\Ahttps://#i', $url)) {
+        if ($status === 'active' && $url === null) {
             $status = 'https_required';
         }
         if ($status !== 'active') {
@@ -144,12 +149,40 @@ class SubscriptionCatalog
             $user = clone $user;
             $user->uuid = $device->credential_uuid;
         }
-        return $metadata + ['status' => $status, 'device_id' => $device?->id] + $this->summarize($user, $servers, $url);
+        $summary = $this->summarize($user, $servers, $url);
+        if ($summary['node_count'] === 0) {
+            $status = 'no_nodes';
+            $summary['subscribe_url'] = null;
+        }
+        return $metadata + ['status' => $status, 'device_id' => $device?->id] + $summary;
     }
 
     public function serversFor(User $user, Request $request): array
     {
-        return HookManager::filter('client.subscribe.servers', ServerService::getAvailableServers($user), $user, $request);
+        $servers = ServerService::getAvailableServers($user);
+        $socks = array_column(array_filter($servers, fn (array $server): bool => $server['type'] === Server::TYPE_SOCKS), 'id');
+        if ($socks !== []) {
+            $managed = config('vasmax.require_flow_core') ? array_fill_keys($socks, true)
+                : $this->signedSocksNodes($user, $socks);
+            foreach ($servers as $index => $server) {
+                if (isset($managed[$server['id']]) && $server['type'] === Server::TYPE_SOCKS) {
+                    $servers[$index]['auth_username'] = 'user_' . $user->id;
+                }
+            }
+        }
+        return HookManager::filter('client.subscribe.servers', $servers, $user, $request);
+    }
+
+    private function signedSocksNodes(User $user, array $serverIds): array
+    {
+        $now = time();
+        return DB::table('v2_vasmax_node_account_apply as applied')
+            ->join('v2_vasmax_node_credentials as credentials', 'credentials.server_id', '=', 'applied.server_id')
+            ->whereIntegerInRaw('applied.server_id', $serverIds)
+            ->where('applied.user_id', $user->id)->where('applied.desired_enabled', true)
+            ->where('applied.status', 'applied')->whereNull('credentials.revoked_at')
+            ->whereBetween('credentials.last_seen_at', [$now - 180, $now])
+            ->pluck('applied.server_id', 'applied.server_id')->all();
     }
 
     public function summarize(User $user, array $servers, string $subscribeUrl): array
@@ -257,25 +290,58 @@ class SubscriptionCatalog
         ]), (string) config('app.key'));
     }
 
-    public function deviceUrl(User $user, VasmaXDevice $device): string
+    public function deviceUrl(User $user, VasmaXDevice $device): ?string
     {
         $path = route('client.device-subscribe', [
             'device' => $device->id, 'token' => self::deviceFeedToken($user, $device),
         ], false);
-        $base = admin_setting('app_url', config('app.url'));
-        return rtrim((string) ($base ?: url('/')), '/') . $path;
+        $base = $this->applicationBase();
+        return $base === null ? null : rtrim($base, '/') . $path;
     }
 
-    public function baseUrl(User $user): string
+    public function baseUrl(User $user): ?string
     {
         $configured = array_map('trim', explode(',', (string) admin_setting('subscribe_url', '')));
-        foreach ($configured as $base) {
-            if (!str_contains($base, '[') && preg_match('#\Ahttps?://#i', $base)) {
-                return Helper::getSubscribeUrl($user->token, $base);
+        $configured[] = $this->applicationBase();
+        foreach ($configured as $entry) {
+            if (!is_string($entry) || $entry === '') {
+                continue;
+            }
+            $base = Helper::replaceByPattern($entry);
+            if ($this->validFeedUrl($base, baseOnly: true)) {
+                $url = Helper::getSubscribeUrl($user->token, $base);
+                if (is_string($url) && $this->validFeedUrl($url)) {
+                    return $url;
+                }
             }
         }
+        return null;
+    }
 
-        return Helper::getSubscribeUrl($user->token);
+    private function applicationBase(): ?string
+    {
+        $configured = [(string) admin_setting('app_url'), (string) config('app.url')];
+        if (!app()->environment('production')) {
+            $configured[] = url('/');
+        }
+        foreach ($configured as $base) {
+            if ($this->validFeedUrl($base, baseOnly: true)) {
+                return $base;
+            }
+        }
+        return null;
+    }
+
+    private function validFeedUrl(string $url, bool $baseOnly = false): bool
+    {
+        if (!filter_var($url, FILTER_VALIDATE_URL) || str_contains($url, "\\")) {
+            return false;
+        }
+        $parts = parse_url($url);
+        $schemes = app()->environment('production') ? ['https'] : ['https', 'http'];
+        return is_array($parts) && isset($parts['host']) && !isset($parts['user']) && !isset($parts['pass'])
+            && in_array(strtolower($parts['scheme'] ?? ''), $schemes, true)
+            && (!$baseOnly || (!isset($parts['query']) && !isset($parts['fragment'])));
     }
 
     public function link(string $url, string $format, ?string $protocol = null): string

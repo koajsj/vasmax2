@@ -4,10 +4,12 @@ import (
 	"crypto/md5"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"vasmax/internal/security"
 )
 
@@ -24,29 +26,43 @@ func GenerateSubscribePath(email, salt string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// GenerateSalt 生成至少 8 字符的随机 Salt
-func GenerateSalt() string {
-	b := make([]byte, 8)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
 // LoadOrCreateSalt 从文件加载 Salt，不存在则生成并保存
 func LoadOrCreateSalt(baseDir string) (string, error) {
 	saltPath := filepath.Join(baseDir, SaltFilePath)
-	data, err := os.ReadFile(saltPath)
-	if err == nil {
-		salt := strings.TrimSpace(string(data))
-		if len(salt) >= SaltMinLength {
-			return salt, nil
-		}
+	salt, err := readSalt(saltPath)
+	if !errors.Is(err, os.ErrNotExist) {
+		return salt, err
 	}
-	salt := GenerateSalt()
-	if err := os.MkdirAll(filepath.Dir(saltPath), 0755); err != nil {
-		return salt, fmt.Errorf("failed to create salt directory: %w", err)
+	if err := os.MkdirAll(filepath.Dir(saltPath), 0700); err != nil {
+		return "", err
 	}
+	lock, err := os.OpenFile(saltPath+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return "", err
+	}
+	salt, err = readSalt(saltPath)
+	if !errors.Is(err, os.ErrNotExist) {
+		return salt, err
+	}
+	salt = rand.Text()
 	if err := security.AtomicWrite(saltPath, []byte(salt), 0600); err != nil {
-		return salt, fmt.Errorf("failed to save salt: %w", err)
+		return "", err
+	}
+	return salt, nil
+}
+
+func readSalt(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	salt := strings.TrimSpace(string(data))
+	if len(salt) < SaltMinLength {
+		return "", fmt.Errorf("订阅密钥文件格式无效: %s", path)
 	}
 	return salt, nil
 }

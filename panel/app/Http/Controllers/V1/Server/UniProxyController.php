@@ -4,11 +4,9 @@ namespace App\Http\Controllers\V1\Server;
 
 use App\Http\Controllers\Controller;
 use App\Jobs\UserAliveSyncJob;
-use App\Services\NodeSyncService;
 use App\Services\ServerService;
 use App\Services\UserService;
 use App\Utils\CacheKey;
-use App\Utils\Helper;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use App\Services\UserOnlineService;
@@ -52,36 +50,22 @@ class UniProxyController extends Controller
     // 后端提交数据
     public function push(Request $request)
     {
-        $res = json_decode(request()->getContent(), true);
+        $res = json_decode($request->getContent(), true);
         if (!is_array($res)) {
             return $this->fail([422, 'Invalid data format']);
-        }
-        $data = array_filter($res, function ($item) {
-            return is_array($item)
-                && count($item) === 2
-                && is_numeric($item[0])
-                && is_numeric($item[1]);
-        });
-        if (empty($data)) {
-            return $this->success(true);
         }
         $node = $this->getNodeInfo($request);
         $nodeType = $node->type;
         $nodeId = $node->id;
+        $accepted = app(UserService::class)->trafficFetch($node, $nodeType, $res);
 
-        Cache::put(
-            CacheKey::get('SERVER_' . strtoupper($nodeType) . '_ONLINE_USER', $nodeId),
-            count($data),
-            3600
-        );
+        Cache::put(CacheKey::get('SERVER_' . strtoupper($nodeType) . '_ONLINE_USER', $nodeId), $accepted, 3600);
         Cache::put(
             CacheKey::get('SERVER_' . strtoupper($nodeType) . '_LAST_PUSH_AT', $nodeId),
             time(),
             3600
         );
 
-        $userService = new UserService();
-        $userService->trafficFetch($node, $nodeType, $data);
         return $this->success(true);
     }
 

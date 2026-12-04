@@ -14,7 +14,7 @@ return [
      |
      */
 
-    'enabled' => env('DEBUGBAR_ENABLED', null),
+    'enabled' => env('APP_ENV', 'production') === 'production' ? false : env('DEBUGBAR_ENABLED'),
     'except' => [
         'telescope*',
         'horizon*',

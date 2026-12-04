@@ -18,32 +18,42 @@ final class VasmaXDesiredStateController
         return $this->signed->executeForJson($request, 1024, function (VasmaXNodeCredential $node, string $body, int $now): array {
             $managedFlow = $body === '{"flow_control":true}';
             abort_unless($body === '{}' || $managedFlow, 422, 'Invalid desired state request');
-            $state = $this->desired->snapshot((int) $node->server_id, $managedFlow);
+            $state = $this->desired->snapshot((int) $node->server_id, $managedFlow, $now);
             $new = array_fill_keys(array_column($state['users'], 'id'), true);
             $known = DB::table('v2_vasmax_node_account_apply')->where('server_id', $node->server_id)->get()->keyBy('user_id');
+            $accountOperations = [];
+            $authorizedUsers = [];
             foreach (array_unique(array_merge(array_keys($new), $known->keys()->all())) as $userId) {
                 $enabled = isset($new[$userId]);
                 $key = ['server_id' => $node->server_id, 'user_id' => $userId];
                 $previous = $known->get($userId);
                 if ($enabled) {
-                    DB::table('v2_vasmax_node_authorized_users')->insertOrIgnore($key + [
+                    $authorizedUsers[] = $key + [
                         'first_offered_at' => $now, 'last_offered_at' => $now,
-                    ]);
-                    DB::table('v2_vasmax_node_authorized_users')->where($key)->update(['last_offered_at' => $now]);
+                    ];
                 }
                 $changed = !$previous || (bool) $previous->desired_enabled !== $enabled;
                 if (!$changed && ($previous->status === 'applied' || $previous->desired_version === $state['version'])) {
                     continue;
                 }
-                DB::table('v2_vasmax_node_account_apply')->updateOrInsert($key, [
+                $accountOperations[] = $key + [
                     'operation_id' => $changed ? bin2hex(random_bytes(32)) : $previous->operation_id,
                     'desired_version' => $state['version'], 'desired_enabled' => $enabled,
                     'status' => 'pending', 'applied_at' => null,
+                ];
+            }
+            foreach (array_chunk($authorizedUsers, 500) as $rows) {
+                DB::table('v2_vasmax_node_authorized_users')->upsert($rows, ['server_id', 'user_id'], ['last_offered_at']);
+            }
+            foreach (array_chunk($accountOperations, 500) as $rows) {
+                DB::table('v2_vasmax_node_account_apply')->upsert($rows, ['server_id', 'user_id'], [
+                    'operation_id', 'desired_version', 'desired_enabled', 'status', 'applied_at',
                 ]);
             }
             $activeDevices = array_column($state['devices'], 'credential_version', 'device_id');
             $knownDevices = DB::table('v2_vasmax_node_device_apply')
                 ->where('server_id', $node->server_id)->get()->keyBy('device_id');
+            $deviceOperations = [];
             foreach (array_unique(array_merge(array_keys($activeDevices), $knownDevices->keys()->all())) as $deviceId) {
                 $enabled = isset($activeDevices[$deviceId]);
                 $credentialVersion = $activeDevices[$deviceId] ?? null;
@@ -57,15 +67,20 @@ final class VasmaXDesiredStateController
                 if (!$changed && $previous->desired_version === $state['version']) {
                     continue;
                 }
-                DB::table('v2_vasmax_node_device_apply')->updateOrInsert($key, [
+                $deviceOperations[] = $key + [
                     'operation_id' => $changed ? bin2hex(random_bytes(32)) : $previous->operation_id,
                     'desired_version' => $state['version'], 'desired_enabled' => $enabled,
                     'credential_version' => $credentialVersion, 'status' => 'pending',
                     'offered_at' => $now, 'applied_at' => null, 'error_code' => null,
+                ];
+            }
+            foreach (array_chunk($deviceOperations, 500) as $rows) {
+                DB::table('v2_vasmax_node_device_apply')->upsert($rows, ['server_id', 'device_id'], [
+                    'operation_id', 'desired_version', 'desired_enabled', 'credential_version', 'status', 'offered_at', 'applied_at', 'error_code',
                 ]);
             }
             DB::table('v2_vasmax_node_apply_state')->updateOrInsert(['server_id' => $node->server_id],
-                ['offered_version' => $state['version'], 'offered_at' => $now]);
+                ['offered_version' => $state['version'], 'offered_at' => $now, 'offered_managed_flow' => $managedFlow]);
             return $state;
         });
     }
@@ -79,7 +94,8 @@ final class VasmaXDesiredStateController
                 && in_array($payload['status'], ['applied', 'failed'], true), 422, 'Invalid apply acknowledgement');
             $state = DB::table('v2_vasmax_node_apply_state')->where('server_id', $node->server_id)->lockForUpdate()->first();
             abort_unless($state && hash_equals((string) $state->offered_version, $payload['version']), 409, 'Snapshot was superseded');
-            $current = $this->desired->snapshot((int) $node->server_id, managedFlow: (bool) config('vasmax.require_flow_core'),
+            $managedFlow = (bool) ($state->offered_managed_flow ?? config('vasmax.require_flow_core'));
+            $current = $this->desired->snapshot((int) $node->server_id, managedFlow: $managedFlow, now: $now,
                 confirm: $payload['status'] === 'applied');
             abort_unless(hash_equals($current['version'], $payload['version']), 409, 'Desired state changed');
             $update = ['status' => $payload['status'], 'error_code' => $payload['status'] === 'failed' ? 'CORE_APPLY_FAILED' : null];

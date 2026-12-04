@@ -4,19 +4,18 @@ namespace App\Http\Controllers\V1\Client;
 
 use App\Http\Controllers\Controller;
 use App\Services\ServerService;
-use App\Services\UserService;
+use App\Services\SubscriptionCatalog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
 use Symfony\Component\Yaml\Yaml;
 
 class AppController extends Controller
 {
-    public function getConfig(Request $request)
+    public function getConfig(Request $request, SubscriptionCatalog $catalog)
     {
         $servers = [];
         $user = $request->user();
-        $userService = new UserService();
-        if ($userService->isAvailable($user)) {
+        if ($catalog->status($user) === 'active') {
             $servers = ServerService::getAvailableServers($user);
         }
         $defaultConfig = base_path() . '/resources/rules/app.clash.yaml';
@@ -61,10 +60,9 @@ class AppController extends Controller
 
     public function getVersion(Request $request)
     {
-        if (strpos($request->header('user-agent'), 'tidalab/4.0.0') !== false
-            || strpos($request->header('user-agent'), 'tunnelab/4.0.0') !== false
-        ) {
-            if (strpos($request->header('user-agent'), 'Win64') !== false) {
+        $agent = $request->userAgent() ?? '';
+        if (str_contains($agent, 'tidalab/4.0.0') || str_contains($agent, 'tunnelab/4.0.0')) {
+            if (str_contains($agent, 'Win64')) {
                 $data = [
                         'version' => admin_setting('windows_version'),
                         'download_url' => admin_setting('windows_download_url')

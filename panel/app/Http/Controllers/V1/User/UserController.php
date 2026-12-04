@@ -50,12 +50,12 @@ class UserController extends Controller
     {
         $data = [
             'is_login' => (bool) $request->user()?->id,
-            'must_change_password' => (bool) $request->user()?->must_change_password,
+            'must_change_password' => (bool) $request->attributes->get('web.password_only'),
         ];
         if ($request->user()?->is_admin) {
             $data['is_admin'] = true;
         }
-        return $this->success($data);
+        return $this->success($data)->header('Cache-Control', 'no-store, private');
     }
 
     public function changePassword(UserChangePassword $request, WebCredentials $credentials)

@@ -259,17 +259,6 @@ class UserController extends Controller
                 if (isset($params['plan_id'])) {
                     $params['group_id'] = Plan::findOrFail($params['plan_id'])->group_id;
                 }
-                if ($request->exists('invite_user_email')) {
-                    $inviteEmail = $request->input('invite_user_email');
-                    $params['invite_user_id'] = is_string($inviteEmail) && $inviteEmail !== ''
-                        ? User::where('email', $inviteEmail)->value('id') : null;
-                }
-                foreach (['balance', 'commission_balance'] as $field) {
-                    if (isset($params[$field])) {
-                        $params[$field] *= 100;
-                    }
-                }
-
                 $user->fill($params);
                 if ($password !== null) {
                     $credentials->replace($user, $password, false);
@@ -284,6 +273,41 @@ class UserController extends Controller
             return $this->fail([409, '用户名或邮箱已被使用']);
         }
 
+        return $this->success(true);
+    }
+
+    public function setInviteUser(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'id' => 'required|integer|min:1',
+            'invite_user_id' => 'sometimes|nullable|integer|min:1',
+            'invite_user_email' => 'sometimes|nullable|email|max:254',
+        ]);
+        $byId = array_key_exists('invite_user_id', $data);
+        abort_if($byId === array_key_exists('invite_user_email', $data), 422, '请提供一个邀请人字段');
+        $inviterId = $data['invite_user_id'] ?? null;
+        $email = $data['invite_user_email'] ?? null;
+        if ($email !== null) {
+            $inviterId = User::where('email', $email)->value('id');
+            abort_if($inviterId === null, 404, '邀请人不存在');
+        }
+
+        $userId = (int) $data['id'];
+        abort_if($inviterId !== null && (int) $inviterId === $userId, 422, '账号不能邀请自己');
+        DB::transaction(function () use ($userId, $inviterId, $email): void {
+            $ids = $inviterId === null ? [$userId] : [$userId, $inviterId];
+            $users = User::query()->whereIntegerInRaw('id', $ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $user = $users->get($userId);
+            abort_unless($user && $user->closed_at === null, 404, '账号不存在');
+            if ($inviterId !== null) {
+                $inviter = $users->get($inviterId);
+                abort_unless($inviter && $inviter->closed_at === null
+                    && ($email === null || strcasecmp((string) $inviter->email, $email) === 0), 404, '邀请人不存在');
+                abort_if((int) $inviter->invite_user_id === $userId, 422, '两个账号不能互相邀请');
+            }
+            $user->invite_user_id = $inviterId;
+            $user->saveOrFail();
+        }, 3);
         return $this->success(true);
     }
 

@@ -397,14 +397,21 @@ td small {
     color: #597069 !important;
     font-size: 13px;
 }
-.modal-overlay {
-    position: fixed;
-    inset: 0;
+.modal-frame {
+    width: min(720px, calc(100% - 32px));
+    max-width: 100%;
+    max-height: min(90vh, 90dvh);
+    margin: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+}
+.modal-frame:has(> .narrow) {
+    max-width: 500px;
+}
+.modal-frame::backdrop {
     background: #1c2825a6;
-    display: grid;
-    place-items: center;
-    padding: 18px;
-    z-index: 10;
 }
 .modal {
     max-height: 90vh;
@@ -418,6 +425,27 @@ td small {
 .modal.narrow,
 .narrow {
     max-width: 500px;
+}
+.modal-frame > .modal {
+    width: 100%;
+    max-height: min(90vh, 90dvh);
+    overscroll-behavior: contain;
+}
+.connection-actions label input,
+.connection-actions label select {
+    max-width: 100%;
+}
+.skip-link {
+    position: fixed;
+    z-index: 20;
+    top: 12px;
+    left: 12px;
+    padding: 10px 14px;
+    border: 2px solid #176657;
+    background: #fff;
+}
+.skip-link:not(:focus) {
+    transform: translateY(-180%);
 }
 .modal label,
 .login-panel label,
@@ -572,10 +600,28 @@ td small {
     .toolbar > input {
         width: 100%;
     }
+    .connection-actions label {
+        flex: 1 1 100%;
+    }
     .modal {
         padding: 20px;
     }
     .metric strong {
         font-size: 20px;
     }
+}
+
+.admin-content-editor textarea {
+    width: 100%;
+    min-height: 68px;
+    padding: 8px 10px;
+    border: 1px solid #cbd8d3;
+    border-radius: 6px;
+    color: inherit;
+    font: inherit;
+    resize: vertical;
+}
+.admin-content-editor textarea:focus-visible {
+    outline: 2px solid #24877a;
+    outline-offset: 1px;
 }

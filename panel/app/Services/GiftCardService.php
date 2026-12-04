@@ -323,7 +323,7 @@ class GiftCardService
     {
         Log::info('礼品卡使用记录', [
             'action' => $action,
-            'code' => $this->code->code,
+            'code_id' => $this->code->id,
             'template_id' => $this->template->id,
             'user_id' => $this->user?->id,
             'data' => $data,

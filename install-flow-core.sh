@@ -40,6 +40,18 @@ if ! flock -n 9; then
     exit 1
 fi
 
+source_state=/var/lib/vasmax2
+if [[ -e "$source_state/transaction" || -L "$source_state/transaction" ]]; then
+    echo 'Finish the VPS deployment recovery before changing core binaries' >&2
+    exit 1
+fi
+if [[ ! -e "$source_state/uninstalled" && -f "$source_state/current/deploy-mode" ]]; then
+    IFS= read -r source_mode < "$source_state/current/deploy-mode"
+    case "$source_mode" in
+        node|all) echo 'This node uses source deployment; install cores via install.sh vps update' >&2; exit 1 ;;
+    esac
+fi
+
 if ! command -v systemctl >/dev/null || ! systemctl show "$unit" --property=LoadState --value | grep -Fxq loaded; then
     echo 'Cannot verify the managed core service' >&2
     exit 1

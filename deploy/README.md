@@ -2,6 +2,10 @@
 
 这里的命令和配置用于获得部署授权后的维护窗口。本轮仅核对源码和配置，未构建、启动服务、迁移或部署。
 
+如需用统一入口安装或更新 VPS，请先阅读 [Linux VPS 源码安装与维护](VPS.md)。`install.sh vps` 使用锁定的 Monorepo 提交，支持仅节点、仅面板和同机部署。旧版入口仍按以下说明维护。
+
+保持 Docker Engine 为受维护版本，并至少使用 28.3.3。面板源码安装器会检查版本和回环监听前提。Docker 网桥及宿主机防火墙需一并验收。 [Docker 回环发布与隔离说明](https://docs.docker.com/engine/network/port-publishing/) · [VPS 验收](../docs/VPS_ACCEPTANCE.md)
+
 ## 部署前
 
 - 从 [VasmaX2 仓库](https://github.com/koajsj/vasmax2) 选择明确的源码修订，记录面板、节点、专用核心版本及校验值。首次安装使用专用数据库和 Redis，生产数据库、Redis 与核心管理端口都应位于私网或回环。
@@ -16,6 +20,8 @@
 4. `/{secure_path}/vasmax` 为管理中心，`/account` 为个人中心，`/` 为原用户站。管理中心使用当前源码提供的 React 页面及 Laravel API。需要加载有授权的历史资源时，参照[历史资源接入](#历史资源接入)。
 5. [Nginx 样例](nginx/panel.conf.example) 假定 Nginx 是 HTTPS 的唯一入口。反代覆盖转发头，禁用代理缓存，日志仅记录来源、方法、状态和耗时。不要在代理、CDN、APM 或错误追踪中采集订阅路径、查询参数、Authorization、节点凭证或付款密钥。多层代理需明确哪一层可信，分别检查 IPv4、IPv6、TLS、取源和缓存。
 
+新 Redis 卷使用样例环境的 `VASMAX_REDIS_APPENDONLY=yes`，使用每秒同步的 AOF，突发故障仍可能丢失最近的队列状态。旧部署未设置该变量时沿用原快照模式。迁移已有 Redis 卷时，先备份快照，在原实例在线开启 AOF，确认转换结束且状态正常，再带相同选项重启并核对数据。仅改 Compose 并重启可能丢失旧快照数据。[Redis 持久化说明](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+
 ## 历史资源接入
 
 有明确使用授权、依赖已修复且已验证兼容的旧管理资源可单独部署。使用 `panel/public/assets/admin/`，容器以只读卷挂载到 `/www/public/assets/admin`。Laravel 提供管理路径和同源 API 的入口，发布包自带的 `index.html` 不需要部署。浏览器所需的模块、样式、语言、worker、字体与图片放入该目录，网页进程对目录只读。
@@ -27,7 +33,7 @@
 ## 节点安装与升级
 
 - [节点安装器](../install.sh) 在新版本校验和版本命令成功后才停止正在运行的 VasmaX 服务。指定 `VASMAX_NODE_RELEASE_TAG` 固定 Release，使用独立可信渠道提供的 `VASMAX_NODE_SHA256` 固定二进制摘要。私有仓库下载由已有访问权的部署账号处理，然后通过 `VASMAX_NODE_ARTIFACT_DIR` 指向本地二进制和对应的 `.sha256` 文件。安装器无需 GitHub Token，且不会自动更改默认流控队列、sysctl、SSH、默认路由或防火墙配置。
-- 节点安装和专用核心安装共享宿主机锁。现有 systemd 单元必须匹配 VasmaX 二进制路径，安装器保留该单元和原停止状态。失败时尝试恢复备份二进制并重启原来运行的服务。记录备份路径，检查服务状态。没有 systemd 的 Alpine 由部署者管理 OpenRC 生命周期。
+- 节点安装、专用核心安装以及 Go 菜单的核心程序维护共享宿主机锁。进入源码部署后，程序升级、核心维护与卸载使用 `install.sh vps`。现有 systemd 单元必须匹配 VasmaX 二进制路径，安装器保留该单元和原停止状态。独立安装失败时尝试恢复备份二进制和原服务状态。没有 systemd 的 Alpine 由部署者管理 OpenRC 生命周期。
 - 按 [核心版本锁](../cores/versions.tsv) 选择构建的专用核心及其源码包。停止 VasmaX 管理服务和对应核心后，使用 [核心安装器](../install-flow-core.sh) 携带 Release 标签与独立 SHA256 安装，或者使用 `VASMAX_CORE_ARTIFACT_DIR` 指向离线工件。脚本核对实际 systemd 命令、目标二进制和私有目录，保留旧二进制和已有摘要。二进制与摘要跨目录替换，意外中断后若两者不符，核验组件会拒绝启动严格托管链路。恢复时使用同一批准版本的二进制和摘要，核对后按原顺序启动核心及节点。
 - 新面板样例启用 `VASMAX_REQUIRE_FLOW_CORE=true`。已有部署先迁移面板、排空旧计量和退役不受控入站，再启用严格模式。节点设置 `node_heartbeat.flow_control`，使用独立签名凭证和同步 UTC 时钟。每个严格托管节点使用一个核心和相匹配的协议配置。确认实际核心二进制、有签名策略回执以及可用订阅，再逐批迁移。
 - 托管 socket、WAL 和二进制摘要归当前服务账户所有并置于私有目录。现有 VasmaX 管理器和核心之间使用仅所有者访问的 socket，当前套件默认给两者保留同一 Unix 用户。纯托管核心可在验证配置后应用 [systemd 限权样例](systemd/core-managed.conf.example) 将能力范围缩小到绑定服务端口。透明代理、网卡模式和旧自定义系统操作不适用该模板。保留系统单元厂商配置，通过本机 drop-in 单独管理限制。
@@ -35,5 +41,9 @@
 ## 维护与卸载
 
 核心策略、连接快照、计量恢复和协议限制见 [数据平面说明](../flowcore/README.md)。后台维护下线保存期望状态后等待已加签的节点回执。离线节点需要等重新连接或原租约过期，操作期间继续保留账本。
+
+节点先校验各核心候选配置，应用失败时恢复文件，并尝试把已接触的单元恢复到原运行状态。主机突然掉电时跨文件和服务操作仍可能中断。使用升级前备份确认各配置片段、合并文件和服务状态来自同一版本。旧节点 WebSocket 默认改为回环监听，容器或外部代理需要跨容器访问时应明确指定私网绑定及 TLS 入口。
+
+独立节点使用同机 Nginx 时，重新生成现有配置以应用后端回环绑定和订阅日志策略。订阅目录由 `paths.subscribe` 指定。私有配置根目录下的订阅文件可能无法由 Nginx 工作进程读取，可配置受控的独立目录并把它纳入备份。 [VPS 更新及验收](VPS.md#更新及日常操作)
 
 普通卸载保留配置、日志、WAL、签名密钥和回滚备份。安装器只停止经核对的 systemd 服务，并清理带 VasmaX 管理标记的反代或防火墙条目。显式 `uninstall --purge` 先要求默认核心停止并检查目录内的挂载点，然后在 `/var/backups/vasmax` 写入权限为 `0600` 的归档和 SHA256。归档失败时保留数据。自定义数据目录、单独管理的 OpenRC 服务和 sysctl 由部署者核对处理。卸载归档包含凭证，应在受控存储内加密保管。

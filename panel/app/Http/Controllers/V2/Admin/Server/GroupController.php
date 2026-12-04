@@ -29,29 +29,20 @@ class GroupController extends Controller
 
     public function save(Request $request)
     {
-        if (empty($request->input('name'))) {
-            return $this->fail([422, '组名不能为空']);
-        }
-
-        if ($request->input('id')) {
-            $serverGroup = ServerGroup::find($request->input('id'));
-        } else {
-            $serverGroup = new ServerGroup();
-        }
-
-        $serverGroup->name = $request->input('name');
-        return $this->success($serverGroup->save());
+        $data = $request->validate(['id' => 'nullable|integer|min:1', 'name' => 'required|string|max:255']);
+        $id = $data['id'] ?? null;
+        $serverGroup = $id === null ? new ServerGroup() : ServerGroup::findOrFail($id);
+        $serverGroup->name = $data['name'];
+        abort_unless($serverGroup->saveOrFail(), 500, '权限组保存失败。');
+        return $this->success(true);
     }
 
     public function drop(Request $request)
     {
-        $groupId = $request->input('id');
-
-        $serverGroup = ServerGroup::find($groupId);
-        if (!$serverGroup) {
-            return $this->fail([400202, '组不存在']);
-        }
-        if (Server::whereJsonContains('group_ids', $groupId)->exists()) {
+        $data = $request->validate(['id' => 'required|integer|min:1']);
+        $groupId = $data['id'];
+        $serverGroup = ServerGroup::findOrFail($groupId);
+        if (Server::inGroup((int) $serverGroup->id)->exists()) {
             return $this->fail([400, '该组已被节点所使用，无法删除']);
         }
 

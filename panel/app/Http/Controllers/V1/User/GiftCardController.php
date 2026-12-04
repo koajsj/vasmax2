@@ -44,9 +44,8 @@ class GiftCardController extends Controller
             return $this->fail([400, $e->getMessage()]);
         } catch (\Exception $e) {
             Log::error('礼品卡查询失败', [
-                'code' => $request->input('code'),
                 'user_id' => $request->user()->id,
-                'error' => $e->getMessage(),
+                'exception' => $e::class,
             ]);
             return $this->fail([500, '查询失败，请稍后重试']);
         }
@@ -69,7 +68,7 @@ class GiftCardController extends Controller
             ]);
 
             Log::info('礼品卡使用成功', [
-                'code' => $request->input('code'),
+                'code_id' => $giftCardService->getCode()->id,
                 'user_id' => $request->user()->id,
                 'rewards' => $result['rewards'],
             ]);
@@ -85,10 +84,8 @@ class GiftCardController extends Controller
             return $this->fail([400, $e->getMessage()]);
         } catch (\Exception $e) {
             Log::error('礼品卡使用失败', [
-                'code' => $request->input('code'),
                 'user_id' => $request->user()->id,
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
+                'exception' => $e::class,
             ]);
             return $this->fail([500, '兑换失败，请稍后重试']);
         }

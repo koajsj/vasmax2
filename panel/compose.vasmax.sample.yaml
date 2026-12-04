@@ -4,6 +4,7 @@ services:
       context: .
     image: vasmax2-panel:local
     restart: unless-stopped
+    stop_grace_period: 45s
     ports:
       - "127.0.0.1:7001:7001"
     volumes:
@@ -19,6 +20,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    command: ["redis-server", "--appendonly", "${VASMAX_REDIS_APPENDONLY:-no}", "--appendfsync", "everysec"]
+    stop_grace_period: 45s
     volumes:
       - redis-data:/data
     networks: [backend]

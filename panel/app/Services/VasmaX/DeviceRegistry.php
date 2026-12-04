@@ -133,7 +133,8 @@ final class DeviceRegistry
         }
         $account = $query->findOrFail($targetId ?? $actor->id);
 
-        if ($targetId === null && (!$account->allowsWebLogin() || $account->must_change_password)) {
+        if ($targetId === null && (!$account->allowsWebLogin() || $account->must_change_password
+            || $account->web_session_version !== $actor->web_session_version)) {
             throw new ApiException('无权管理此设备', 403);
         }
         if ($targetId !== null && ($account->is_admin || $account->is_staff)) {

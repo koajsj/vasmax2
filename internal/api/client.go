@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
+
+	"vasmax/internal/security"
 )
 
 // Client xboard API 客户端
 // API 基础路径: {baseURL}/api/v1/server/UniProxy/ （默认）
 // 或自定义前缀: {baseURL}/{customPrefix}/v1/server/UniProxy/
-// 所有请求携带查询参数: ?token={token}&node_id={nodeID}&node_type={nodeType}
+// 兼容接口使用查询参数认证。流量批次使用 Authorization 请求头。
 type Client struct {
 	httpClient *http.Client // 30 秒超时，启用 TLS 验证
 	baseURL    string
@@ -50,19 +52,28 @@ func (c *Client) SetAPIPrefix(prefix string) {
 
 // buildURL 构建完整的 API URL（含查询参数）
 func (c *Client) buildURL(path string) string {
-	prefix := "api"
-	if c.apiPrefix != "" {
-		prefix = c.apiPrefix
-	}
-	fullURL := fmt.Sprintf("%s/%s/v1/server/UniProxy/%s", strings.TrimRight(c.baseURL, "/"), prefix, path)
+	fullURL := c.uniProxyEndpoint() + "/" + path
 	params := url.Values{}
-	params.Set("token", c.token)
+	if path != legacyTrafficBatchPath {
+		params.Set("token", c.token)
+	}
 	params.Set("node_id", strconv.Itoa(c.nodeID))
 	params.Set("node_type", c.nodeType)
 	return fullURL + "?" + params.Encode()
 }
 
+func (c *Client) uniProxyEndpoint() string {
+	prefix := c.apiPrefix
+	if prefix == "" {
+		prefix = "api"
+	}
+	return fmt.Sprintf("%s/%s/v1/server/UniProxy", strings.TrimRight(c.baseURL, "/"), prefix)
+}
+
 func (c *Client) doRequest(ctx context.Context, method, path string, body []byte, etag string) (*http.Response, error) {
+	if err := security.ValidatePanelURL(c.baseURL, false); err != nil {
+		return nil, err
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -80,6 +91,9 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body []byte
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if path == legacyTrafficBatchPath {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
@@ -94,7 +108,7 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body []byte
 func checkLegacyRedirect(req *http.Request, via []*http.Request) error {
 	origin := via[0].URL
 	target := req.URL
-	if len(via) >= 10 || target.User != nil || target.Scheme != origin.Scheme ||
+	if len(via) >= 10 || req.Method != via[0].Method || target.User != nil || target.Scheme != origin.Scheme ||
 		asciiLowerHost(target.Hostname()) != asciiLowerHost(origin.Hostname()) || effectivePort(target) != effectivePort(origin) {
 		return http.ErrUseLastResponse
 	}

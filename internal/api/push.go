@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,40 +10,34 @@ import (
 	"strconv"
 )
 
-// PushTraffic 上报流量数据
-// data 格式: map[user_id][2]int64 -> {"user_id": [upload, download]}
-// 上报原始字节数，Xboard 自动乘以节点 rate 倍率
-func (c *Client) PushTraffic(ctx context.Context, data map[int][2]int64) error {
-	if len(data) == 0 {
-		return nil
-	}
+const legacyTrafficBatchPath = "push-batch"
 
-	// JSON key 必须为字符串
-	payload := make(map[string][2]int64, len(data))
-	for uid, traffic := range data {
-		payload[strconv.Itoa(uid)] = traffic
-	}
+// TrafficScope binds the outbox to a panel and node across token rotation.
+func (c *Client) TrafficScope() string {
+	identity := fmt.Sprintf("%s\n%d\n%s", c.uniProxyEndpoint(), c.nodeID, c.nodeType)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
+}
 
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("序列化流量数据失败: %w", err)
-	}
-
+// PushTrafficBatch sends a durable payload. Older panels return a client error
+// and the batch remains in the outbox until the panel is upgraded.
+func (c *Client) PushTrafficBatch(ctx context.Context, body []byte) ([]byte, error) {
 	resp, err := doWithRetry(ctx, func() (*http.Response, error) {
-		return c.doRequest(ctx, http.MethodPost, "push", body, "")
+		return c.doRequest(ctx, http.MethodPost, legacyTrafficBatchPath, body, "")
 	}, c.logger)
 	if err != nil {
-		return fmt.Errorf("上报流量失败: %w", err)
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("上报流量失败, 状态码: %d", resp.StatusCode)
+		return nil, fmt.Errorf("流量批次上报失败，状态码 %d", resp.StatusCode)
 	}
-	drainPushResponse(resp.Body)
-
-	c.logger.WithField("users", len(data)).Info("流量数据已上报")
-	return nil
+	const maxACK = 4096
+	ack, err := io.ReadAll(io.LimitReader(resp.Body, maxACK+1))
+	if err != nil || len(ack) > maxACK {
+		return nil, fmt.Errorf("无法读取流量批次确认")
+	}
+	return ack, nil
 }
 
 // PushAlive 上报在线用户

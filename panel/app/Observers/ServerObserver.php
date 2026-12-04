@@ -4,6 +4,7 @@ namespace App\Observers;
 
 use App\Models\Server;
 use App\Services\NodeSyncService;
+use Illuminate\Support\Facades\DB;
 
 class ServerObserver
 {
@@ -14,7 +15,8 @@ class ServerObserver
                 'group_ids',
             ])
         ) {
-            NodeSyncService::notifyUsersUpdatedByGroup($server->id);
+            $serverId = $server->id;
+            DB::afterCommit(fn () => NodeSyncService::notifyFullSync($serverId));
         } else if (
             $server->isDirty([
                 'server_port',
@@ -26,7 +28,8 @@ class ServerObserver
                 'cert_config',
             ])
         ) {
-            NodeSyncService::notifyConfigUpdated($server->id);
+            $serverId = $server->id;
+            DB::afterCommit(fn () => NodeSyncService::notifyConfigUpdated($serverId));
         }
     }
 

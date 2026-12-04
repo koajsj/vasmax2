@@ -9,6 +9,7 @@ use App\Models\TicketMessage;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use App\Services\Plugin\HookManager;
 
 class TicketService
@@ -40,34 +41,38 @@ class TicketService
 
     public function replyByAdmin($ticketId, $message, $userId): void
     {
-        $ticket = Ticket::where('id', $ticketId)
-            ->first();
-        if (!$ticket) {
-            throw new ApiException('工单不存在');
-        }
-        $ticket->status = Ticket::STATUS_OPENING;
-        try {
-            DB::beginTransaction();
+        [$ticket, $ticketMessage] = DB::transaction(function () use ($ticketId, $message, $userId) {
+            $ticket = Ticket::lockForUpdate()->find($ticketId);
+            if (!$ticket) {
+                throw new ApiException('工单不存在');
+            }
             $ticketMessage = TicketMessage::create([
                 'user_id' => $userId,
                 'ticket_id' => $ticket->id,
-                'message' => $message
+                'message' => $message,
             ]);
-            if ($userId !== $ticket->user_id) {
-                $ticket->reply_status = Ticket::STATUS_OPENING;
-            } else {
-                $ticket->reply_status = Ticket::STATUS_CLOSED;
-            }
-            if (!$ticketMessage || !$ticket->save()) {
+            $ticket->status = Ticket::STATUS_OPENING;
+            $ticket->reply_status = $userId !== $ticket->user_id
+                ? Ticket::STATUS_OPENING
+                : Ticket::STATUS_CLOSED;
+            if (!$ticketMessage->exists || !$ticket->save()) {
                 throw new ApiException('工单回复失败');
             }
-            DB::commit();
+
+            return [$ticket, $ticketMessage];
+        });
+
+        try {
             HookManager::call('ticket.reply.admin.after', [$ticket, $ticketMessage]);
-        } catch (\Exception $e) {
-            DB::rollBack();
-            throw $e;
+        } catch (\Throwable $error) {
+            Log::warning('Ticket reply hook failed', ['ticket_id' => $ticket->id, 'error_type' => $error::class]);
         }
-        $this->sendEmailNotify($ticket, $ticketMessage);
+
+        try {
+            $this->sendEmailNotify($ticket, $ticketMessage);
+        } catch (\Throwable $error) {
+            Log::warning('Ticket reply notification failed', ['ticket_id' => $ticket->id, 'error_type' => $error::class]);
+        }
     }
 
     public function createTicket($userId, $subject, $level, $message)

@@ -291,12 +291,8 @@ func (m *ToolsMenu) fakeSiteMenu() {
 			}
 		}
 	case "2":
-		url := ReadInput("请输入模板 URL（必须带 http:// 或 https://）")
+		url := ReadInput("请输入模板 URL（必须使用 HTTPS）")
 		if url != "" {
-			if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-				PrintError("模板 URL 必须带 http:// 或 https://")
-				return
-			}
 			if err := m.nginxMgr.DeployFakeSite(url); err != nil {
 				PrintError(fmt.Sprintf("部署失败: %v", err))
 			} else {
