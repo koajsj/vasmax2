@@ -2,6 +2,71 @@
 
 VasmaX2 是供少量成员自托管的非商业个人 VPN。VasmaX Linux 节点和 Xboard-Plus 面板位于同一个仓库。Laravel 管理账号、设备、订阅和节点策略。Go 节点同步凭证并转交策略。受控代理核心执行精确断连、限速、配额和连接级计量。
 
+## 一台 VPS 安装面板和节点
+
+下面以全新 VPS、单域名和 Hysteria2 为例，安装固定提交 `1f2b8f2c5f71f211784e8858c16e99117c344b8e`。示例域名 `vpn.example.com` 换成你自己的。
+
+### 1. 准备 VPS 和域名
+
+- 准备带 systemd 的 Linux VPS，预装 Docker Engine 28.3.3 或更新的受维护正式版及 Docker Compose 插件，并启动 Docker。同机安装要求至少 12 GiB 可用磁盘空间，另行检查 Docker 数据盘。Go 需要 1.21 或更新版本，系统软件源版本满足要求时可由安装器补装。 [安装 Docker](https://docs.docker.com/engine/install/) · [VPS 基础要求](deploy/VPS.md#初次准备)
+- 在域名控制台添加 **A 记录**，把 `vpn.example.com` 指向 VPS 公网 IPv4。只有公网 IPv6 可用时才加 **AAAA**。如使用 Cloudflare，设置为 **仅 DNS**。等解析生效后开始安装。
+- 在云安全组和已启用的 VPS 防火墙放行 **TCP 80、443** 和 **UDP 8443**。80 用于签发和续期，443 用于网站，8443 用于 VPN。面板内部端口、MySQL 和 Redis 留在私网或回环。 [HTTPS 验证方式](https://letsencrypt.org/docs/challenge-types/#http-01-challenge)
+
+### 2. 创建 GitHub 只读令牌
+
+在 GitHub 打开 **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**。资源所有者选 `koajsj`，仓库范围选 **Only select repositories** 并只勾选 `vasmax2`，权限设为 **Contents → Read-only**，设置有效期后生成令牌。只在下方隐藏输入提示中粘贴令牌。 [GitHub 操作说明](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token)
+
+### 3. 下载启动源码并上传
+
+在电脑浏览器登录有权限的 GitHub 账号，下载 [固定提交的源码压缩包](https://github.com/koajsj/vasmax2/archive/1f2b8f2c5f71f211784e8858c16e99117c344b8e.tar.gz)。将下载的文件改名为 `vasmax2.tar.gz`，通过 SFTP 上传到 VPS 登录用户的主目录。用电脑终端上传也可以，先替换 `VPS_USER` 和 `VPS_IP`。
+
+```bash
+scp ~/Downloads/vasmax2.tar.gz VPS_USER@VPS_IP:vasmax2.tar.gz
+```
+
+### 4. 在 VPS 上安装固定版本
+
+在 VPS 终端解压到新目录，并登记 GitHub 令牌。输入令牌时屏幕不会显示字符，验证通过后会保存为仅 root 可读的文件。
+
+```bash
+chmod 600 "$HOME/vasmax2.tar.gz" &&
+  mkdir -m 700 "$HOME/vasmax2-install" &&
+  tar -xzf "$HOME/vasmax2.tar.gz" -C "$HOME/vasmax2-install" --strip-components=1 &&
+  cd "$HOME/vasmax2-install" &&
+  sudo bash ./install.sh vps github-auth --install-deps
+```
+
+留在解压目录，替换命令里的域名，再运行安装。系统工具可由安装器补装，面板数据库会在首次安装时初始化。
+
+```bash
+sudo bash ./install.sh vps install --mode all \
+  --commit 1f2b8f2c5f71f211784e8858c16e99117c344b8e \
+  --panel-domain vpn.example.com --vpn-protocol hysteria2 \
+  --install-deps --allow-panel-migrations
+```
+
+按终端提示为首位管理员设置用户名和强密码，用户名无需邮箱。如果安装器无法从网卡识别公网地址，按提示填写云控制台显示的 IP。安装器会配置 Nginx、申请 HTTPS 证书、设置自动续期并登记本机 VPN 节点。 [安装条件与常见问题](deploy/VPS.md)
+
+### 5. 检查 HTTPS 并创建普通用户
+
+安装完成后，在 VPS 终端检查 HTTPS。
+
+```bash
+sudo bash /var/lib/vasmax2/current/install.sh vps verify-https
+```
+
+在自己的浏览器打开 `https://vpn.example.com/admin/`，用刚设置的管理员账号登录。在左侧打开 **首次设置**，输入安装终端显示的一次性代码。代码过期或未显示时，在 VPS 终端运行 `sudo bash /var/lib/vasmax2/current/install.sh vps setup-code` 领取新代码。
+
+等页面显示 **节点已确认**，点击 **创建第一个用户**。填写用户名，设置或生成初始密码，分配 **个人 VPN** 访问策略，并把初始密码私下交给使用者。以后可以在 **用户管理 → 添加用户** 建号。
+
+### 6. 登记设备并导入订阅
+
+用普通用户打开 `https://vpn.example.com/`，按提示修改初始密码，再用新密码登录。进入 **设备管理 → 登记设备**，填写设备名称、选择类型后保存。等节点同步显示 **节点已应用**，点击 **查看设备订阅**，选择客户端支持的 Hysteria2 订阅格式，复制链接或扫描二维码导入。订阅链接和二维码按设备私下保管。
+
+回到管理后台的 **首次设置**，点击 **重新检查**，再点 **完成设置**。若设备仍在等待，先检查管理后台的节点状态和配置回执。 [设备订阅说明](panel/docs/vasmax/subscription-center.md)
+
+## 项目结构
+
 | 路径 | 内容 |
 | --- | --- |
 | `cmd/`、`internal/`、`pkg/` | VasmaX Go 节点、协议、同步与 systemd 安装 |
@@ -26,7 +91,7 @@ React 管理中心提供访问策略、账号与设备管理、插件、管理�
 
 ## 安装和维护
 
-从已审阅的源码运行 `sudo bash ./install.sh vps`。同机模式可用已解析的域名配置 Nginx 和 HTTPS，自动登记 Hysteria2 或 AnyTLS 节点并创建个人访问策略。首次登录管理端后，用服务器终端发放的一次性代码进入设置向导。源码部署也支持独立节点和独立面板。首位管理员和普通用户均可用用户名，无需提供邮箱。 [个人 VPN 安装](docs/PERSONAL_VPN_SETUP.md) · [网站地址与 HTTPS](docs/WEB_ACCESS_SETUP.md)
+首次安装可按上方的 [同机部署步骤](#一台-vps-安装面板和节点) 固定源码提交。也可从已审阅的源码运行 `sudo bash ./install.sh vps` 进入安装向导，选择同机、仅节点或仅面板。 [个人 VPN 安装](docs/PERSONAL_VPN_SETUP.md) · [网站地址与 HTTPS](docs/WEB_ACCESS_SETUP.md)
 
 私有仓库可用仅限此仓库的 GitHub 只读令牌或 Deploy Key。管理端显示最近核验的运维状态，系统更新、备份和恢复通过服务器终端办理。 [VPS 安装与维护](deploy/VPS.md) · [低配 VPS 配置](docs/LOW_RESOURCE_VPS.md) · [候选发布说明](docs/RELEASE_CANDIDATE.md)
 
