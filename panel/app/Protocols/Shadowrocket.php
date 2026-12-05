@@ -35,7 +35,7 @@ class Shadowrocket extends AbstractProtocol
         $upload = round($user['u'] / (1024 * 1024 * 1024), 2);
         $download = round($user['d'] / (1024 * 1024 * 1024), 2);
         $totalTraffic = round($user['transfer_enable'] / (1024 * 1024 * 1024), 2);
-        $expiredDate = date('Y-m-d', $user['expired_at']);
+        $expiredDate = $user['expired_at'] === null ? '长期有效' : date('Y-m-d', $user['expired_at']);
         $uri .= "STATUS=🚀↑:{$upload}GB,↓:{$download}GB,TOT:{$totalTraffic}GB💡Expires:{$expiredDate}\r\n";
         foreach ($servers as $item) {
             if ($item['type'] === Server::TYPE_SHADOWSOCKS) {
@@ -112,8 +112,8 @@ class Shadowrocket extends AbstractProtocol
             case 'tcp':
                 if (data_get($protocol_settings, 'network_settings.header.type', 'none') !== 'none') {
                     $config['obfs'] = data_get($protocol_settings, 'network_settings.header.type');
-                    $config['path'] = \Illuminate\Support\Arr::random(data_get($protocol_settings, 'network_settings.header.request.path', ['/']));
-                    $config['obfsParam'] = \Illuminate\Support\Arr::random(data_get($protocol_settings, 'network_settings.header.request.headers.Host', ['www.example.com']));
+                    $config['path'] = self::transportOption(data_get($protocol_settings, 'network_settings.header.request.path'), '/');
+                    $config['obfsParam'] = self::transportOption(data_get($protocol_settings, 'network_settings.header.request.headers.Host'));
                 }
                 break;
             case 'ws':
@@ -185,8 +185,8 @@ class Shadowrocket extends AbstractProtocol
             case 'tcp':
                 if (data_get($protocol_settings, 'network_settings.header.type', 'none') !== 'none') {
                     $config['obfs'] = data_get($protocol_settings, 'network_settings.header.type');
-                    $config['path'] = \Illuminate\Support\Arr::random(data_get($protocol_settings, 'network_settings.header.request.path', ['/']));
-                    $config['obfsParam'] = \Illuminate\Support\Arr::random(data_get($protocol_settings, 'network_settings.header.request.headers.Host', ['www.example.com']));
+                    $config['path'] = self::transportOption(data_get($protocol_settings, 'network_settings.header.request.path'), '/');
+                    $config['obfsParam'] = self::transportOption(data_get($protocol_settings, 'network_settings.header.request.headers.Host'));
                 }
                 break;
             case 'ws':
@@ -271,6 +271,7 @@ class Shadowrocket extends AbstractProtocol
     {
         $protocol_settings = $server['protocol_settings'];
         $uri = ''; // 初始化变量
+        $name = rawurlencode($server['name']);
 
         switch (data_get($protocol_settings, 'version')) {
             case 1:
@@ -286,7 +287,7 @@ class Shadowrocket extends AbstractProtocol
                 }
                 if (data_get($protocol_settings, 'obfs.open')) {
                     $params["obfs"] = "xplus";
-                    $params["obfsParam"] = data_get($protocol_settings, 'obfs_settings.password');
+                    $params["obfsParam"] = data_get($protocol_settings, 'obfs.password');
                 }
                 $params['insecure'] = data_get($protocol_settings, 'tls.allow_insecure');
                 if (isset($server['ports']))
@@ -294,7 +295,7 @@ class Shadowrocket extends AbstractProtocol
                 $query = http_build_query($params);
                 $addr = Helper::wrapIPv6($server['host']);
 
-                $uri = "hysteria://{$addr}:{$server['port']}?{$query}#{$server['name']}";
+                $uri = "hysteria://{$addr}:{$server['port']}?{$query}#{$name}";
                 $uri .= "\r\n";
                 break;
             case 2:
@@ -319,7 +320,7 @@ class Shadowrocket extends AbstractProtocol
                 $query = http_build_query($params);
                 $addr = Helper::wrapIPv6($server['host']);
 
-                $uri = "hysteria2://{$password}@{$addr}:{$server['port']}?{$query}#{$server['name']}";
+                $uri = "hysteria2://{$password}@{$addr}:{$server['port']}?{$query}#{$name}";
                 $uri .= "\r\n";
                 break;
         }
@@ -341,7 +342,8 @@ class Shadowrocket extends AbstractProtocol
             $params['password'] = $password;
         }
         $query = http_build_query($params);
-        $uri = "tuic://{$server['host']}:{$server['port']}?{$query}#{$name}";
+        $host = Helper::wrapIPv6($server['host']);
+        $uri = "tuic://{$host}:{$server['port']}?{$query}#{$name}";
         $uri .= "\r\n";
         return $uri;
     }
@@ -355,7 +357,8 @@ class Shadowrocket extends AbstractProtocol
             'insecure' => data_get($protocol_settings, 'tls.allow_insecure')
         ];
         $query = http_build_query($params);
-        $uri = "anytls://{$password}@{$server['host']}:{$server['port']}?{$query}#{$name}";
+        $host = Helper::wrapIPv6($server['host']);
+        $uri = "anytls://{$password}@{$host}:{$server['port']}?{$query}#{$name}";
         $uri .= "\r\n";
         return $uri;
     }

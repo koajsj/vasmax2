@@ -6,10 +6,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\View;
-use Illuminate\Http\UploadedFile;
 use Exception;
-use ZipArchive;
-use App\Support\SafeZip;
 
 class ThemeService
 {
@@ -101,89 +98,6 @@ class ThemeService
     }
 
     /**
-     * Upload new theme
-     */
-    public function upload(UploadedFile $file): bool
-    {
-        $zip = new ZipArchive;
-        $tmpPath = storage_path('tmp/theme-' . bin2hex(random_bytes(16)));
-        $opened = false;
-
-        try {
-            if ($zip->open($file->path()) !== true) {
-                throw new Exception('Invalid theme package');
-            }
-
-            $opened = true;
-            $configEntry = collect(SafeZip::extract($zip, $tmpPath))
-                ->first(fn (string $name) => basename($name) === self::CONFIG_FILE);
-            if (!$configEntry) {
-                throw new Exception('Theme config file not found');
-            }
-
-            $relative = dirname($configEntry);
-            $sourcePath = $relative === '.' ? $tmpPath : $tmpPath . '/' . $relative;
-            $configFile = $sourcePath . '/' . self::CONFIG_FILE;
-
-            if (!File::exists($configFile)) {
-                throw new Exception('Theme config file not found');
-            }
-
-            $config = json_decode(File::get($configFile), true);
-            if (!is_string($config['name'] ?? null) || !preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\z/', $config['name'])) {
-                throw new Exception('Theme name is invalid');
-            }
-
-            if (in_array($config['name'], self::SYSTEM_THEMES)) {
-                throw new Exception('Cannot upload theme with same name as system theme');
-            }
-
-            if (!File::exists($sourcePath . '/dashboard.blade.php')) {
-                throw new Exception('Missing required theme file: dashboard.blade.php');
-            }
-
-            $userThemePath = base_path(self::USER_THEME_DIR);
-            if (!File::exists($userThemePath)) {
-                File::makeDirectory($userThemePath, 0755, true);
-            }
-
-            $targetPath = $userThemePath . $config['name'];
-            if (File::exists($targetPath)) {
-                $oldConfigFile = $targetPath . '/config.json';
-                if (!File::exists($oldConfigFile)) {
-                    throw new Exception('Existing theme missing config file');
-                }
-                $oldConfig = json_decode(File::get($oldConfigFile), true);
-                $oldVersion = $oldConfig['version'] ?? '0.0.0';
-                $newVersion = $config['version'] ?? '0.0.0';
-                if (version_compare($newVersion, $oldVersion, '>')) {
-                    $this->cleanupThemeFiles($config['name']);
-                    File::deleteDirectory($targetPath);
-                    File::copyDirectory($sourcePath, $targetPath);
-                    // 更新主题时保留用户配置
-                    $this->initConfig($config['name'], true);
-                    return true;
-                } else {
-                    throw new Exception('Theme exists and not a newer version');
-                }
-            }
-
-            File::copyDirectory($sourcePath, $targetPath);
-            $this->initConfig($config['name']);
-
-            return true;
-
-        } finally {
-            if ($opened) {
-                $zip->close();
-            }
-            if (File::exists($tmpPath)) {
-                File::deleteDirectory($tmpPath);
-            }
-        }
-    }
-
-    /**
      * Switch theme
      */
     public function switch(string|null $theme): bool
@@ -237,12 +151,14 @@ class ThemeService
             }
 
             $themePath = base_path(self::USER_THEME_DIR . $theme);
-            if (!File::exists($themePath)) {
+            if (!File::isDirectory($themePath) || is_link($themePath)) {
                 throw new Exception('Theme not found');
             }
 
+            if (!File::deleteDirectory($themePath)) {
+                throw new Exception('Could not delete theme directory');
+            }
             $this->cleanupThemeFiles($theme);
-            File::deleteDirectory($themePath);
             admin_setting([self::SETTING_PREFIX . $theme => null]);
             return true;
 
@@ -475,13 +391,7 @@ class ThemeService
         }
     }
 
-    /**
-     * Initialize theme config
-     * 
-     * @param string $theme 主题名称
-     * @param bool $preserveExisting 是否保留现有配置（更新主题时使用）
-     */
-    private function initConfig(string $theme, bool $preserveExisting = false): void
+    private function initConfig(string $theme): void
     {
         $config = $this->readConfigFile($theme);
         if (!$config) {
@@ -489,15 +399,8 @@ class ThemeService
         }
 
         $defaults = collect($config['configs'] ?? [])
-            ->mapWithKeys(fn($col) => [$col['field_name'] => $col['default_value'] ?? ''])
+            ->mapWithKeys(fn ($field) => [$field['field_name'] => $field['default_value'] ?? ''])
             ->toArray();
-
-        if ($preserveExisting) {
-            $existingConfig = admin_setting(self::SETTING_PREFIX . $theme) ?? [];
-            $mergedConfig = array_merge($defaults, $existingConfig);
-            admin_setting([self::SETTING_PREFIX . $theme => $mergedConfig]);
-        } else {
-            admin_setting([self::SETTING_PREFIX . $theme => $defaults]);
-        }
+        admin_setting([self::SETTING_PREFIX . $theme => $defaults]);
     }
 }

@@ -3,7 +3,6 @@
 namespace App\Protocols;
 
 use App\Utils\Helper;
-use Illuminate\Support\Facades\File;
 use App\Support\AbstractProtocol;
 use App\Models\Server;
 
@@ -21,7 +20,15 @@ class Surfboard extends AbstractProtocol
 
     protected function canExportServer(array $server): bool
     {
-        return $server['type'] !== Server::TYPE_SHADOWSOCKS || $this->supportsShadowsocksCipher($server);
+        return match ($server['type']) {
+            Server::TYPE_SHADOWSOCKS => $this->supportsShadowsocksCipher($server)
+                && $this->supportsShadowsocksObfs($server),
+            Server::TYPE_VMESS => in_array(data_get($server, 'protocol_settings.network'), ['tcp', 'ws'], true)
+                && (data_get($server, 'protocol_settings.network') !== 'tcp'
+                    || in_array(data_get($server, 'protocol_settings.network_settings.header.type', 'none'), [null, 'none'], true)),
+            Server::TYPE_TROJAN => data_get($server, 'protocol_settings.network') === 'tcp',
+            default => true,
+        };
     }
 
     public function handle()
@@ -60,19 +67,20 @@ class Surfboard extends AbstractProtocol
         $subsURL = request()->attributes->get('subscription.feed.url') ?? Helper::getSubscribeUrl($user['token']);
         $subsDomain = request()->header('Host');
 
-        $config = str_replace('$subs_link', $subsURL, $config);
-        $config = str_replace('$subs_domain', $subsDomain, $config);
-        $config = str_replace('$proxies', $proxies, $config);
-        $config = str_replace('$proxy_group', rtrim($proxyGroup, ', '), $config);
-
         $upload = round($user['u'] / (1024 * 1024 * 1024), 2);
         $download = round($user['d'] / (1024 * 1024 * 1024), 2);
         $useTraffic = $upload + $download;
         $totalTraffic = round($user['transfer_enable'] / (1024 * 1024 * 1024), 2);
         $unusedTraffic = $totalTraffic - $useTraffic;
         $expireDate = $user['expired_at'] === NULL ? '长期有效' : date('Y-m-d H:i:s', $user['expired_at']);
-        $subscribeInfo = "title={$appName}订阅信息, content=上传流量：{$upload}GB\\n下载流量：{$download}GB\\n剩余流量: { $unusedTraffic }GB\\n套餐流量：{$totalTraffic}GB\\n到期时间：{$expireDate}";
-        $config = str_replace('$subscribe_info', $subscribeInfo, $config);
+        $subscribeInfo = "title={$appName}订阅信息, content=上传流量：{$upload}GB\\n下载流量：{$download}GB\\n剩余流量: {$unusedTraffic}GB\\n套餐流量：{$totalTraffic}GB\\n到期时间：{$expireDate}";
+        $config = strtr($config, [
+            '$subs_link' => $subsURL,
+            '$subs_domain' => $subsDomain,
+            '$proxies' => $proxies,
+            '$proxy_group' => rtrim($proxyGroup, ', '),
+            '$subscribe_info' => $subscribeInfo,
+        ]);
 
         return response($config, 200)
             ->header('content-disposition', "attachment;filename*=UTF-8''" . rawurlencode($appName) . ".conf");
@@ -96,17 +104,7 @@ class Surfboard extends AbstractProtocol
         if (data_get($protocol_settings, 'plugin') && data_get($protocol_settings, 'plugin_opts')) {
             $plugin = data_get($protocol_settings, 'plugin');
             $pluginOpts = data_get($protocol_settings, 'plugin_opts', '');
-            // 解析插件选项
-            $parsedOpts = collect(explode(';', $pluginOpts))
-                ->filter()
-                ->mapWithKeys(function ($pair) {
-                    if (!str_contains($pair, '=')) {
-                        return [];
-                    }
-                    [$key, $value] = explode('=', $pair, 2);
-                    return [trim($key) => trim($value)];
-                })
-                ->all();
+            $parsedOpts = self::shadowsocksPluginOptions($pluginOpts);
             switch ($plugin) {
                 case 'obfs':
                     $config[] = "obfs={$parsedOpts['obfs']}";
@@ -143,10 +141,10 @@ class Surfboard extends AbstractProtocol
             array_push($config, 'tls=true');
             if (data_get($protocol_settings, 'tls_settings')) {
                 $tlsSettings = data_get($protocol_settings, 'tls_settings');
-                if (!!data_get($tlsSettings, 'allowInsecure'))
-                    array_push($config, 'skip-cert-verify=' . ($tlsSettings['allowInsecure'] ? 'true' : 'false'));
-                if (!!data_get($tlsSettings, 'serverName'))
-                    array_push($config, "sni={$tlsSettings['serverName']}");
+                if (data_get($tlsSettings, 'allow_insecure'))
+                    array_push($config, 'skip-cert-verify=true');
+                if ($serverName = data_get($tlsSettings, 'server_name'))
+                    array_push($config, "sni={$serverName}");
             }
         }
         if (data_get($protocol_settings, 'network') === 'ws') {

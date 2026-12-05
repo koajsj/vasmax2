@@ -6,18 +6,24 @@ use App\Models\Setting;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class MigrateFromV2b extends Command
 {
     protected $signature = 'migrateFromV2b {version?}';
     protected $description = '供不同版本V2b迁移到本项目的脚本';
 
-    public function handle()
+    public function handle(): int
     {
         $version = $this->argument('version');
-        if($version === 'config'){
+        if ($version === 'config') {
             $this->MigrateV2ConfigToV2Settings();
-            return;
+            return self::SUCCESS;
+        }
+
+        if (Schema::hasColumn('v2_user', 'web_session_version')) {
+            $this->error('当前数据库已使用 VasmaX2 账号结构，不能执行历史 V2Board 的原地转换。');
+            return self::FAILURE;
         }
 
         // Define your SQL commands based on versions
@@ -130,33 +136,29 @@ class MigrateFromV2b extends Command
             $version = $this->choice('请选择你迁移前的V2board版本:', array_keys($sqlCommands));
         }
 
-        if (array_key_exists($version, $sqlCommands)) {
-            
-            try {
-                foreach ($sqlCommands[$version] as $sqlCommand) {
-                    // Execute SQL command
-                    DB::statement($sqlCommand);
-                }
-                
-                $this->info('1️⃣、数据库差异矫正成功');
+        if (!array_key_exists($version, $sqlCommands)) {
+            $this->error('找不到该历史版本。');
+            return self::FAILURE;
+        }
 
-                // 初始化数据库迁移
-                $this->call('db:seed', ['--class' => 'OriginV2bMigrationsTableSeeder']);
-                $this->info('2️⃣、数据库迁移记录初始化成功');
-
-                $this->call('xboard:update');
-                $this->info('3️⃣、更新成功');
-
-                $this->info("🎉：成功从 $version 迁移到Xboard");
-            } catch (\Exception $e) {
-                // An error occurred, rollback the transaction
-                $this->error('迁移失败'. $e->getMessage() );
+        try {
+            foreach ($sqlCommands[$version] as $sqlCommand) {
+                DB::statement($sqlCommand);
             }
 
-
-        } else {
-            $this->error("你所输入的版本未找到");
+            if ($this->call('db:seed', ['--class' => 'OriginV2bMigrationsTableSeeder']) !== self::SUCCESS
+                || $this->call('xboard:update') !== self::SUCCESS) {
+                $this->error('历史迁移未完成。保留当前现场并核对迁移前备份。');
+                return self::FAILURE;
+            }
+        } catch (\Exception $e) {
+            logger()->error('Legacy V2Board conversion failed', ['exception_type' => $e::class]);
+            $this->error('历史迁移失败。已执行的 DDL 可能仍生效，请核对迁移前备份。');
+            return self::FAILURE;
         }
+
+        $this->info("已完成 $version 的历史转换。");
+        return self::SUCCESS;
     }
 
     public function MigrateV2ConfigToV2Settings()

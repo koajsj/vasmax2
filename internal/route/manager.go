@@ -32,11 +32,10 @@ type Manager struct {
 }
 
 type fileSnapshot struct {
-	path    string
-	exists  bool
-	data    []byte
-	mode    os.FileMode
-	skipped bool
+	path   string
+	exists bool
+	data   []byte
+	mode   os.FileMode
 }
 
 // NewManager creates a new route manager.
@@ -56,54 +55,6 @@ func (m *Manager) xrayRoutePath() string {
 // singboxRoutePath returns the path to the sing-box route config file.
 func (m *Manager) singboxRoutePath() string {
 	return filepath.Join(m.singboxConfDir, "route.json")
-}
-
-// AddRule adds a routing rule to both Xray and sing-box configs.
-func (m *Manager) AddRule(rule *RouteRule) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	snapshot, err := m.snapshotRoutingFiles()
-	if err != nil {
-		return err
-	}
-	if err := m.addXrayRule(rule); err != nil {
-		_ = restoreFileSnapshots(snapshot)
-		return fmt.Errorf("failed to add xray route rule: %w", err)
-	}
-	if err := m.addSingboxRule(rule); err != nil {
-		_ = restoreFileSnapshots(snapshot)
-		return fmt.Errorf("failed to add singbox route rule: %w", err)
-	}
-
-	if m.logger != nil {
-		m.logger.Infof("added route rule: type=%s outbound=%s", rule.Type, rule.Outbound)
-	}
-	return nil
-}
-
-// RemoveRule removes a routing rule by type from both configs.
-func (m *Manager) RemoveRule(ruleType string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	snapshot, err := m.snapshotRoutingFiles()
-	if err != nil {
-		return err
-	}
-	if err := m.removeXrayRule(ruleType); err != nil {
-		_ = restoreFileSnapshots(snapshot)
-		return fmt.Errorf("failed to remove xray route rule: %w", err)
-	}
-	if err := m.removeSingboxRule(ruleType); err != nil {
-		_ = restoreFileSnapshots(snapshot)
-		return fmt.Errorf("failed to remove singbox route rule: %w", err)
-	}
-
-	if m.logger != nil {
-		m.logger.Infof("removed route rule: type=%s", ruleType)
-	}
-	return nil
 }
 
 // ListRules returns all custom routing rules.
@@ -159,7 +110,7 @@ func snapshotFiles(paths ...string) ([]fileSnapshot, error) {
 		}
 		seen[clean] = struct{}{}
 
-		info, err := os.Stat(clean)
+		info, err := os.Lstat(clean)
 		if err != nil {
 			if os.IsNotExist(err) {
 				snapshots = append(snapshots, fileSnapshot{path: clean})
@@ -167,9 +118,8 @@ func snapshotFiles(paths ...string) ([]fileSnapshot, error) {
 			}
 			return nil, fmt.Errorf("snapshot %s: %w", clean, err)
 		}
-		if info.IsDir() {
-			snapshots = append(snapshots, fileSnapshot{path: clean, exists: true, skipped: true, mode: info.Mode().Perm()})
-			continue
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("管理的路由文件必须是普通文件: %s", clean)
 		}
 		data, err := os.ReadFile(clean)
 		if err != nil {
@@ -189,9 +139,6 @@ func restoreFileSnapshots(snapshots []fileSnapshot) error {
 	var errs []error
 	for i := len(snapshots) - 1; i >= 0; i-- {
 		s := snapshots[i]
-		if s.path == "" || s.skipped {
-			continue
-		}
 		if !s.exists {
 			if err := os.Remove(s.path); err != nil && !os.IsNotExist(err) {
 				errs = append(errs, fmt.Errorf("remove new file %s: %w", s.path, err))
@@ -202,11 +149,7 @@ func restoreFileSnapshots(snapshots []fileSnapshot) error {
 			errs = append(errs, fmt.Errorf("restore mkdir %s: %w", s.path, err))
 			continue
 		}
-		mode := s.mode
-		if mode == 0 {
-			mode = 0644
-		}
-		if err := os.WriteFile(s.path, s.data, mode); err != nil {
+		if err := security.AtomicWrite(s.path, s.data, s.mode); err != nil {
 			errs = append(errs, fmt.Errorf("restore %s: %w", s.path, err))
 		}
 	}
@@ -216,17 +159,24 @@ func restoreFileSnapshots(snapshots []fileSnapshot) error {
 // addXrayRule adds a rule to the Xray routing config.
 func (m *Manager) addXrayRule(rule *RouteRule) error {
 	routePath := m.xrayRoutePath()
-	cfg := m.loadXrayRouting(routePath)
+	wrapper, cfg, err := m.loadXrayRouting(routePath)
+	if err != nil {
+		return err
+	}
 
-	xrayRule := buildXrayRule(rule)
-	cfg["rules"] = appendRule(cfg["rules"], xrayRule)
+	current := withoutXrayRule(cfg["rules"], rule.Type)
+	cfg["rules"] = append(current, buildXrayRule(rule))
 
-	if err := security.AtomicWriteJSON(routePath, map[string]interface{}{"routing": cfg}, 0644); err != nil {
+	rules, err := m.loadCustomRules()
+	if err != nil {
+		return err
+	}
+
+	if err := security.AtomicWriteJSON(routePath, wrapper, 0644); err != nil {
 		return err
 	}
 
 	// Persist to custom rules.
-	rules, _ := m.loadCustomRules()
 	rules = appendCustomRule(rules, rule)
 	return m.saveCustomRules(rules)
 }
@@ -234,104 +184,102 @@ func (m *Manager) addXrayRule(rule *RouteRule) error {
 // removeXrayRule removes a rule from the Xray routing config.
 func (m *Manager) removeXrayRule(ruleType string) error {
 	routePath := m.xrayRoutePath()
-	cfg := m.loadXrayRouting(routePath)
-
-	if rulesRaw, ok := cfg["rules"]; ok {
-		if rules, ok := rulesRaw.([]interface{}); ok {
-			var filtered []interface{}
-			tag := "custom_" + ruleType
-			for _, r := range rules {
-				if rm, ok := r.(map[string]interface{}); ok {
-					if rm["tag"] == tag {
-						continue
-					}
-				}
-				filtered = append(filtered, r)
-			}
-			cfg["rules"] = filtered
-		}
-	}
-
-	if err := security.AtomicWriteJSON(routePath, map[string]interface{}{"routing": cfg}, 0644); err != nil {
+	wrapper, cfg, err := m.loadXrayRouting(routePath)
+	if err != nil {
 		return err
 	}
 
-	rules, _ := m.loadCustomRules()
+	cfg["rules"] = withoutXrayRule(cfg["rules"], ruleType)
+
+	rules, err := m.loadCustomRules()
+	if err != nil {
+		return err
+	}
+
+	if err := security.AtomicWriteJSON(routePath, wrapper, 0644); err != nil {
+		return err
+	}
+
 	rules = removeCustomRule(rules, ruleType)
 	return m.saveCustomRules(rules)
 }
 
-// addSingboxRule adds a rule to the sing-box route config.
-func (m *Manager) addSingboxRule(rule *RouteRule) error {
-	routePath := m.singboxRoutePath()
-	cfg := m.loadSingboxRoute(routePath)
+// Earlier releases wrote an unsupported tag on sing-box route rules.
+const singboxBlacklistTag = "custom_domain_blacklist"
 
-	sbRule := buildSingboxRule(rule)
-	if rulesRaw, ok := cfg["rules"]; ok {
-		if rules, ok := rulesRaw.([]interface{}); ok {
-			cfg["rules"] = append(rules, sbRule)
-		}
-	} else {
-		cfg["rules"] = []interface{}{sbRule}
+func (m *Manager) writeSingboxBlacklist(domains []string) error {
+	path := m.singboxRoutePath()
+	wrapper, cfg, err := m.loadSingboxRoute(path)
+	if err != nil {
+		return err
 	}
+	rules, _ := cfg["rules"].([]any)
+	sets, _ := cfg["rule_set"].([]any)
+	keptRules := make([]any, 0, len(rules)+1)
+	keptSets := make([]any, 0, len(sets)+1)
 
-	return security.AtomicWriteJSON(routePath, map[string]interface{}{"route": cfg}, 0644)
+	for _, rule := range rules {
+		entry, _ := rule.(map[string]any)
+		if entry["tag"] == singboxBlacklistTag || (entry["rule_set"] == singboxBlacklistTag && entry["action"] == "reject" && len(entry) == 2) {
+			continue
+		}
+		keptRules = append(keptRules, rule)
+	}
+	for _, set := range sets {
+		entry, _ := set.(map[string]any)
+		if entry["tag"] == singboxBlacklistTag && entry["type"] == "inline" {
+			continue
+		}
+		keptSets = append(keptSets, set)
+	}
+	if len(domains) > 0 {
+		keptRules = append(keptRules, map[string]any{
+			"rule_set": singboxBlacklistTag, "action": "reject",
+		})
+		keptSets = append(keptSets, map[string]any{
+			"type":  "inline",
+			"tag":   singboxBlacklistTag,
+			"rules": []map[string]any{{"domain_suffix": domains}},
+		})
+	}
+	cfg["rules"] = keptRules
+	cfg["rule_set"] = keptSets
+	return security.AtomicWriteJSON(path, wrapper, 0644)
 }
 
-// removeSingboxRule removes a rule from the sing-box route config.
-func (m *Manager) removeSingboxRule(ruleType string) error {
-	routePath := m.singboxRoutePath()
-	cfg := m.loadSingboxRoute(routePath)
-
-	if rulesRaw, ok := cfg["rules"]; ok {
-		if rules, ok := rulesRaw.([]interface{}); ok {
-			var filtered []interface{}
-			tag := "custom_" + ruleType
-			for _, r := range rules {
-				if rm, ok := r.(map[string]interface{}); ok {
-					if rm["tag"] == tag {
-						continue
-					}
-				}
-				filtered = append(filtered, r)
+// loadRouteConfig preserves existing routing data when it cannot be read or parsed.
+func loadRouteConfig(path, key string, defaults map[string]interface{}) (map[string]any, map[string]any, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return map[string]any{key: defaults}, defaults, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read routing configuration %s: %w", path, err)
+	}
+	var wrapper map[string]interface{}
+	if err := json.Unmarshal(data, &wrapper); err != nil {
+		return nil, nil, fmt.Errorf("parse routing configuration %s: %w", path, err)
+	}
+	cfg, ok := wrapper[key].(map[string]interface{})
+	if !ok {
+		return nil, nil, fmt.Errorf("routing configuration %s has no %s object", path, key)
+	}
+	for _, field := range []string{"rules", "rule_set"} {
+		if value := cfg[field]; value != nil {
+			if _, ok := value.([]any); !ok {
+				return nil, nil, fmt.Errorf("routing configuration %s has an invalid %s list", path, field)
 			}
-			cfg["rules"] = filtered
 		}
 	}
-
-	return security.AtomicWriteJSON(routePath, map[string]interface{}{"route": cfg}, 0644)
+	return wrapper, cfg, nil
 }
 
-// loadXrayRouting loads the Xray routing config, returning the routing object.
-func (m *Manager) loadXrayRouting(path string) map[string]interface{} {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return map[string]interface{}{"domainStrategy": "AsIs", "rules": []interface{}{}}
-	}
-	var wrapper map[string]interface{}
-	if err := json.Unmarshal(data, &wrapper); err != nil {
-		return map[string]interface{}{"domainStrategy": "AsIs", "rules": []interface{}{}}
-	}
-	if routing, ok := wrapper["routing"].(map[string]interface{}); ok {
-		return routing
-	}
-	return map[string]interface{}{"domainStrategy": "AsIs", "rules": []interface{}{}}
+func (m *Manager) loadXrayRouting(path string) (map[string]any, map[string]any, error) {
+	return loadRouteConfig(path, "routing", map[string]interface{}{"domainStrategy": "AsIs", "rules": []interface{}{}})
 }
 
-// loadSingboxRoute loads the sing-box route config.
-func (m *Manager) loadSingboxRoute(path string) map[string]interface{} {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return map[string]interface{}{"rules": []interface{}{}}
-	}
-	var wrapper map[string]interface{}
-	if err := json.Unmarshal(data, &wrapper); err != nil {
-		return map[string]interface{}{"rules": []interface{}{}}
-	}
-	if route, ok := wrapper["route"].(map[string]interface{}); ok {
-		return route
-	}
-	return map[string]interface{}{"rules": []interface{}{}}
+func (m *Manager) loadSingboxRoute(path string) (map[string]any, map[string]any, error) {
+	return loadRouteConfig(path, "route", map[string]interface{}{"rules": []interface{}{}})
 }
 
 // buildXrayRule converts a RouteRule to an Xray routing rule map.
@@ -339,7 +287,7 @@ func buildXrayRule(rule *RouteRule) map[string]interface{} {
 	r := map[string]interface{}{
 		"type":        "field",
 		"outboundTag": rule.Outbound,
-		"tag":         "custom_" + rule.Type,
+		"ruleTag":     "custom_" + rule.Type,
 	}
 	if len(rule.Domains) > 0 {
 		r["domain"] = rule.Domains
@@ -356,37 +304,19 @@ func buildXrayRule(rule *RouteRule) map[string]interface{} {
 	return r
 }
 
-// buildSingboxRule converts a RouteRule to a sing-box route rule map.
-func buildSingboxRule(rule *RouteRule) map[string]interface{} {
-	outbound := rule.Outbound
-	if outbound == "blocked" {
-		outbound = "block"
+// Match the current tag and the tag spelling emitted by earlier versions.
+func withoutXrayRule(raw any, ruleType string) []any {
+	rules, _ := raw.([]any)
+	kept := make([]any, 0, len(rules))
+	tag := "custom_" + ruleType
+	for _, rule := range rules {
+		entry, _ := rule.(map[string]any)
+		if entry["ruleTag"] == tag || entry["tag"] == tag {
+			continue
+		}
+		kept = append(kept, rule)
 	}
-	r := map[string]interface{}{
-		"outbound": outbound,
-		"tag":      "custom_" + rule.Type,
-	}
-	if len(rule.Domains) > 0 {
-		r["domain"] = rule.Domains
-	}
-	if len(rule.IPs) > 0 {
-		r["ip_cidr"] = rule.IPs
-	}
-	if len(rule.Protocol) > 0 {
-		r["protocol"] = rule.Protocol
-	}
-	if rule.Inbound != "" {
-		r["inbound"] = []string{rule.Inbound}
-	}
-	return r
-}
-
-// appendRule appends a rule to the rules list.
-func appendRule(rulesRaw interface{}, rule map[string]interface{}) []interface{} {
-	if rules, ok := rulesRaw.([]interface{}); ok {
-		return append(rules, rule)
-	}
-	return []interface{}{rule}
+	return kept
 }
 
 // appendCustomRule adds a rule to the custom rules list, replacing if same type exists.

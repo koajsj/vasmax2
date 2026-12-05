@@ -1,6 +1,6 @@
 # Quick Deployment Guide for 1Panel
 
-> Historical Xboard-Plus instructions. Use the [VasmaX2 deployment and recovery guide](../../../../deploy/VPS.md) for this repository.
+> Historical Xboard-Plus instructions. The service ports, public bindings and database grants below describe the old setup. For VasmaX2, use the [VPS deployment and recovery guide](../../../../deploy/VPS.md).
 
 This guide explains how to deploy Xboard-Plus using 1Panel.
 

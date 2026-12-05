@@ -4,6 +4,7 @@ namespace App\Protocols;
 
 use App\Support\AbstractProtocol;
 use App\Models\Server;
+use App\Utils\Helper;
 
 class QuantumultX extends AbstractProtocol
 {
@@ -13,6 +14,18 @@ class QuantumultX extends AbstractProtocol
         Server::TYPE_VMESS,
         Server::TYPE_TROJAN,
     ];
+
+    protected function canExportServer(array $server): bool
+    {
+        return match ($server['type']) {
+            Server::TYPE_SHADOWSOCKS => $this->supportsShadowsocksObfs($server),
+            Server::TYPE_VMESS => in_array(data_get($server, 'protocol_settings.network'), ['tcp', 'ws'], true)
+                && (data_get($server, 'protocol_settings.network') !== 'tcp'
+                    || in_array(data_get($server, 'protocol_settings.network_settings.header.type', 'none'), [null, 'none'], true)),
+            Server::TYPE_TROJAN => data_get($server, 'protocol_settings.network') === 'tcp',
+            default => true,
+        };
+    }
 
     public function handle()
     {
@@ -40,7 +53,7 @@ class QuantumultX extends AbstractProtocol
         $protocol_settings = $server['protocol_settings'];
         $password = data_get($server, 'password', $password);
         $config = [
-            "shadowsocks={$server['host']}:{$server['port']}",
+            "shadowsocks=" . Helper::wrapIPv6($server['host']) . ":{$server['port']}",
             "method={$protocol_settings['cipher']}",
             "password={$password}",
             'fast-open=true',
@@ -50,17 +63,7 @@ class QuantumultX extends AbstractProtocol
         if (data_get($protocol_settings, 'plugin') && data_get($protocol_settings, 'plugin_opts')) {
             $plugin = data_get($protocol_settings, 'plugin');
             $pluginOpts = data_get($protocol_settings, 'plugin_opts', '');
-            // 解析插件选项
-            $parsedOpts = collect(explode(';', $pluginOpts))
-                ->filter()
-                ->mapWithKeys(function ($pair) {
-                    if (!str_contains($pair, '=')) {
-                        return [];
-                    }
-                    [$key, $value] = explode('=', $pair, 2);
-                    return [trim($key) => trim($value)];
-                })
-                ->all();
+            $parsedOpts = self::shadowsocksPluginOptions($pluginOpts);
             switch ($plugin) {
                 case 'obfs':
                     $config[] = "obfs={$parsedOpts['obfs']}";
@@ -82,7 +85,7 @@ class QuantumultX extends AbstractProtocol
     {
         $protocol_settings = $server['protocol_settings'];
         $config = [
-            "vmess={$server['host']}:{$server['port']}",
+            "vmess=" . Helper::wrapIPv6($server['host']) . ":{$server['port']}",
             'method=chacha20-poly1305',
             "password={$uuid}",
             'fast-open=true',
@@ -125,7 +128,7 @@ class QuantumultX extends AbstractProtocol
     {
         $protocol_settings = $server['protocol_settings'];
         $config = [
-            "trojan={$server['host']}:{$server['port']}",
+            "trojan=" . Helper::wrapIPv6($server['host']) . ":{$server['port']}",
             "password={$password}",
             'over-tls=true',
             $protocol_settings['server_name'] ? "tls-host={$protocol_settings['server_name']}" : "",

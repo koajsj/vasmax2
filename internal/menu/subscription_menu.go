@@ -2,6 +2,7 @@ package menu
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/sirupsen/logrus"
@@ -171,7 +172,7 @@ func (m *SubscriptionMenu) remoteSubMenu() {
 	for {
 		PrintTitle("远程订阅管理")
 		PrintInfo("将其他 VasmaX 服务器（或任意 Base64 订阅链接）合并到本机订阅中")
-		PrintInfo("用户拉取订阅时，远程节点会自动追加到本机节点后面")
+		PrintInfo("重新生成订阅时，远程节点会追加到本机通用订阅。")
 		PrintSeparator()
 		subs, err := subscription.LoadRemoteSubscriptions(m.config.Paths.Subscribe)
 		if err != nil {
@@ -216,6 +217,7 @@ func (m *SubscriptionMenu) remoteSubMenu() {
 				PrintError(fmt.Sprintf("保存失败: %v", err))
 			} else {
 				PrintSuccess(fmt.Sprintf("已添加: %s", sub.Alias))
+				PrintInfo("请执行「重新生成订阅」更新下发文件。")
 			}
 		case choice == fmt.Sprintf("%d", len(subs)+2):
 			if len(subs) == 0 {
@@ -223,8 +225,8 @@ func (m *SubscriptionMenu) remoteSubMenu() {
 				continue
 			}
 			idx := ReadInput("请输入要删除的编号")
-			var n int
-			if _, err := fmt.Sscanf(idx, "%d", &n); err != nil || n < 1 || n > len(subs) {
+			n, err := strconv.Atoi(idx)
+			if err != nil || n < 1 || n > len(subs) {
 				PrintError("无效编号")
 				continue
 			}
@@ -234,6 +236,7 @@ func (m *SubscriptionMenu) remoteSubMenu() {
 				PrintError(fmt.Sprintf("保存失败: %v", err))
 			} else {
 				PrintSuccess(fmt.Sprintf("已删除: %s", alias))
+				PrintInfo("请执行「重新生成订阅」更新下发文件。")
 			}
 		}
 	}

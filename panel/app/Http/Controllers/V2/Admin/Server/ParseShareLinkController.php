@@ -8,7 +8,7 @@ use App\Http\Controllers\Controller;
 
 /**
  * 解析 VasmaX 分享链接，返回可用于添加节点的字段。
- * POST /api/v2/{secure_path}/admin/server/parse-share-link
+ * POST /api/v2/{secure_path}/server/manage/parse-share-link
  */
 class ParseShareLinkController extends Controller
 {
@@ -18,8 +18,14 @@ class ParseShareLinkController extends Controller
 
         try {
             $result = $this->parseLink(trim($input['link']));
+            $host = $result['host'];
+            if (!is_string($host) || (!filter_var($host, FILTER_VALIDATE_IP)
+                && !filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME))
+                || !is_int($result['port']) || $result['port'] < 1 || $result['port'] > 65535) {
+                throw new \InvalidArgumentException('Invalid host or port');
+            }
             return response()->json(['data' => $result])->header('Cache-Control', 'no-store');
-        } catch (\Exception|\TypeError) {
+        } catch (\InvalidArgumentException) {
             return response()->json(['message' => '分享链接格式错误或协议不受支持'], 422)->header('Cache-Control', 'no-store');
         }
     }
@@ -41,7 +47,7 @@ class ParseShareLinkController extends Controller
             return $this->parseAnytls($link);
         }
 
-        throw new \Exception('不支持的协议类型');
+        throw new \InvalidArgumentException('不支持的协议类型');
     }
 
     /**
@@ -51,11 +57,7 @@ class ParseShareLinkController extends Controller
     private function parseVless(string $link): array
     {
         $link = substr($link, 8); // 去掉 vless://
-        [$main, $fragment] = $this->splitFragment($link);
-        [$userInfo, $hostPort, $query] = $this->splitURI($main);
-
-        $params = [];
-        parse_str($query, $params);
+        [$hostPort, $params] = $this->parseURI($link);
 
         $host = $hostPort['host'];
         $port = $hostPort['port'];
@@ -123,13 +125,19 @@ class ParseShareLinkController extends Controller
     private function parseVmess(string $link): array
     {
         $encoded = substr($link, 8);
-        $json = json_decode(base64_decode($encoded), true);
-        if (!$json) {
-            throw new \Exception('VMess 链接 Base64 解码失败');
+        $decoded = base64_decode(strtr($encoded, '-_', '+/'), true);
+        $json = $decoded === false ? null : json_decode($decoded, true, 8);
+        if (!is_array($json)) {
+            throw new \InvalidArgumentException('VMess 链接 Base64 解码失败');
         }
 
+        foreach (['add', 'net', 'tls', 'sni', 'path', 'host'] as $field) {
+            if (isset($json[$field]) && !is_string($json[$field])) {
+                throw new \InvalidArgumentException('Expected scalar VMess fields');
+            }
+        }
         $host = $json['add'] ?? '';
-        $port = intval($json['port'] ?? 443);
+        $port = filter_var($json['port'] ?? 443, FILTER_VALIDATE_INT);
         $net = $json['net'] ?? 'tcp';
         $tls = ($json['tls'] ?? '') === 'tls' ? 1 : 0;
 
@@ -174,11 +182,7 @@ class ParseShareLinkController extends Controller
     private function parseTrojan(string $link): array
     {
         $link = substr($link, 9);
-        [$main, $fragment] = $this->splitFragment($link);
-        [$userInfo, $hostPort, $query] = $this->splitURI($main);
-
-        $params = [];
-        parse_str($query, $params);
+        [$hostPort, $params] = $this->parseURI($link);
 
         $host = $hostPort['host'];
         $port = $hostPort['port'];
@@ -222,11 +226,7 @@ class ParseShareLinkController extends Controller
         } else {
             $link = substr($link, 12);
         }
-        [$main, $fragment] = $this->splitFragment($link);
-        [$userInfo, $hostPort, $query] = $this->splitURI($main);
-
-        $params = [];
-        parse_str($query, $params);
+        [$hostPort, $params] = $this->parseURI($link);
 
         $host = $hostPort['host'];
         $port = $hostPort['port'];
@@ -267,11 +267,7 @@ class ParseShareLinkController extends Controller
     private function parseTuic(string $link): array
     {
         $link = substr($link, 7);
-        [$main, $fragment] = $this->splitFragment($link);
-        [$userInfo, $hostPort, $query] = $this->splitURI($main);
-
-        $params = [];
-        parse_str($query, $params);
+        [$hostPort, $params] = $this->parseURI($link);
 
         $host = $hostPort['host'];
         $port = $hostPort['port'];
@@ -302,11 +298,7 @@ class ParseShareLinkController extends Controller
     private function parseAnytls(string $link): array
     {
         $link = substr($link, 9);
-        [$main, $fragment] = $this->splitFragment($link);
-        [$userInfo, $hostPort, $query] = $this->splitURI($main);
-
-        $params = [];
-        parse_str($query, $params);
+        [$hostPort, $params] = $this->parseURI($link);
 
         $host = $hostPort['host'];
         $port = $hostPort['port'];
@@ -327,52 +319,27 @@ class ParseShareLinkController extends Controller
         ];
     }
 
-    // --- 工具方法 ---
-
-    /**
-     * 分离 fragment (#name)
-     */
-    private function splitFragment(string $uri): array
+    private function parseURI(string $uri): array
     {
-        $pos = strpos($uri, '#');
-        if ($pos === false) {
-            return [$uri, ''];
+        $main = explode('#', $uri, 2)[0];
+        [$authority, $query] = array_pad(explode('?', $main, 2), 2, '');
+        $at = strpos($authority, '@');
+        if ($at !== false) {
+            $authority = substr($authority, $at + 1);
         }
-        return [substr($uri, 0, $pos), urldecode(substr($uri, $pos + 1))];
-    }
-
-    /**
-     * 解析 userinfo@host:port?query
-     */
-    private function splitURI(string $main): array
-    {
-        $query = '';
-        $qPos = strpos($main, '?');
-        if ($qPos !== false) {
-            $query = substr($main, $qPos + 1);
-            $main = substr($main, 0, $qPos);
+        $endpoint = parse_url('tcp://' . $authority);
+        if (!$endpoint || !isset($endpoint['host']) || array_diff(array_keys($endpoint), ['scheme', 'host', 'port']) !== []) {
+            throw new \InvalidArgumentException('Invalid share link endpoint');
         }
-
-        $userInfo = '';
-        $atPos = strpos($main, '@');
-        if ($atPos !== false) {
-            $userInfo = substr($main, 0, $atPos);
-            $main = substr($main, $atPos + 1);
+        if (substr_count($query, '&') >= 128) {
+            throw new \InvalidArgumentException('Too many share link parameters');
         }
-
-        // host:port
-        $lastColon = strrpos($main, ':');
-        if ($lastColon !== false) {
-            $host = substr($main, 0, $lastColon);
-            $port = intval(substr($main, $lastColon + 1));
-        } else {
-            $host = $main;
-            $port = 443;
+        parse_str($query, $params);
+        foreach ($params as $value) {
+            if (!is_string($value)) {
+                throw new \InvalidArgumentException('Expected scalar share link parameters');
+            }
         }
-
-        // 去掉 IPv6 方括号
-        $host = trim($host, '[]');
-
-        return [$userInfo, ['host' => $host, 'port' => $port], $query];
+        return [['host' => trim($endpoint['host'], '[]'), 'port' => $endpoint['port'] ?? 443], $params];
     }
 }

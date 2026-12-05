@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Services\Plugin\HookManager;
+use Illuminate\Support\Arr;
 
 abstract class AbstractProtocol
 {
@@ -89,9 +90,33 @@ abstract class AbstractProtocol
         $this->servers = array_values(array_filter($this->getExportableServers(), $matches));
     }
 
+    // Expand template placeholders before adding generated nodes or encoding YAML.
+    protected static function expandTemplateName(array $template, string $appName): array
+    {
+        $result = [];
+        foreach ($template as $key => $value) {
+            $name = is_string($key) ? str_replace('$app_name', $appName, $key) : $key;
+            $result[$name] = match (true) {
+                is_array($value) => self::expandTemplateName($value, $appName),
+                is_string($value) => str_replace('$app_name', $appName, $value),
+                default => $value,
+            };
+        }
+        return $result;
+    }
+
     protected function canExportServer(array $server): bool
     {
         return true;
+    }
+
+    protected static function transportOption(mixed $value, ?string $default = null): ?string
+    {
+        if (is_string($value) && $value !== '') {
+            return $value;
+        }
+        $values = is_array($value) ? array_filter($value, fn (mixed $item): bool => is_string($item) && $item !== '') : [];
+        return $values === [] ? $default : Arr::random($values);
     }
 
     protected function supportsShadowsocksCipher(array $server): bool
@@ -102,6 +127,29 @@ abstract class AbstractProtocol
             'aes-256-gcm',
             'chacha20-ietf-poly1305',
         ], true);
+    }
+
+    protected static function shadowsocksPluginOptions(string $options): array
+    {
+        $parsed = [];
+        foreach (explode(';', $options) as $option) {
+            $pair = explode('=', $option, 2);
+            if (count($pair) === 2) {
+                $parsed[trim($pair[0])] = trim($pair[1]);
+            }
+        }
+
+        return $parsed;
+    }
+
+    protected function supportsShadowsocksObfs(array $server): bool
+    {
+        if (data_get($server, 'protocol_settings.plugin') !== 'obfs') {
+            return true;
+        }
+
+        $options = self::shadowsocksPluginOptions((string) data_get($server, 'protocol_settings.plugin_opts'));
+        return in_array($options['obfs'] ?? null, ['http', 'tls'], true);
     }
 
     /**

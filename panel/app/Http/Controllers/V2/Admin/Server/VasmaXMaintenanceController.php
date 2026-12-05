@@ -19,26 +19,42 @@ final class VasmaXMaintenanceController extends Controller
     public function show(int $id): JsonResponse
     {
         $node = Server::findOrFail($id);
-        $traffic = StatServer::query()->where('server_id', $id)->where('record_type', 'd')
-            ->where('record_at', '>=', strtotime(gmdate('Y-m-d') . ' UTC'))
-            ->selectRaw('SUM(u) AS upload_bytes, SUM(d) AS download_bytes')->first();
-        $flow = DB::table('v2_vasmax_flow_domain_days')->where('server_id', $id)->where('day', gmdate('Y-m-d'))
+        $today = gmdate('Y-m-d');
+        $start = strtotime($today . ' UTC');
+        $signed = DB::table('v2_vasmax_traffic_events')->where('server_id', $id)
+            ->where('collected_at', '>=', $start)->where('collected_at', '<', $start + 86400)
             ->selectRaw('SUM(upload_bytes) AS upload_bytes, SUM(download_bytes) AS download_bytes')->first();
-        $managed = VasmaXNodeCredential::whereKey($id)->whereNull('revoked_at')->exists();
+        $flow = DB::table('v2_vasmax_flow_domain_days')->where('server_id', $id)->where('day', $today)
+            ->selectRaw('CASE WHEN SUM(upload_bytes + download_bytes) > 0 THEN SUM(upload_bytes) END AS upload_bytes,
+                CASE WHEN SUM(upload_bytes + download_bytes) > 0 THEN SUM(download_bytes) END AS download_bytes,
+                SUM(uncertain_upload_bytes + uncertain_download_bytes) AS uncertain_bytes,
+                SUM(xray_endpoint_upload_bytes) AS xray_endpoint_upload_bytes,
+                SUM(xray_endpoint_download_bytes) AS xray_endpoint_download_bytes,
+                SUM(CASE WHEN core = ? THEN upload_bytes + download_bytes - xray_endpoint_upload_bytes - xray_endpoint_download_bytes END) AS xray_pipe_bytes', ['xray'])->first();
+        $credential = VasmaXNodeCredential::whereKey($id)->first(['server_id', 'revoked_at', 'flow_journal_from']);
+        $managed = $credential !== null && $credential->revoked_at === null;
         $core = FlowPolicy::requiredCore($node);
         return $this->success($node->only(['id', 'name', 'host', 'port', 'server_port', 'show', 'rate', 'group_ids', 'route_ids']) + [
             'protocol' => AccountPolicy::protocol($node),
             'required_core' => $core,
             'managed' => $managed,
+            'flow_accounting' => $this->usesFlowAccounting($credential),
             'maintenance_available' => $managed && $core !== null && (bool) config('vasmax.require_flow_core'),
             'drained' => $node->vasmax_drained_at !== null,
             'operation_id' => $node->vasmax_maintenance_operation,
             'maintenance_applied_at' => $node->vasmax_maintenance_applied_at === null ? null : (int) $node->vasmax_maintenance_applied_at,
             'maintenance_error' => $node->vasmax_maintenance_error,
-            'upload_bytes' => $traffic?->upload_bytes,
-            'download_bytes' => $traffic?->download_bytes,
-            'managed_upload_bytes' => $flow?->upload_bytes,
-            'managed_download_bytes' => $flow?->download_bytes,
+            'upload_bytes' => null,
+            'download_bytes' => null,
+            'legacy_traffic_attribution' => StatServer::ATTRIBUTION,
+            'signed_upload_bytes' => $signed->upload_bytes,
+            'signed_download_bytes' => $signed->download_bytes,
+            'managed_upload_bytes' => $flow->upload_bytes,
+            'managed_download_bytes' => $flow->download_bytes,
+            'managed_uncertain_bytes' => $flow->uncertain_bytes,
+            'managed_xray_pipe_bytes' => $flow->xray_pipe_bytes,
+            'managed_xray_endpoint_upload_bytes' => $flow->xray_endpoint_upload_bytes,
+            'managed_xray_endpoint_download_bytes' => $flow->xray_endpoint_download_bytes,
         ])->header('Cache-Control', 'no-store, private');
     }
 
@@ -56,7 +72,17 @@ final class VasmaXMaintenanceController extends Controller
         if (isset($data['group_ids'])) {
             $data['group_ids'] = array_map('strval', $data['group_ids']);
         }
-        DB::transaction(fn () => Server::lockForUpdate()->findOrFail($id)->update($data));
+        DB::transaction(function () use ($id, $data): void {
+            // Signed flow ingestion and key rotation also lock credentials before the node.
+            $credential = isset($data['rate'])
+                ? VasmaXNodeCredential::whereKey($id)->lockForUpdate()->first(['server_id', 'flow_journal_from'])
+                : null;
+            $node = Server::lockForUpdate()->findOrFail($id);
+            if (isset($data['rate']) && (float) $data['rate'] !== (float) $node->rate) {
+                abort_if($this->usesFlowAccounting($credential), 422, '托管核心使用自身计量口径扣减额度，旧节点倍率不可在此模式下修改。');
+            }
+            $node->update($data);
+        });
         return $this->show($id);
     }
 
@@ -79,5 +105,10 @@ final class VasmaXMaintenanceController extends Controller
             }
         });
         return $this->show($id);
+    }
+
+    private function usesFlowAccounting(?VasmaXNodeCredential $credential): bool
+    {
+        return (bool) config('vasmax.require_flow_core') || $credential?->flow_journal_from !== null;
     }
 }

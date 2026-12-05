@@ -1,3 +1,5 @@
+> Historical upstream migration reference only. These steps have not been validated for VasmaX2; some commands erase databases. Do not run them against existing data. Follow the current [deployment and recovery guide](../../../../deploy/README.md) and preserve verified backups.
+
 # V2board Dev Migration Guide
 
 This guide explains how to migrate from V2board Dev version (2023/10/27) to Xboard-Plus.

@@ -69,6 +69,7 @@ type Entry struct {
 	Domain        string `json:"domain,omitempty"`
 	DestinationIP string `json:"destination_ip,omitempty"`
 	Direction     string `json:"direction,omitempty"`
+	EndpointWrite bool   `json:"endpoint_write,omitempty"`
 	Bytes         int64  `json:"bytes"`
 	GrantID       string `json:"grant_id,omitempty"`
 }
@@ -192,7 +193,7 @@ func (c *Client) Close(ctx context.Context, command CloseRequest) (CloseResult, 
 }
 func (c *Client) Journal(ctx context.Context, after int64) (Journal, error) {
 	var out Journal
-	err := c.call(ctx, "GET", "/journal?after="+strconv.FormatInt(after, 10), nil, &out)
+	err := c.call(ctx, "GET", "/journal?endpoint_write=1&endpoint_download=1&after="+strconv.FormatInt(after, 10), nil, &out)
 	if err == nil && (!journalID.MatchString(out.JournalID) || out.Items == nil || len(out.Items) > 128 || out.Acknowledged < 0) {
 		err = errors.New("invalid flow journal")
 	}
@@ -210,7 +211,7 @@ func (c *Client) Ack(ctx context.Context, journal string, sequence int64) error 
 	if err != nil {
 		return err
 	}
-	err = c.call(ctx, "POST", "/journal/ack", data, &out)
+	err = c.call(ctx, "POST", "/journal/ack?endpoint_write=1&endpoint_download=1", data, &out)
 	if err == nil && (out.JournalID != journal || out.Sequence != sequence) {
 		return errors.New("flow journal acknowledgement mismatch")
 	}

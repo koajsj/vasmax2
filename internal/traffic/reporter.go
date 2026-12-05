@@ -26,7 +26,7 @@ const (
 	maxReporterStateBytes   = 16 << 20
 )
 
-var trafficIdentityPattern = regexp.MustCompile(`^user_([1-9][0-9]{0,9})(?:-device_([0-9a-f]{32}))?(?:-anytls)?$`)
+var trafficIdentityPattern = regexp.MustCompile(`^user_([1-9][0-9]{0,9})(?:-device_([0-9a-f]{32}))?(?:-credential_[0-9a-f]{16})?(?:-anytls)?$`)
 
 type TrafficEvent struct {
 	EventID           string  `json:"event_id"`

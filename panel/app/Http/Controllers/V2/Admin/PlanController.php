@@ -4,8 +4,6 @@ namespace App\Http\Controllers\V2\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\PlanSave;
-use App\Models\GiftCardTemplate;
-use App\Models\Order;
 use App\Models\Plan;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
@@ -20,13 +18,12 @@ class PlanController extends Controller
             ->with('group:id,name')
             ->withCount([
                 'users',
-                'order as orders_count',
                 'users as active_users_count' => fn ($query) => $query
                     ->where('banned', false)->whereNull('suspended_at')->whereNull('closed_at')
                     ->where(fn ($account) => $account->where('expired_at', '>', time())->orWhereNull('expired_at')),
             ])->get();
 
-        return $this->success($plans->makeHidden(['prices', 'show', 'sell', 'renew']))->header('Cache-Control', 'no-store, private');
+        return $this->success($plans)->header('Cache-Control', 'no-store, private');
     }
 
     public function save(PlanSave $request): JsonResponse
@@ -46,12 +43,7 @@ class PlanController extends Controller
             $plan->fill($params)->saveOrFail();
 
             if ($force) {
-                User::where('plan_id', $plan->id)->update([
-                    'group_id' => $plan->group_id,
-                    'transfer_enable' => $plan->transfer_enable * 1073741824,
-                    'speed_limit' => $plan->speed_limit,
-                    'device_limit' => $plan->device_limit,
-                ]);
+                User::where('plan_id', $plan->id)->update($plan->accountLimits());
             }
         }, 3);
 
@@ -63,12 +55,8 @@ class PlanController extends Controller
         $data = $request->validate(['id' => ['required', 'integer', 'min:1']]);
         DB::transaction(function () use ($data): void {
             $plan = Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($data['id']);
-            abort_if(Order::where('plan_id', $plan->id)->exists(), 409, '该套餐存在关联订单。');
-            abort_if(User::where('plan_id', $plan->id)->exists(), 409, '该套餐存在关联用户。');
-            abort_if(GiftCardTemplate::where(fn ($query) => $query->where('rewards->plan_id', $plan->id)
-                ->orWhere('rewards->plan_id', (string) $plan->id))->exists(), 409, '该套餐存在关联礼品卡模板。');
+            abort_if(User::where('plan_id', $plan->id)->exists(), 409, '该访问策略仍分配给用户。');
 
-            $plan->fill(['show' => false, 'sell' => false, 'renew' => false]);
             $plan->archived_at = time();
             $plan->saveOrFail();
         }, 3);
@@ -86,7 +74,7 @@ class PlanController extends Controller
 
         DB::transaction(function () use ($ids): void {
             $plans = Plan::whereNull('archived_at')->whereIntegerInRaw('id', $ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
-            abort_unless($plans->count() === count($ids), 409, '套餐已变化，请刷新后重新排序。');
+            abort_unless($plans->count() === count($ids), 409, '访问策略已变化，请刷新后重新排序。');
             foreach ($ids as $rank => $id) {
                 $plans[$id]->sort = $rank + 1;
                 $plans[$id]->saveOrFail();

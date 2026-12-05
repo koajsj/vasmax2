@@ -1,8 +1,10 @@
 package menu
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -32,8 +34,8 @@ func (m *MonitorMenu) Show() {
 	for {
 		PrintTitle("实时监控")
 		PrintOption(1, "用户流量统计（Xray Stats API）")
-		PrintOption(2, "当前活跃连接")
-		PrintOption(3, "实时连接监控（自动刷新 10 次）")
+		PrintOption(2, "代理进程 TCP 套接字")
+		PrintOption(3, "流量和 TCP 套接字监控（刷新 10 次）")
 		PrintOptionStr("0", "返回上级菜单")
 
 		choice := ReadChoice("请选择", []string{"1", "2", "3"})
@@ -53,43 +55,16 @@ func (m *MonitorMenu) Show() {
 const xrayBinary = "/usr/local/xray-core/xray"
 const statsAPIAddr = "127.0.0.1:10085"
 
-// ensureStatsAPI 确保 Stats API 配置存在并重启 Xray
-func (m *MonitorMenu) ensureStatsAPI() bool {
-	if !m.hasXrayProtocol() {
-		PrintWarning("当前未安装 Xray 协议，Xray Stats API 用户流量统计不可用；sing-box 协议请查看当前活跃连接或系统日志")
-		return false
-	}
-	if !fileExists(xrayBinary) {
-		PrintWarning(fmt.Sprintf("未找到 Xray 二进制: %s", xrayBinary))
+// statsAPIConfigured only inspects configuration. Monitoring never restarts Xray.
+func (m *MonitorMenu) statsAPIConfigured() bool {
+	if !m.hasXrayProtocol() || !fileExists(xrayBinary) {
+		PrintWarning("未安装 Xray，用户流量统计不可用。")
 		return false
 	}
 	confDir := m.config.Paths.XrayConf
-	apiFile := filepath.Join(confDir, "01_api.json")
-	statsFile := filepath.Join(confDir, "06_stats.json")
-	needRestart := false
-
-	if !fileExists(apiFile) || !fileExists(statsFile) {
-		PrintInfo("正在启用 Stats API 配置...")
-		if err := protocol.GenerateStatsAPIConfig(confDir); err != nil {
-			PrintError(fmt.Sprintf("生成 Stats API 配置失败: %v", err))
-			return false
-		}
-		if err := protocol.GenerateStatsModuleConfig(confDir); err != nil {
-			PrintError(fmt.Sprintf("生成 Stats 模块配置失败: %v", err))
-			return false
-		}
-		needRestart = true
-	}
-
-	if needRestart {
-		PrintInfo("正在重启 Xray 以加载 Stats API...")
-		cmd := exec.Command("systemctl", "restart", "xray")
-		if err := cmd.Run(); err != nil {
-			PrintWarning(fmt.Sprintf("重启 Xray 失败: %v", err))
-			return false
-		}
-		time.Sleep(2 * time.Second)
-		PrintSuccess("Stats API 已启用")
+	if !fileExists(filepath.Join(confDir, "01_api.json")) || !fileExists(filepath.Join(confDir, "06_stats.json")) {
+		PrintWarning("Xray Stats API 未配置。请在维护窗口应用包含 Stats API 的配置。")
+		return false
 	}
 	return true
 }
@@ -128,7 +103,9 @@ func (m *MonitorMenu) queryStats(pattern string) ([]statEntry, error) {
 	if pattern != "" {
 		args = append(args, "-pattern", pattern)
 	}
-	out, err := exec.Command(xrayBinary, args...).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, xrayBinary, args...).CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("%s: %s", err, string(out))
 	}
@@ -138,7 +115,7 @@ func (m *MonitorMenu) queryStats(pattern string) ([]statEntry, error) {
 	}
 	var resp statsResponse
 	if err := json.Unmarshal(out, &resp); err != nil {
-		return nil, fmt.Errorf("解析统计数据失败: %v (原始: %s)", err, trimmed)
+		return nil, fmt.Errorf("解析统计数据失败: %w", err)
 	}
 	return resp.Stat, nil
 }
@@ -199,7 +176,7 @@ func aggregateInboundStats(stats []statEntry) map[string]*userTraffic {
 func (m *MonitorMenu) showUserStats() {
 	PrintTitle("用户流量统计")
 
-	if !m.ensureStatsAPI() {
+	if !m.statsAPIConfigured() {
 		return
 	}
 
@@ -269,9 +246,9 @@ func (m *MonitorMenu) showUserStats() {
 
 // showActiveConnections 显示当前活跃连接
 func (m *MonitorMenu) showActiveConnections() {
-	PrintTitle("当前活跃连接")
+	PrintTitle("代理进程已建立的 TCP 套接字")
 
-	out, err := exec.Command("ss", "-tnp").Output()
+	out, err := listTCPSockets()
 	if err != nil {
 		PrintError(fmt.Sprintf("获取连接信息失败: %v", err))
 		return
@@ -299,9 +276,9 @@ func (m *MonitorMenu) showActiveConnections() {
 		local := fields[3]
 		remote := fields[4]
 
-		srcIP := remote
-		if idx := strings.LastIndex(remote, ":"); idx > 0 {
-			srcIP = remote[:idx]
+		srcIP, _, err := net.SplitHostPort(remote)
+		if err != nil {
+			srcIP = remote
 		}
 
 		conns = append(conns, connInfo{Source: remote, Dest: fmt.Sprintf("%s %s", process, local), State: state})
@@ -309,12 +286,12 @@ func (m *MonitorMenu) showActiveConnections() {
 	}
 
 	if len(conns) == 0 {
-		PrintWarning("当前无活跃连接")
+		PrintWarning("当前未发现已建立的代理进程 TCP 套接字")
 		fmt.Println()
 		return
 	}
 
-	PrintInfo(fmt.Sprintf("活跃连接数: %d", len(conns)))
+	PrintInfo(fmt.Sprintf("已建立的 TCP 套接字: %d", len(conns)))
 	fmt.Println()
 
 	fmt.Printf("  %-40s %s\n", "来源 IP", "连接数")
@@ -343,10 +320,13 @@ func (m *MonitorMenu) showActiveConnections() {
 }
 
 func proxyProcessFromSSLine(line string) string {
+	if !strings.HasPrefix(strings.TrimSpace(line), "ESTAB ") {
+		return ""
+	}
 	switch {
-	case strings.Contains(line, `"xray"`) || strings.Contains(line, "xray"):
+	case strings.Contains(line, `"xray"`):
 		return "xray"
-	case strings.Contains(line, `"sing-box"`) || strings.Contains(line, "sing-box"):
+	case strings.Contains(line, `"sing-box"`):
 		return "sing-box"
 	default:
 		return ""
@@ -357,16 +337,13 @@ func proxyProcessFromSSLine(line string) string {
 // 自动刷新 10 次（约 30 秒），结束后询问是否继续
 // 避免使用 goroutine 读取 stdin 导致泄漏
 func (m *MonitorMenu) liveMonitor() {
-	if !m.ensureStatsAPI() {
-		return
-	}
-
+	statsConfigured := m.statsAPIConfigured()
 	const refreshCount = 10
 	const interval = 3 * time.Second
 
 	for {
 		for i := range refreshCount {
-			m.printLiveStatus(i+1, refreshCount)
+			m.printLiveStatus(i+1, refreshCount, statsConfigured)
 			if i < refreshCount-1 {
 				time.Sleep(interval)
 			}
@@ -380,52 +357,49 @@ func (m *MonitorMenu) liveMonitor() {
 }
 
 // printLiveStatus 打印一次实时状态
-func (m *MonitorMenu) printLiveStatus(current, total int) {
+func (m *MonitorMenu) printLiveStatus(current, total int, statsConfigured bool) {
 	// 清屏
 	fmt.Print("\033[2J\033[H")
 
 	now := time.Now().Format("2006-01-02 15:04:05")
 	fmt.Printf("  %s 实时监控  %s  （%d/%d）\n\n", Cyan("▶"), now, current, total)
 
-	// 用户流量
-	stats, _ := m.queryStats("")
-	userMap := aggregateUserStats(stats)
-
 	fmt.Printf("  %s 用户流量:\n", Yellow("━"))
-	if len(userMap) == 0 {
-		fmt.Println("    暂无数据")
+	if statsConfigured {
+		stats, err := m.queryStats("")
+		if err != nil {
+			PrintWarning("Xray Stats API 暂不可用，无法确认流量。")
+		} else {
+			userMap := aggregateUserStats(stats)
+			if len(userMap) == 0 {
+				fmt.Println("    暂无数据")
+			}
+			for label, traffic := range userMap {
+				fmt.Printf("    %-25s %10s %10s\n", label, formatBytes(traffic.Upload), formatBytes(traffic.Download))
+			}
+		}
 	} else {
-		fmt.Printf("    %-25s %10s %10s\n", "用户", "上行", "下行")
-		for email, t := range userMap {
-			fmt.Printf("    %-25s %10s %10s\n", email, formatBytes(t.Upload), formatBytes(t.Download))
-		}
+		fmt.Println("    Xray Stats API 未配置。")
 	}
 
-	// 活跃连接
-	fmt.Println()
-	out, err := exec.Command("ss", "-tnp").Output()
+	out, err := listTCPSockets()
+	if err != nil {
+		PrintWarning("无法读取代理进程的 TCP 套接字。")
+		return
+	}
 	connCount := 0
-	sourceCount := make(map[string]int)
-	if err == nil {
-		for _, line := range strings.Split(string(out), "\n") {
-			if !strings.Contains(line, "xray") {
-				continue
-			}
+	for _, line := range strings.Split(string(out), "\n") {
+		if proxyProcessFromSSLine(line) != "" {
 			connCount++
-			fields := strings.Fields(line)
-			if len(fields) >= 5 {
-				remote := fields[4]
-				if idx := strings.LastIndex(remote, ":"); idx > 0 {
-					sourceCount[remote[:idx]]++
-				}
-			}
 		}
 	}
+	fmt.Printf("  %s 代理进程已建立的 TCP 套接字: %d\n", Yellow("━"), connCount)
+}
 
-	fmt.Printf("  %s 活跃连接: %d\n", Yellow("━"), connCount)
-	for ip, count := range sourceCount {
-		fmt.Printf("    %-40s %d 连接\n", ip, count)
-	}
+func listTCPSockets() ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "ss", "-tnp").Output()
 }
 
 // formatBytes 格式化字节数为人类可读格式

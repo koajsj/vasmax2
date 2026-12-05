@@ -428,8 +428,8 @@ func (e *Engine) denied(now time.Time) []*Flow {
 			account, _, err := e.authorized(flow, now)
 			if err != nil || e.exhausted(account) || flow.ctx.Err() != nil {
 				denied = append(denied, flow)
-			} else {
-				limit = account.config.ConnectionLimit
+			} else if n := account.config.ConnectionLimit; n > 0 && len(group) > n {
+				limit = n
 				permitted = append(permitted, flow)
 			}
 		}
@@ -468,7 +468,8 @@ func (e *Engine) sweep() {
 }
 
 func (c *control) journalPage(w http.ResponseWriter, r *http.Request) {
-	after, err := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	query := r.URL.Query()
+	after, err := strconv.ParseInt(query.Get("after"), 10, 64)
 	if err != nil || after < 0 {
 		http.Error(w, "invalid sequence", http.StatusBadRequest)
 		return
@@ -477,10 +478,29 @@ func (c *control) journalPage(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	j := e.journal
 	first := sort.Search(len(j.entries), func(i int) bool { return j.entries[i].Sequence > after })
-	items := append(make([]journalEntry, 0, 128), j.entries[first:min(first+128, len(j.entries))]...)
+	page := j.entries[first:min(first+128, len(j.entries))]
+	if lacksEndpointSupport(page, query.Get("endpoint_write") == "1", query.Get("endpoint_download") == "1") {
+		e.mu.Unlock()
+		http.Error(w, "journal requires endpoint write support", http.StatusConflict)
+		return
+	}
+	items := make([]journalEntry, len(page))
+	copy(items, page)
 	id, acked := j.id, j.acked
 	e.mu.Unlock()
 	jsonResponse(w, map[string]any{"journal_id": id, "items": items, "acknowledged": acked})
+}
+
+func lacksEndpointSupport(entries []journalEntry, endpoint, download bool) bool {
+	if endpoint && download {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.EndpointWrite && (!endpoint || entry.Direction == "download") {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *control) acknowledge(w http.ResponseWriter, r *http.Request) {
@@ -500,6 +520,13 @@ func (c *control) acknowledge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if request.Sequence > j.acked {
+		query := r.URL.Query()
+		end := sort.Search(len(j.entries), func(i int) bool { return j.entries[i].Sequence > request.Sequence })
+		if lacksEndpointSupport(j.entries[:end], query.Get("endpoint_write") == "1", query.Get("endpoint_download") == "1") {
+			e.mu.Unlock()
+			http.Error(w, "journal requires endpoint write support", http.StatusConflict)
+			return
+		}
 		if err := j.write(record{Ack: &request.Sequence}); err != nil {
 			e.mu.Unlock()
 			http.Error(w, "journal unavailable", http.StatusServiceUnavailable)

@@ -136,8 +136,8 @@ func (m *RoutingMenu) blacklistMenu() {
 	PrintOption(1, "查看黑名单")
 	PrintOption(2, "添加域名")
 	PrintOption(3, "删除域名")
-	PrintOption(4, "一键阻断中国大陆域名")
-	PrintOption(5, "取消阻断中国大陆域名")
+	PrintOption(4, "阻断中国大陆域名（仅 Xray）")
+	PrintOption(5, "取消阻断中国大陆域名（仅 Xray）")
 	PrintOptionStr("0", "返回")
 
 	choice := ReadChoice("请选择", []string{"1", "2", "3", "4", "5"})
@@ -161,7 +161,7 @@ func (m *RoutingMenu) blacklistMenu() {
 			if err := m.blMgr.Add(domain); err != nil {
 				PrintError(fmt.Sprintf("添加失败: %v", err))
 			} else {
-				PrintSuccess(fmt.Sprintf("已添加: %s", domain))
+				PrintSuccess(fmt.Sprintf("已写入域名: %s", domain))
 				m.applyRoutingChanges()
 			}
 		}
@@ -171,7 +171,7 @@ func (m *RoutingMenu) blacklistMenu() {
 			if err := m.blMgr.Remove(domain); err != nil {
 				PrintError(fmt.Sprintf("删除失败: %v", err))
 			} else {
-				PrintSuccess(fmt.Sprintf("已移除: %s", domain))
+				PrintSuccess(fmt.Sprintf("已从配置移除: %s", domain))
 				m.applyRoutingChanges()
 			}
 		}
@@ -179,14 +179,14 @@ func (m *RoutingMenu) blacklistMenu() {
 		if err := m.blMgr.BlockChina(); err != nil {
 			PrintError(fmt.Sprintf("阻断失败: %v", err))
 		} else {
-			PrintSuccess("已阻断中国大陆域名(geosite:cn)")
+			PrintSuccess("已写入 Xray 的地区规则（geosite:cn）")
 			m.applyRoutingChanges()
 		}
 	case "5":
 		if err := m.blMgr.UnblockChina(); err != nil {
 			PrintError(fmt.Sprintf("取消失败: %v", err))
 		} else {
-			PrintSuccess("已取消阻断中国大陆域名")
+			PrintSuccess("已移除 Xray 的地区规则")
 			m.applyRoutingChanges()
 		}
 	}

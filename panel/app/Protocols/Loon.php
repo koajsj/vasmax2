@@ -23,7 +23,15 @@ class Loon extends AbstractProtocol
 
     protected function canExportServer(array $server): bool
     {
-        return $server['type'] !== Server::TYPE_HYSTERIA || (int) data_get($server, 'protocol_settings.version') === 2;
+        $network = data_get($server, 'protocol_settings.network');
+        return match ($server['type']) {
+            Server::TYPE_SHADOWSOCKS => $this->supportsShadowsocksObfs($server),
+            Server::TYPE_HYSTERIA => (int) data_get($server, 'protocol_settings.version') === 2,
+            Server::TYPE_VMESS => in_array($network, ['tcp', 'ws'], true),
+            Server::TYPE_TROJAN => $network === 'tcp',
+            Server::TYPE_VLESS => in_array($network, ['tcp', 'ws', 'grpc'], true),
+            default => true,
+        };
     }
 
     public function handle()
@@ -46,7 +54,7 @@ class Loon extends AbstractProtocol
                 $uri .= self::buildTrojan($item['password'], $item);
             }
             if ($item['type'] === Server::TYPE_HYSTERIA) {
-                $uri .= self::buildHysteria($item['password'], $item, $user);
+                $uri .= self::buildHysteria($item['password'], $item);
             }
             if ($item['type'] === Server::TYPE_VLESS) {
                 $uri .= self::buildVless($item['password'], $item);
@@ -76,17 +84,7 @@ class Loon extends AbstractProtocol
         if (data_get($protocol_settings, 'plugin') && data_get($protocol_settings, 'plugin_opts')) {
             $plugin = data_get($protocol_settings, 'plugin');
             $pluginOpts = data_get($protocol_settings, 'plugin_opts', '');
-            // 解析插件选项
-            $parsedOpts = collect(explode(';', $pluginOpts))
-                ->filter()
-                ->mapWithKeys(function ($pair) {
-                    if (!str_contains($pair, '=')) {
-                        return [];
-                    }
-                    [$key, $value] = explode('=', $pair, 2);
-                    return [trim($key) => trim($value)];
-                })
-                ->all();
+            $parsedOpts = self::shadowsocksPluginOptions($pluginOpts);
             switch ($plugin) {
                 case 'obfs':
                     $config[] = "obfs-name={$parsedOpts['obfs']}";
@@ -124,7 +122,7 @@ class Loon extends AbstractProtocol
                 $config[] = 'over-tls=true';
             if (data_get($protocol_settings, 'tls_settings')) {
                 $tls_settings = data_get($protocol_settings, 'tls_settings');
-                $config[] = 'skip-cert-verify=' . ($tls_settings['allow_insecure'] ? 'true' : 'false');
+                $config[] = 'skip-cert-verify=' . (data_get($tls_settings, 'allow_insecure') ? 'true' : 'false');
                 if (data_get($tls_settings, 'server_name'))
                     $config[] = "tls-name={$tls_settings['server_name']}";
             }
@@ -137,12 +135,12 @@ class Loon extends AbstractProtocol
                 if (data_get($tcpSettings, 'header.type'))
                     $config = str_replace('transport=tcp', "transport={$tcpSettings['header']['type']}", $config);
                 if (data_get($tcpSettings, key: 'header.request.path')) {
-                    $paths = data_get($tcpSettings, key: 'header.request.path');
+                    $paths = (array) data_get($tcpSettings, key: 'header.request.path');
                     $path = $paths[array_rand($paths)];
                     $config[] = "path={$path}";
                 }
                 if (data_get($tcpSettings, key: 'header.request.headers.Host')) {
-                    $hosts = data_get($tcpSettings, key: 'header.request.headers.Host');
+                    $hosts = (array) data_get($tcpSettings, key: 'header.request.headers.Host');
                     $host = $hosts[array_rand($hosts)];
                     $config[] = "host={$host}";
                 }
@@ -257,7 +255,7 @@ class Loon extends AbstractProtocol
 		return $uri;
 	}
 
-    public static function buildHysteria($password, $server, $user)
+    public static function buildHysteria($password, $server)
     {
         $protocol_settings = $server['protocol_settings'];
         if ($protocol_settings['version'] != 2) {
@@ -268,11 +266,13 @@ class Loon extends AbstractProtocol
             $server['host'],
             $server['port'],
             $password,
-            $protocol_settings['tls']['server_name'] ? "sni={$protocol_settings['tls']['server_name']}" : "(null)"
         ];
+        if ($sni = data_get($protocol_settings, 'tls.server_name')) {
+            $config[] = "sni={$sni}";
+        }
         if (data_get($protocol_settings, 'tls.allow_insecure'))
             $config[] = "skip-cert-verify=true";
-        $config[] = "download-bandwidth=" . data_get($protocol_settings, 'bandwidth.download_bandwidth');
+        $config[] = "download-bandwidth=" . data_get($protocol_settings, 'bandwidth.down');
         $config[] = "udp=true";
         $config = array_filter($config);
         $uri = implode(',', $config);

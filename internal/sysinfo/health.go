@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -356,9 +354,12 @@ func checkSubscriptionServerIP(cfg *config.Config) ComponentHealth {
 		}
 		return ComponentHealth{Name: "订阅公网 IP", Status: "healthy", Details: fmt.Sprintf("使用手动配置公网 IP: %s", configured)}
 	}
-	ip, err := detectPublicIPForHealth()
-	if err != nil {
-		return ComponentHealth{Name: "订阅公网 IP", Status: "unhealthy", Details: fmt.Sprintf("自动探测公网 IP 失败: %v；请设置 subscription.server_ip", err)}
+	ip := detectPublicIPv4()
+	if ip == "" {
+		ip = detectPublicIPv6()
+	}
+	if ip == "" {
+		return ComponentHealth{Name: "订阅公网 IP", Status: "unhealthy", Details: "自动探测公网 IP 失败；请设置 subscription.server_ip"}
 	}
 	return ComponentHealth{Name: "订阅公网 IP", Status: "healthy", Details: fmt.Sprintf("自动探测公网 IP: %s", ip)}
 }
@@ -430,9 +431,9 @@ func ipv6HealthFromProbe(strategy, target string, hasAAAA bool, lookupErr, dialE
 		return ComponentHealth{Name: "IPv6 连通性", Status: "healthy", Details: detail + "；未发现需要 IPv6 的解析结果"}
 	}
 	if lookupErr != nil {
-		return ComponentHealth{Name: "IPv6 连通性", Status: "warning", Details: fmt.Sprintf("IPv6 出站可用，但解析 %s 失败: %v", target, lookupErr)}
+		return ComponentHealth{Name: "IPv6 路由", Status: "warning", Details: fmt.Sprintf("存在本地 IPv6 路由，解析 %s 失败: %v", target, lookupErr)}
 	}
-	return ComponentHealth{Name: "IPv6 连通性", Status: "healthy", Details: fmt.Sprintf("IPv6 出站可用；%s AAAA=%t", target, hasAAAA)}
+	return ComponentHealth{Name: "IPv6 路由", Status: "healthy", Details: fmt.Sprintf("存在本地 IPv6 路由；%s AAAA=%t；未探测远端响应", target, hasAAAA)}
 }
 
 func checkRealityTLS(cfg *config.Config) ComponentHealth {
@@ -521,31 +522,6 @@ func hasNoDomainProtocol(cfg *config.Config) bool {
 	return false
 }
 
-func detectPublicIPForHealth() (string, error) {
-	apis := []string{
-		"https://api.ipify.org",
-		"https://ifconfig.me/ip",
-		"https://icanhazip.com",
-	}
-	client := &http.Client{Timeout: 5 * time.Second}
-	for _, api := range apis {
-		resp, err := client.Get(api)
-		if err != nil {
-			continue
-		}
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			continue
-		}
-		ip := strings.TrimSpace(string(body))
-		if net.ParseIP(ip) != nil {
-			return ip, nil
-		}
-	}
-	return "", fmt.Errorf("all public IP APIs failed")
-}
-
 func (r *HealthResult) addCheck(c ComponentHealth) {
 	r.Components = append(r.Components, c)
 	if c.Status == "unhealthy" {
@@ -628,15 +604,23 @@ func checkCertExpiry(certPath string) ComponentHealth {
 		}
 	}
 
-	daysLeft := int(time.Until(parsed.NotAfter).Hours() / 24)
-	if daysLeft <= 0 {
+	now := time.Now()
+	if now.Before(parsed.NotBefore) {
+		return ComponentHealth{Name: "TLS 证书", Status: "unhealthy", Details: "证书尚未生效"}
+	}
+	left := parsed.NotAfter.Sub(now)
+	if left <= 0 {
 		return ComponentHealth{
 			Name:    "TLS 证书",
 			Status:  "unhealthy",
 			Details: "证书已过期",
 		}
 	}
-	if daysLeft <= 7 {
+	if left < 24*time.Hour {
+		return ComponentHealth{Name: "TLS 证书", Status: "warning", Details: "证书将在 24 小时内过期"}
+	}
+	daysLeft := int(left.Hours() / 24)
+	if left <= 7*24*time.Hour {
 		return ComponentHealth{
 			Name:    "TLS 证书",
 			Status:  "warning",
@@ -648,24 +632,4 @@ func checkCertExpiry(certPath string) ComponentHealth {
 		Status:  "healthy",
 		Details: fmt.Sprintf("证书有效，剩余 %d 天", daysLeft),
 	}
-}
-
-// FormatHealthResult 格式化健康检查结果为彩色文本
-func FormatHealthResult(result *HealthResult) string {
-	var sb strings.Builder
-	sb.WriteString("=== 健康检查结果 ===\n")
-	for _, c := range result.Components {
-		var icon string
-		switch c.Status {
-		case "healthy":
-			icon = "✓"
-		case "warning":
-			icon = "⚠"
-		case "unhealthy":
-			icon = "✗"
-		}
-		sb.WriteString(fmt.Sprintf("  %s %s: %s\n", icon, c.Name, c.Details))
-	}
-	sb.WriteString(fmt.Sprintf("\n总体状态: %s\n", result.Overall))
-	return sb.String()
 }

@@ -45,18 +45,18 @@ function SystemConfigEditor({ request, section, setSection }: Props & {
     );
     const templates = useResource<string[]>(
         request,
-        section === "email"
-            ? "config/getEmailTemplate"
-            : section === "frontend"
-              ? "config/getThemeTemplate"
-              : null,
+        section === "email" ? "config/getEmailTemplate" : null,
     );
     const operation = useOperation();
     const [query, setQuery] = useState("");
     const [edits, setEdits] = useState<Record<string, string>>({});
-    const [newPath, setNewPath] = useState("");
+    const [apiPathChanged, setApiPathChanged] = useState(false);
     const data = resource.data?.[section];
-    const fields = data ? group.fields.filter(({ id }) => Object.hasOwn(data, id)) : [];
+    const fields = data ? group.fields.filter(({ id }) => Object.hasOwn(data, id)).map((field) =>
+        field.id === "app_url" && data.domain_configured
+            ? { ...field, readOnly: true, description: "由部署环境的 APP_URL 指定。" }
+            : field,
+    ) : [];
     const visible = fields.filter(({ id, label }) =>
         `${label} ${id}`.toLowerCase().includes(query.trim().toLowerCase()),
     );
@@ -83,12 +83,12 @@ function SystemConfigEditor({ request, section, setSection }: Props & {
             operation.reject("后台路径须为 8 至 80 个字母、数字、连字符或下划线。");
             return;
         }
-        if (!window.confirm(path ? `保存配置并将管理入口改为 /${path}/vasmax？` : `保存${group.label}设置？`))
+        if (!window.confirm(path ? `保存配置并更新管理 API 前缀？` : `保存${group.label}设置？`))
             return;
         void operation.run(async () => {
             await post(request, "config/save", changes);
             setEdits({});
-            if (path) setNewPath(path);
+            if (path) setApiPathChanged(true);
             else resource.refresh();
         }, `${group.label}设置已保存。`);
     }
@@ -129,7 +129,7 @@ function SystemConfigEditor({ request, section, setSection }: Props & {
                 <Button
                     type="button"
                     variant="outline"
-                    disabled={operation.pending || Boolean(newPath)}
+                    disabled={operation.pending || apiPathChanged}
                     onClick={() => {
                         if (dirty && !window.confirm("放弃未保存的字段并重新加载？")) return;
                         setEdits({});
@@ -141,9 +141,10 @@ function SystemConfigEditor({ request, section, setSection }: Props & {
                 </Button>
             </div>
             <Feedback error={operation.error} message={operation.message} />
-            {newPath ? (
+            {apiPathChanged ? (
                 <p>
-                    <a href={`/${encodeURIComponent(newPath)}/vasmax`}>打开新的管理地址</a>
+                    管理 API 路径会在面板进程重载后生效。重载后可
+                    <a href="/admin/?section=config">重新打开管理后台</a>。
                 </p>
             ) : (
                 <>
@@ -174,9 +175,7 @@ function SystemConfigEditor({ request, section, setSection }: Props & {
                                             edits[field.id] ?? settingText(field, data?.[field.id]);
                                         const configured = data?._configured?.[field.id];
                                         const options =
-                                            (field.id === "email_template" ||
-                                                field.id === "frontend_theme") &&
-                                            templates.data?.length
+                                            field.id === "email_template" && templates.data?.length
                                                 ? [
                                                       ...new Set(
                                                           [...templates.data, current].filter(Boolean),
@@ -187,7 +186,8 @@ function SystemConfigEditor({ request, section, setSection }: Props & {
                                             return (
                                                 <label key={field.id}>
                                                     {field.label}
-                                                    <input value="已关闭" readOnly />
+                                                    <input value={field.id === "stop_register" ? "已关闭" : current} readOnly />
+                                                    {field.description && <small>{field.description}</small>}
                                                 </label>
                                             );
                                         const metadata: ConfigField = {

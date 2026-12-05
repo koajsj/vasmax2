@@ -22,12 +22,9 @@ class LocalCaptchaController extends Controller
     public function generate(Request $request): JsonResponse
     {
         $type = $request->input('type', 'char');
+        $data = $type === 'math' ? $this->generateMathData() : $this->generateCharData();
 
-        if ($type === 'math') {
-            return $this->generateMath();
-        }
-
-        return $this->generateChar();
+        return response()->json(['data' => $data])->header('Cache-Control', 'no-store');
     }
 
     /**
@@ -78,7 +75,7 @@ class LocalCaptchaController extends Controller
     private function generateCharData(): array
     {
         $length = (int) admin_setting('local_captcha_length', 4);
-        if ($length === 0) $length = random_int(4, 6);
+        $length = $length === 0 ? random_int(4, 6) : max(4, min(6, $length));
         $charset = admin_setting('local_captcha_charset', 'mixed');
         $chars = $this->getCharset($charset);
         $code = '';
@@ -86,7 +83,7 @@ class LocalCaptchaController extends Controller
             $code .= $chars[random_int(0, strlen($chars) - 1)];
         }
         $captchaId = Str::random(32);
-        Cache::put('captcha:' . $captchaId, $code, 300);
+        $this->storeChallenge('char', $captchaId, $code);
         return [
             'captcha_id' => $captchaId,
             'image' => 'data:image/svg+xml;base64,' . base64_encode($this->renderCharImage($code, $length)),
@@ -101,7 +98,7 @@ class LocalCaptchaController extends Controller
         $ops = ['+', '-', '×', '÷'];
         $op = $ops[random_int(0, 3)];
         switch ($op) {
-            case '+': $a = random_int(1, 999); $b = random_int(1, 999 - $a); $answer = $a + $b; break;
+            case '+': $a = random_int(1, 998); $b = random_int(1, 999 - $a); $answer = $a + $b; break;
             case '-': $a = random_int(2, 999); $b = random_int(1, $a - 1); $answer = $a - $b; break;
             case '×': $a = random_int(1, 99); $b = random_int(1, min(99, intdiv(999, max($a, 1)))); $answer = $a * $b; break;
             case '÷': $b = random_int(1, 99); $answer = random_int(1, min(99, intdiv(999, $b))); $a = $b * $answer; break;
@@ -109,86 +106,11 @@ class LocalCaptchaController extends Controller
         }
         $expression = "{$a} {$op} {$b} = ?";
         $captchaId = Str::random(32);
-        Cache::put('captcha:' . $captchaId, (string) $answer, 300);
+        $this->storeChallenge('math', $captchaId, (string) $answer);
         return [
             'captcha_id' => $captchaId,
             'image' => 'data:image/svg+xml;base64,' . base64_encode($this->renderMathImage($expression)),
         ];
-    }
-
-    /**
-     * 字符验证码
-     */
-    private function generateChar(): JsonResponse
-    {
-        $length = (int) admin_setting('local_captcha_length', 4);
-        if ($length === 0) $length = random_int(4, 6);
-        $charset = admin_setting('local_captcha_charset', 'mixed');
-
-        $chars = $this->getCharset($charset);
-        $code = '';
-        for ($i = 0; $i < $length; $i++) {
-            $code .= $chars[random_int(0, strlen($chars) - 1)];
-        }
-
-        $captchaId = Str::random(32);
-        Cache::put('captcha:' . $captchaId, $code, 300); // 5分钟过期
-
-        $image = $this->renderCharImage($code, $length);
-
-        return response()->json([
-            'data' => [
-                'captcha_id' => $captchaId,
-                'image' => 'data:image/svg+xml;base64,' . base64_encode($image),
-            ]
-        ]);
-    }
-
-    /**
-     * 算术验证码
-     */
-    private function generateMath(): JsonResponse
-    {
-        $ops = ['+', '-', '×', '÷'];
-        $op = $ops[random_int(0, 3)];
-
-        switch ($op) {
-            case '+':
-                $a = random_int(1, 999);
-                $b = random_int(1, 999 - $a);
-                $answer = $a + $b;
-                break;
-            case '-':
-                $a = random_int(2, 999);
-                $b = random_int(1, $a - 1);
-                $answer = $a - $b;
-                break;
-            case '×':
-                $a = random_int(1, 99);
-                $b = random_int(1, min(99, intdiv(999, max($a, 1))));
-                $answer = $a * $b;
-                break;
-            case '÷':
-                $b = random_int(1, 99);
-                $answer = random_int(1, min(99, intdiv(999, $b)));
-                $a = $b * $answer;
-                break;
-            default:
-                $a = 1; $b = 1; $answer = 2;
-        }
-
-        $expression = "{$a} {$op} {$b} = ?";
-        $captchaId = Str::random(32);
-        Cache::put('captcha:' . $captchaId, (string) $answer, 300);
-
-        $image = $this->renderMathImage($expression);
-
-        return response()->json([
-            'data' => [
-                'captcha_id' => $captchaId,
-                'image' => 'data:image/svg+xml;base64,' . base64_encode($image),
-            ]
-        ]);
     }
 
     /**
@@ -302,9 +224,9 @@ class LocalCaptchaController extends Controller
     /**
      * 验证本地验证码
      */
-    public static function verify(string $captchaId, string $input): bool
+    public static function verify(string $type, string $captchaId, string $input): bool
     {
-        if (empty($captchaId) || empty($input)) {
+        if ($captchaId === "" || $input === "") {
             return false;
         }
 
@@ -313,27 +235,18 @@ class LocalCaptchaController extends Controller
             return false;
         }
 
-        // 防暴力破解：同一 captchaId 最多尝试 5 次
-        $attemptKey = 'captcha_attempts:' . $captchaId;
-        $attempts = (int) Cache::get($attemptKey, 0);
-        if ($attempts >= 5) {
-            Cache::forget('captcha:' . $captchaId);
-            Cache::forget($attemptKey);
-            return false;
-        }
-        Cache::put($attemptKey, $attempts + 1, 300);
+        $key = self::challengeKey($type, $captchaId);
+        $expected = Cache::lock('consume:' . $key, 15)->get(fn () => Cache::pull($key));
+        return is_string($expected) && trim($input) === $expected;
+    }
 
-        $key = 'captcha:' . $captchaId;
-        $expected = Cache::get($key);
+    private function storeChallenge(string $type, string $id, string $answer): void
+    {
+        abort_unless(Cache::put(self::challengeKey($type, $id), $answer, 300), 503, '验证码暂不可用。');
+    }
 
-        if ($expected === null) {
-            return false;
-        }
-
-        // 验证后立即删除（一次性）
-        Cache::forget($key);
-        Cache::forget($attemptKey);
-
-        return trim($input) === $expected;
+    private static function challengeKey(string $type, string $id): string
+    {
+        return 'captcha:' . $type . ':' . $id;
     }
 }

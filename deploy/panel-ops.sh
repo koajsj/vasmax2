@@ -17,7 +17,8 @@ panel_compose() {
 
 panel_check_engine() {
     local server major minor patch
-    server="$(panel_docker version --format '{{.Server.Version}}')" || return 1
+    server="$(panel_docker version --format '{{.Server.Version}}')" ||
+        { panel_fail '无法读取本机 Docker Engine 的服务端版本。'; return 1; }
     if [[ ! "$server" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})([-+].*)?$ ||
           "$server" == *-rc* || "$server" == *-beta* || "$server" == *-alpha* ]]; then
         panel_fail '无法确认 Docker Engine 版本。'
@@ -84,10 +85,48 @@ panel_preflight() {
         panel_fail '面板升级需要显式允许执行迁移，原面板仍在运行。'; return 1
     fi
     if [ "$init_panel" = 1 ]; then
+        local file
+        for file in panel-web.sh nginx/panel.conf.example nginx/renew-certificate.sh nginx/vasmax2-panel-renew.service nginx/vasmax2-panel-renew.timer; do
+            [[ -f "$candidate/deploy/$file" && ! -L "$candidate/deploy/$file" ]] ||
+                { panel_fail '目标源码不包含网站部署组件，请选择支持网站配置的已审阅版本。'; return 1; }
+        done
         command -v openssl >/dev/null 2>&1 || { panel_fail '需要 OpenSSL 生成随机凭证。'; return 1; }
-        command -v ss >/dev/null 2>&1 || { panel_fail '需要 ss 检查本机端口。'; return 1; }
-        if ss -H -ltn 'sport = :7001' | grep -q .; then panel_fail '端口 7001 已被占用。'; return 1; fi
-        [[ -n "$panel_domain" ]] || { panel_fail '请提供 --panel-domain 以设置对外 HTTPS 域名。'; return 1; }
+        if [[ -z "$panel_domain" && -t 0 ]]; then
+            printf '面板主域名：' >&2; IFS= read -r panel_domain || return 1
+        fi
+        panel_web_mode="${panel_web_mode:-nginx}"
+        panel_port="${panel_port:-7001}"
+        local dns_package=bind-utils socket_package=iproute
+        if [[ "$OS_TYPE" == debian || "$OS_TYPE" == ubuntu ]]; then dns_package=dnsutils; socket_package=iproute2; fi
+        local -a website_tools=(ss "$socket_package")
+        if [[ "$panel_web_mode" == nginx ]]; then
+            website_tools+=(nginx nginx ip "$socket_package")
+            if [[ -z "$panel_cert_file$panel_key_file" ]]; then website_tools+=(certbot certbot); fi
+        fi
+        if [[ "$panel_web_mode" == nginx || -n "$panel_ipv4$panel_ipv6" ]]; then website_tools+=(dig "$dns_package" python3 python3); fi
+        install_prerequisites "${website_tools[@]}" || return 1
+        if [[ "$panel_web_mode" == nginx && -z "$panel_ipv4$panel_ipv6" ]]; then
+            panel_valid_domain "$panel_domain" || { panel_fail '请先输入有效的面板域名。'; return 1; }
+            if ! panel_web_detect_ips; then
+                [[ -t 0 ]] || return 1
+                printf '请输入云控制台显示的公网 IPv4（仅 IPv6 时留空）：' >&2; IFS= read -r panel_ipv4 || return 1
+                printf '公网 IPv6（没有时留空）：' >&2; IFS= read -r panel_ipv6 || return 1
+            fi
+        fi
+        panel_web_preflight || return 1
+        if [[ "$panel_web_mode" == nginx ]]; then
+            panel_log '网站在宿主机使用 80/tcp 与 443/tcp。请核对宿主机和云安全组的入站规则。'
+        fi
+        if [[ -z "$resource_profile" ]]; then
+            local memory_kib
+            memory_kib="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo)" || return 1
+            resource_profile=standard
+            if ((memory_kib < 3145728 || $(nproc) < 2)); then resource_profile=low; fi
+            panel_log "根据本机资源选择 $resource_profile 档。"
+        fi
+        local listeners
+        listeners="$(ss -H -ltn "sport = :$panel_port")" || return 1
+        [[ -z "$listeners" ]] || { panel_fail "回环端口 $panel_port 已被占用。"; return 1; }
         panel_check_admin_input || return 1
     fi
     if [[ "$init_panel" != 1 ]]; then
@@ -120,7 +159,7 @@ panel_valid_admin_account() {
 }
 
 panel_initial_config() {
-    local secret_db secret_root secret_redis app_key app_url config_dir state_dir temp workspace
+    local secret_db secret_root secret_redis app_key app_url hsts=false config_dir state_dir temp workspace buffer_pool mysql_connections mysql_temp_memory
     config_dir="$deploy_config/panel"; state_dir="$deploy_state/panel"
     [ ! -e "$config_dir/panel.env" ] && [ ! -e "$state_dir/.owner" ] || { panel_fail '检测到已有面板配置，拒绝覆盖。'; return 1; }
     private_directory "$config_dir" && private_directory "$state_dir" || return 1
@@ -128,6 +167,11 @@ panel_initial_config() {
     workspace="$(mktemp -d "$deploy_config/.initial-panel.XXXXXXXX")" || return 1
     secret_db=$(openssl rand -hex 32) && secret_root=$(openssl rand -hex 32) && secret_redis=$(openssl rand -hex 32) && app_key=$(openssl rand -base64 32) || return 1
     app_url="https://$panel_domain"
+    [[ "$panel_web_mode" != nginx ]] || hsts=true
+    case "${resource_profile:-standard}" in
+        low) buffer_pool=96M; mysql_connections=32; mysql_temp_memory=32M ;;
+        *) buffer_pool=128M; mysql_connections=64; mysql_temp_memory=128M ;;
+    esac
     umask 077
     temp="$workspace/panel.env"
     cat > "$temp" <<CONFIG
@@ -136,8 +180,21 @@ APP_ENV=production
 APP_DEBUG=false
 APP_KEY=base64:$app_key
 APP_URL=$app_url
+APP_DOMAIN=$panel_domain
+APP_ADMIN_DOMAIN=$panel_admin_domain
+APP_USER_DOMAIN=$panel_user_domain
+APP_HSTS=$hsts
 TRUSTED_PROXY_CIDRS=
+SESSION_DRIVER=redis
 SESSION_SECURE_COOKIE=true
+SESSION_SAME_SITE=lax
+CORS_ALLOWED_ORIGINS=
+VASMAX_WEB_MODE=$panel_web_mode
+VASMAX_WEB_IPV4=$panel_ipv4
+VASMAX_WEB_IPV6=$panel_ipv6
+VASMAX_WEB_ACME_EMAIL=$panel_acme_email
+VASMAX_WEB_CERT_FILE=$panel_cert_file
+VASMAX_WEB_KEY_FILE=$panel_key_file
 LOG_CHANNEL=stack
 DB_CONNECTION=mysql
 DB_HOST=database
@@ -155,7 +212,11 @@ INSTALLED=false
 VASMAX_REQUIRE_FLOW_CORE=true
 VASMAX_PANEL_CONFIG=$config_dir
 VASMAX_PANEL_STATE=$state_dir
-PANEL_PORT=7001
+VASMAX_RESOURCE_PROFILE=${resource_profile:-standard}
+VASMAX_MYSQL_BUFFER_POOL=$buffer_pool
+VASMAX_MYSQL_MAX_CONNECTIONS=$mysql_connections
+VASMAX_MYSQL_TEMPTABLE_RAM=$mysql_temp_memory
+PANEL_PORT=$panel_port
 PANEL_IMAGE=vasmax2-panel:$revision
 CONFIG
     chown root:1000 "$temp" && chmod 0640 "$temp" || return 1
@@ -163,7 +224,7 @@ CONFIG
     printf 'MYSQL_ROOT_PASSWORD=%s\n' "$secret_root" > "$temp"
     chmod 0600 "$temp" || return 1
     temp="$workspace/redis.conf"
-    printf 'bind 0.0.0.0\nprotected-mode yes\nrequirepass %s\nappendonly yes\ndir /data\n' "$secret_redis" > "$temp"
+    printf 'bind 0.0.0.0\nprotected-mode yes\nrequirepass %s\nappendonly yes\nmaxmemory-policy noeviction\ndir /data\n' "$secret_redis" > "$temp"
     chmod 0644 "$temp" && sync -f "$workspace" && mv -T -- "$workspace" "$config_dir" &&
         sync "$deploy_config" && panel_write_owner
 }
@@ -208,11 +269,22 @@ panel_review_migrations() {
 }
 
 panel_image_matches() {
-    [[ "$(panel_docker image inspect --format '{{ index .Config.Labels "org.vasmax2.revision" }}' "vasmax2-panel:$revision" 2>/dev/null)" == "$revision" ]]
+    local image="${1:-vasmax2-panel:$revision}" details
+    details="$(panel_docker image inspect --format '{{.Os}}/{{.Architecture}}/{{index .Config.Labels "org.vasmax2.revision"}}' "$image" 2>/dev/null)" || return 1
+    [[ "$details" == "linux/$ARCH/$revision" ]]
 }
 
 panel_prepare() {
-    if panel_image_matches; then return 0; fi
+    local tag="vasmax2-panel:$revision"
+    if [[ -n "$panel_image_id" ]]; then
+        local image_id
+        image_id="$(panel_docker image inspect --format '{{.Id}}' "$panel_image_id" 2>/dev/null)" &&
+            [[ "$image_id" == "$panel_image_id" ]] && panel_image_matches "$panel_image_id" ||
+            { panel_fail '本机镜像不存在，或镜像架构、SHA-256 和候选提交不匹配。'; return 1; }
+        panel_docker image tag "$panel_image_id" "$tag" && panel_image_matches "$tag"
+        return
+    fi
+    if panel_image_matches "$tag"; then return 0; fi
     [[ "$operation" != rollback ]] || { panel_fail '历史面板镜像不可用或提交标记不匹配。'; return 1; }
     local version
     version="$(cat "$candidate/VERSION")" || return 1
@@ -221,9 +293,50 @@ panel_prepare() {
         --build-arg "VASMAX_PANEL_REVISION=$revision" \
         --build-arg "VASMAX_PRODUCT_VERSION=$version" \
         --label "org.vasmax2.revision=$revision" \
-        -t "vasmax2-panel:$revision" "$candidate/panel" > "$stage/panel-build.log" 2>&1 &&
-        panel_image_matches || panel_fail '候选面板镜像准备或版本校验失败。'
+        -t "$tag" "$candidate/panel" > "$stage/panel-build.log" 2>&1 &&
+        panel_image_matches "$tag" || panel_fail '候选面板镜像准备或版本校验失败。'
 }
+
+# Publish immutable hashed files before the corresponding image can serve HTML.
+# Old files remain available to open pages and to a recovered or rolled-back image.
+panel_publish_assets() (
+    local root=/var/lib/vasmax2-web dir file name destination container= workspace temp=
+    local -a files=()
+    panel_image_matches || { panel_fail '面板镜像版本校验失败。'; return 1; }
+    workspace="$(mktemp -d "$deploy_state/.panel-assets.XXXXXXXX")" || return 1
+    trap '[[ -z "$container" ]] || panel_docker rm -f "$container" >/dev/null 2>&1; [[ -z "$temp" ]] || rm -f -- "$temp"; rm -rf -- "$workspace"' EXIT
+    container="$(panel_docker create --network none "vasmax2-panel:$revision")" || return 1
+    [[ "$container" =~ ^[0-9a-f]{64}$ ]] || return 1
+    panel_docker cp "$container:/www/public/build/assets" "$workspace/assets" || return 1
+    [[ -d "$workspace/assets" && ! -L "$workspace/assets" ]] || return 1
+    while IFS= read -r -d '' file; do
+        [[ -f "$file" && ! -L "$file" && "${file%/*}" == "$workspace/assets" ]] ||
+            { panel_fail '构建资源包含不支持的目录或文件类型。'; return 1; }
+        name="${file##*/}"
+        [[ "$name" =~ ^[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$ ]] ||
+            { panel_fail "构建资源名称无效：$name"; return 1; }
+        files+=("$file")
+    done < <(find "$workspace/assets" -mindepth 1 -print0)
+    ((${#files[@]})) || { panel_fail '面板镜像没有构建资源。'; return 1; }
+    for dir in "$root" "$root/static" "$root/static/build" "$root/static/build/assets"; do
+        if [[ ! -e "$dir" && ! -L "$dir" ]]; then mkdir -m 0755 -- "$dir" || return 1; fi
+        [[ -d "$dir" && ! -L "$dir" && "$(stat -c %u "$dir")" == 0 &&
+           "$(stat -c %a "$dir")" == 755 ]] ||
+            { panel_fail "静态资源目录不安全：$dir"; return 1; }
+    done
+    for file in "${files[@]}"; do
+        name="${file##*/}"; destination="$root/static/build/assets/$name"
+        if [[ -e "$destination" || -L "$destination" ]]; then
+            [[ -f "$destination" && ! -L "$destination" ]] && cmp -s -- "$file" "$destination" ||
+                { panel_fail "静态资源文件名冲突：$name"; return 1; }
+        else
+            temp="$(mktemp "$root/static/build/assets/.asset.XXXXXXXX")" || return 1
+            install -m 0644 -- "$file" "$temp" && ln -- "$temp" "$destination" || return 1
+            rm -f -- "$temp" || return 1
+            temp=
+        fi
+    done
+)
 
 panel_capture_runtime() {
     local candidate="$previous" service id state
@@ -311,6 +424,7 @@ panel_check_backup_scope() {
 panel_backup() {
     local candidate="$previous" db_container redis_container nontransactional temp
     panel_check_backup_scope || return 1
+    panel_web_backup || return 1
     panel_compose stop panel || { panel_fail '无法停止 Web、队列与调度写入。'; return 1; }
     panel_start_storage || return 1
     check_archive_mounts "$deploy_state/panel/storage" || return 1
@@ -381,12 +495,14 @@ panel_install_admin() {
 }
 
 panel_wait_ready() {
-    local attempt host status
-    host="$(sed -nE 's#^APP_URL=https://([a-z0-9.-]+)$#\1#p' "$deploy_config/panel/panel.env")" || return 1
-    [[ "$host" =~ ^[a-z0-9.-]+$ ]] || { panel_fail 'APP_URL 必须是面板 HTTPS 域名。'; return 1; }
+    local attempt host port status
+    host="$(panel_env APP_URL)" && port="$(panel_env PANEL_PORT)" || return 1
+    host="${host#https://}"
+    panel_valid_domain "$host" || { panel_fail 'APP_URL 必须是面板 HTTPS 域名。'; return 1; }
     for ((attempt=0; attempt < 40; attempt++)); do
         if status="$(curl --fail --silent --max-time 3 --noproxy '*' -H "Host: $host" \
-                --output /dev/null --write-out '%{http_code}' http://127.0.0.1:7001/account)" &&
+                -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Port: 443' \
+                --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:${port:-7001}/account")" &&
             [[ "$status" == 200 ]] &&
             panel_compose exec -T panel /usr/bin/supervisorctl -c /etc/supervisor/conf.d/supervisord.conf \
                 status 'octane:*' 'horizon:*' scheduler >/dev/null 2>&1; then
@@ -399,28 +515,86 @@ panel_wait_ready() {
 }
 
 panel_verify_https() {
-    local host status
-    host="$(sed -nE 's#^APP_URL=https://([a-z0-9.-]+)$#\1#p' "$deploy_config/panel/panel.env")" || return 1
-    [[ "$host" =~ ^[a-z0-9.-]+$ ]] || return 1
-    status="$(curl "$address_family" --proto '=https' --noproxy '*' --fail --silent --show-error \
-        --connect-timeout 8 --max-time 15 --output /dev/null --write-out '%{http_code}' "https://$host/account")" &&
-        [[ "$status" == 200 ]] || return 1
-    panel_log "已通过 HTTPS 证书和账户入口检查（$address_family）。"
+    local family="${1:-$address_family}" address="${2:-}" site host admin_host user_host path status
+    site="$(panel_env APP_URL)" && admin_host="$(panel_env APP_ADMIN_DOMAIN)" && user_host="$(panel_env APP_USER_DOMAIN)" || return 1
+    host="${site#https://}"
+    [[ "$site" == "https://$host" ]] && panel_valid_domain "$host" || return 1
+    local -a entries=("$host/" "$host/admin/") resolve=()
+    [[ -z "$admin_host" ]] || entries+=("$admin_host/admin/")
+    [[ -z "$user_host" ]] || entries+=("$user_host/")
+    for site in "${entries[@]}"; do
+        host="${site%%/*}"
+        path="/${site#*/}"
+        panel_valid_domain "$host" || return 1
+        if [[ -n "$address" ]]; then resolve=(--resolve "$host:443:$address"); fi
+        status="$(curl "$family" --proto '=https' --noproxy '*' --fail --silent --show-error "${resolve[@]}" \
+            --connect-timeout 8 --max-time 15 --output /dev/null --write-out '%{http_code}' "https://$host$path")" &&
+            [[ "$status" == 200 ]] || { panel_fail "无法通过 HTTPS 检查 $host$path。"; return 1; }
+    done
+    panel_log "已检查 HTTPS 证书和用户、管理入口。"
 }
 
 panel_admin_url() {
-    local host admin_path
-    host="$(sed -nE 's#^APP_URL=https://([a-z0-9.-]+)$#\1#p' "$deploy_config/panel/panel.env")" || return 1
-    [[ "$host" =~ ^[a-z0-9.-]+$ ]] || return 1
-    admin_path="$(panel_compose exec -T panel php -r '
-        require "/www/vendor/autoload.php";
-        $app = require "/www/bootstrap/app.php";
-        $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-        echo App\Http\Controllers\VasmaXWebController::adminPath();
-    ' 2>/dev/null)" || return 1
-    [[ "$admin_path" =~ ^[A-Za-z0-9._-]+$ && "$admin_path" != . && "$admin_path" != .. ]] || return 1
-    printf 'https://%s/%s/vasmax\n' "$host" "$admin_path"
+    local host site
+    host="$(panel_env APP_ADMIN_DOMAIN)" && site="$(panel_env APP_URL)" || return 1
+    host="${host:-${site#https://}}"
+    panel_valid_domain "$host" || return 1
+    printf 'https://%s/admin/\n' "$host"
 }
+
+panel_setup_code() {
+    panel_check_owned &&
+        panel_compose exec -T panel php -d zend.exception_ignore_args=On /www/artisan vasmax:setup-code --no-interaction --no-ansi
+}
+
+panel_show_first_steps() {
+    panel_web_summary || panel_log '可在服务器终端用 install.sh vps admin-url 查看管理入口。'
+    if [[ "$1" == 1 && -f "$candidate/panel/app/Console/Commands/IssueInitialSetupCode.php" ]]; then
+        if [[ ! -t 1 ]] || ! panel_setup_code; then
+            panel_log '登录管理后台后，运行 install.sh vps setup-code 获取首次设置代码。'
+        fi
+    fi
+}
+
+panel_ops_directory() {
+    local path="$deploy_state/panel/ops"
+    if [[ ! -e "$path" && ! -L "$path" ]]; then install -d -m 0755 -- "$path" || return 1; fi
+    [[ -d "$path" && ! -L "$path" && "$(stat -c '%u:%a' -- "$path")" == 0:755 ]]
+}
+
+panel_ops_report() (
+    local expires=null certificate end_date sealed_backup=null backup_id
+    panel_ops_directory && panel_web_load || return 1
+    if [[ "$panel_web_mode" == nginx ]]; then
+        certificate="${panel_cert_file:-$panel_web_root/letsencrypt/live/vasmax2-panel/fullchain.pem}"
+        if end_date="$(openssl x509 -in "$certificate" -noout -enddate 2>/dev/null)" &&
+            expires="$(date -u -d "${end_date#notAfter=}" +%s 2>/dev/null)" &&
+            [[ "$expires" =~ ^[0-9]+$ ]]; then
+            :
+        else
+            expires=null
+        fi
+    fi
+    backup_id="${backup_dir##*/}"
+    if [[ "$backup_id" =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{8}$ ]] &&
+        secret_file "$backup_dir/SHA256SUMS" && secret_file "$backup_dir/panel-sha256.txt"; then
+        printf -v sealed_backup '"%s"' "$backup_id"
+    fi
+    local report="$deploy_state/panel/ops/summary.json" temp
+    if [[ -e "$report" || -L "$report" ]]; then owned_file "$report" || return 1; fi
+    temp="$(mktemp "$deploy_state/.ops-report.XXXXXXXX")" || return 1
+    trap 'rm -f -- "$temp"' EXIT
+    if [[ "$sealed_backup" == null && -f "$report" ]]; then
+        backup_id="$(sed -nE 's/^  "sealed_backup": "([0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{8})"$/\1/p' "$report")" || return 1
+        if [[ -n "$backup_id" ]] && secret_file "$backup_root/$backup_id/SHA256SUMS" &&
+            secret_file "$backup_root/$backup_id/panel-sha256.txt"; then
+            printf -v sealed_backup '"%s"' "$backup_id"
+        fi
+    fi
+    printf '{\n  "checked_at": %s,\n  "revision": "%s",\n  "certificate_expires_at": %s,\n  "sealed_backup": %s\n}\n' \
+        "$(date -u +%s)" "$revision" "$expires" "$sealed_backup" >"$temp" &&
+        atomic_file "$temp" "$report" 0644
+)
 
 panel_set_host_proxy() {
     local network gateway origins= temp env_file="$deploy_config/panel/panel.env"
@@ -445,16 +619,10 @@ panel_activate() {
         if [[ "$resume_initialization" != 1 ]]; then
             panel_initial_config || return 1
         fi
-        if [[ "$resume_initialization" != 1 || ! -f "$deploy_config/panel/nginx.conf.example" ]]; then
-            if [[ -z "$panel_domain" ]]; then
-                panel_domain="$(sed -nE 's#^APP_URL=https://([a-z0-9.-]+)$#\1#p' "$deploy_config/panel/panel.env")" || return 1
-                [[ "$panel_domain" =~ ^[a-z0-9.-]+$ ]] || return 1
-            fi
-            panel_generate_nginx || return 1
-        fi
     else
         panel_state="$(cat "$backup_dir/panel-service-panel")" || return 1
     fi
+    panel_ops_directory || { panel_fail '运维摘要目录权限不安全。'; return 1; }
     panel_set_image || return 1
     if [[ "$init_panel" == 1 ]]; then
         panel_compose up -d --no-recreate --wait --wait-timeout 200 database redis || return 1
@@ -519,15 +687,6 @@ panel_resume() {
     if [[ "$status" == running ]]; then panel_wait_ready || return 1; fi
 }
 
-panel_generate_nginx() {
-    local template="$candidate/deploy/nginx/panel.conf.example" output
-    output="$(mktemp "$deploy_config/panel/.nginx.XXXXXXXX")" || return 1
-    sed "s/panel.example.invalid/$panel_domain/g" "$template" > "$output" &&
-        atomic_file "$output" "$deploy_config/panel/nginx.conf.example" 0600 || return 1
-    rm -f -- "$output"
-    panel_log '已生成反代配置样例。配置证书后按部署文档启用。'
-}
-
 panel_service() {
     panel_check_owned || return 1
     case "${1:-}" in
@@ -543,9 +702,13 @@ panel_service() {
 }
 
 panel_stage_restore() {
-    local source_dir=${1:?backup path required}
+    local source_dir=${1:?backup path required} members expected
     [ -f "$source_dir/panel-sha256.txt" ] || { panel_fail '备份校验清单不存在。'; return 1; }
-    (cd "$source_dir" && sha256sum -c panel-sha256.txt) || { panel_fail '备份校验失败。'; return 1; }
+    expected="$(printf '%s\n' panel.env mysql-root.env redis.conf panel-mysql.sql panel-redis.rdb panel-storage.tar.gz)"
+    members="$(awk 'NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-f]/ {exit 1} {print $2}' "$source_dir/panel-sha256.txt")" &&
+        [[ "$members" == "$expected" ]] ||
+        { panel_fail '面板备份清单与预期文件不一致。'; return 1; }
+    (cd "$source_dir" && sha256sum -c --strict --quiet panel-sha256.txt) || { panel_fail '备份校验失败。'; return 1; }
     tar -tzf "$source_dir/panel-storage.tar.gz" >/dev/null || return 1
     panel_log '备份已校验，尚未覆盖数据库或文件。'
 }

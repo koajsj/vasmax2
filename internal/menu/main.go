@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/sirupsen/logrus"
 
@@ -187,7 +188,9 @@ func (m *MainMenu) printHeader() {
 		certFile, _ := config.DetectCertPath(&m.config.TLS)
 		if certFile != "" {
 			if info, err := config.CheckCertificate(certFile); err == nil {
-				if info.DaysLeft <= 0 {
+				if time.Now().Before(info.NotBefore) {
+					PrintInfo(fmt.Sprintf("TLS: %s (%s)", Red("尚未生效"), m.config.TLS.Domain))
+				} else if !info.IsValid {
 					PrintInfo(fmt.Sprintf("TLS: %s (%s)", Red("已过期"), m.config.TLS.Domain))
 				} else if info.DaysLeft <= 7 {
 					PrintInfo(fmt.Sprintf("TLS: %s 剩余 %d 天 (%s)", Yellow("即将过期"), info.DaysLeft, m.config.TLS.Domain))

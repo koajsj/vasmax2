@@ -27,6 +27,31 @@ class SystemController extends Controller
         return $this->success($data);
     }
 
+    public function maintenanceStatus()
+    {
+        // The managed VPS mounts this directory read-only. It contains only a health summary.
+        $path = '/run/vasmax2-ops/summary.json';
+        $contents = is_file($path) ? file_get_contents($path, length: 4096) : false;
+        $report = $contents === false ? null : json_decode($contents, true);
+        $expires = $report['certificate_expires_at'] ?? null;
+        $certificate = match (true) {
+            !is_int($expires) => 'unknown',
+            $expires <= time() => 'expired',
+            $expires <= time() + 14 * 86400 => 'expiring',
+            default => 'valid_at_check',
+        };
+
+        return $this->success([
+            'checked_at' => $report['checked_at'] ?? null,
+            'revision' => $report['revision'] ?? null,
+            'certificate_expires_at' => $expires,
+            'certificate' => $certificate,
+            'sealed_backup' => $report['sealed_backup'] ?? null,
+            'schedule_running' => $this->getScheduleStatus(),
+            'queue_running' => $this->getHorizonStatus(),
+        ])->header('Cache-Control', 'no-store');
+    }
+
     public function getQueueWorkload(WorkloadRepository $workload)
     {
         return $this->success(collect($workload->get())->sortBy('name')->values()->toArray());

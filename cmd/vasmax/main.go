@@ -136,6 +136,8 @@ func main() {
 		auditLog, err = audit.NewLogger(cfg.Audit.FilePath, int64(cfg.Audit.MaxSize)*1024*1024, cfg.Audit.MaxFiles)
 		if err != nil {
 			logger.WithError(err).Warn("初始化审计日志失败")
+		} else {
+			defer auditLog.Close()
 		}
 	}
 
@@ -217,10 +219,13 @@ func main() {
 			logger.WithError(err).Warn("配置 Xray Stats API 失败")
 		}
 
-		// 获取节点配置
-		nodeCfg, err := fetchAndCacheConfig(ctx, apiClient, cfg, logger)
-		if err != nil {
-			logger.WithError(err).Warn("获取节点配置失败，使用默认间隔")
+		// Signed nodes obtain listener and account settings from one snapshot.
+		var nodeCfg *api.NodeConfig
+		if cfg.NodeHeartbeat == nil {
+			nodeCfg, err = fetchAndCacheConfig(ctx, apiClient, cfg, logger)
+			if err != nil {
+				logger.WithError(err).Warn("获取节点配置失败，使用默认间隔")
+			}
 		}
 
 		nodeConfigChanged := false
@@ -396,11 +401,6 @@ func main() {
 		shutdownCancel()
 	}
 
-	// 关闭审计日志
-	if auditLog != nil {
-		auditLog.Close()
-	}
-
 	logger.Info("VasmaX 已退出")
 }
 
@@ -460,8 +460,12 @@ func startManagedSignedReports(ctx context.Context, cfg *internalConfig.Config, 
 			workers.Go(func() { client.RunFlowCore(ctx, logger, wireName, engine, flowGate) })
 			workers.Go(func() { client.RunFlowJournal(ctx, logger, wireName, engine) })
 		}
+		connectionPoll := 10 * time.Second
+		if opts.ConnectionPollSeconds > 0 {
+			connectionPoll = time.Duration(opts.ConnectionPollSeconds) * time.Second
+		}
 		workers.Go(func() {
-			client.RunFlowConnections(ctx, logger, engines, filepath.Join(cfg.Paths.Cache, "flow-connection-receipt.json"))
+			client.RunFlowConnections(ctx, logger, engines, filepath.Join(cfg.Paths.Cache, "flow-connection-receipt.json"), connectionPoll)
 		})
 	}
 	workers.Go(func() { client.Run(ctx, logger, auditActive.Load) })
@@ -524,8 +528,13 @@ func loadCachedConfig(path string) (*api.NodeConfig, error) {
 		return nil, err
 	}
 	var cache nodeConfigCache
-	if err := parseJSON(data, &cache); err != nil {
+	if err := json.Unmarshal(data, &cache); err != nil {
 		return nil, err
+	}
+	if cache.Config != nil {
+		if err := cache.Config.Validate(); err != nil {
+			return nil, err
+		}
 	}
 	return cache.Config, nil
 }
@@ -630,8 +639,4 @@ func clampManagedInterval(name string, interval time.Duration, minSeconds int, l
 		}).Warn("Xboard 下发同步间隔过短，已使用本地最小间隔保护")
 	}
 	return minInterval
-}
-
-func parseJSON(data []byte, v interface{}) error {
-	return json.Unmarshal(data, v)
 }

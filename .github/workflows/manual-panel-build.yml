@@ -13,8 +13,10 @@ jobs:
       matrix:
         include:
           - platform: linux/amd64
+            arch: amd64
             runner: ubuntu-24.04
           - platform: linux/arm64
+            arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
@@ -32,8 +34,25 @@ jobs:
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
         with:
           context: ./panel
+          target: panel
           push: false
+          labels: org.vasmax2.revision=${{ github.sha }}
+          tags: vasmax2-panel:${{ github.sha }}
+          outputs: type=docker,dest=/tmp/vasmax2-panel-${{ matrix.arch }}.tar
           platforms: ${{ matrix.platform }}
           build-args: |
             VASMAX_PRODUCT_VERSION=${{ steps.version.outputs.value }}
             VASMAX_PANEL_REVISION=${{ github.sha }}
+      - name: Record archive digest
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          cd /tmp
+          sha256sum "vasmax2-panel-$ARCH.tar" > "vasmax2-panel-$ARCH.tar.sha256"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vasmax2-panel-${{ matrix.arch }}-${{ github.sha }}
+          path: |
+            /tmp/vasmax2-panel-${{ matrix.arch }}.tar
+            /tmp/vasmax2-panel-${{ matrix.arch }}.tar.sha256
+          if-no-files-found: error

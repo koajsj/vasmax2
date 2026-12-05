@@ -1,13 +1,17 @@
 package menu
 
 import (
+	"context"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sirupsen/logrus"
 
 	"vasmax/internal/api"
 	"vasmax/internal/config"
+	"vasmax/internal/nodeheartbeat"
 	"vasmax/internal/security"
 )
 
@@ -61,12 +65,31 @@ func (m *XboardMenu) Show() {
 
 func (m *XboardMenu) enable() {
 	PrintTitle("启用 Xboard-Plus 对接")
+	if m.config.NodeHeartbeat != nil {
+		if !m.config.Standalone {
+			PrintInfo("签名节点对接已启用。")
+			return
+		}
+		m.config.Standalone = false
+		if err := m.config.Validate(); err != nil {
+			m.config.Standalone = true
+			PrintError(fmt.Sprintf("现有签名节点配置无效: %v", err))
+			return
+		}
+		if err := config.SaveConfig(config.DefaultConfigPath, m.config); err != nil {
+			m.config.Standalone = true
+			PrintError(fmt.Sprintf("保存配置失败: %v", err))
+			return
+		}
+		PrintSuccess("已恢复签名节点对接，请重启 VasmaX 生效")
+		return
+	}
 
 	PrintInfo("请输入完整面板地址，必须带 http:// 或 https://")
 	PrintInfo("示例: http://123.45.67.89:7001 或 https://panel.example.com")
 	PrintInfo("如果 Xboard-Plus 设置了自定义 API 路径前缀，无需在此填写")
 	apiHost := ReadInput("面板地址（必须带 http:// 或 https://，结尾不需要 /）")
-	if err := security.ValidatePanelURL(apiHost, m.config.NodeHeartbeat != nil); err != nil {
+	if err := security.ValidatePanelURL(apiHost, false); err != nil {
 		PrintError(fmt.Sprintf("地址无效: %v", err))
 		return
 	}
@@ -89,8 +112,8 @@ func (m *XboardMenu) enable() {
 	}
 
 	nodeIDStr := ReadInput("请输入节点 ID")
-	var nodeID int
-	if _, err := fmt.Sscanf(nodeIDStr, "%d", &nodeID); err != nil || nodeID <= 0 {
+	nodeID, err := strconv.Atoi(nodeIDStr)
+	if err != nil || nodeID <= 0 {
 		PrintError("节点 ID 无效")
 		return
 	}
@@ -153,6 +176,20 @@ func (m *XboardMenu) testConnection() {
 		PrintError("未配置 API 地址")
 		return
 	}
+	if heartbeat := m.config.NodeHeartbeat; heartbeat != nil {
+		client, err := nodeheartbeat.New(m.config.APIHost, m.config.APIPrefix, heartbeat.KeyID, heartbeat.SecretFile)
+		if err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, err = client.Desired(ctx, m.config.NodeID, heartbeat.FlowControl)
+		}
+		if err != nil {
+			PrintError(fmt.Sprintf("签名配置检查失败: %v", err))
+		} else {
+			PrintSuccess("已核对签名配置和节点身份，实际生效状态请在面板查看")
+		}
+		return
+	}
 
 	client := api.NewClient(m.config.APIHost, m.config.APIToken, m.config.NodeID, m.config.NodeType, m.logger)
 	if m.config.APIPrefix != "" {
@@ -167,7 +204,17 @@ func (m *XboardMenu) testConnection() {
 
 func (m *XboardMenu) modifyConfig() {
 	PrintTitle("修改 Xboard-Plus 配置")
+	if m.config.NodeHeartbeat != nil {
+		PrintWarning("签名节点的面板地址和节点 ID 与登记身份绑定，请通过部署配置维护。")
+		return
+	}
 	old := *m.config
+	saved := false
+	defer func() {
+		if !saved {
+			*m.config = old
+		}
+	}()
 	PrintInfo(fmt.Sprintf("当前面板地址: %s", m.config.APIHost))
 	if m.config.APIPrefix != "" {
 		PrintInfo(fmt.Sprintf("当前 API 前缀: %s", m.config.APIPrefix))
@@ -180,7 +227,7 @@ func (m *XboardMenu) modifyConfig() {
 	PrintSuccess("  直接回车不修改")
 	apiHost := ReadInput("新面板地址（必须带 http:// 或 https://，结尾不需要 /）")
 	if apiHost != "" {
-		if err := security.ValidatePanelURL(apiHost, m.config.NodeHeartbeat != nil); err != nil {
+		if err := security.ValidatePanelURL(apiHost, false); err != nil {
 			PrintError(fmt.Sprintf("地址无效: %v", err))
 			return
 		}
@@ -211,10 +258,12 @@ func (m *XboardMenu) modifyConfig() {
 	PrintSuccess("  直接回车不修改")
 	nodeIDStr := ReadInput("新节点 ID")
 	if nodeIDStr != "" {
-		var nodeID int
-		if _, err := fmt.Sscanf(nodeIDStr, "%d", &nodeID); err == nil && nodeID > 0 {
-			m.config.NodeID = nodeID
+		nodeID, err := strconv.Atoi(nodeIDStr)
+		if err != nil || nodeID <= 0 {
+			PrintError("节点 ID 无效")
+			return
 		}
+		m.config.NodeID = nodeID
 	}
 
 	PrintSuccess("  直接回车不修改（输入 0 跳过）")
@@ -224,10 +273,10 @@ func (m *XboardMenu) modifyConfig() {
 	}
 
 	if err := config.SaveConfig(config.DefaultConfigPath, m.config); err != nil {
-		*m.config = old
 		PrintError(fmt.Sprintf("保存配置失败: %v", err))
 		return
 	}
+	saved = true
 	PrintSuccess("配置已更新")
 }
 
@@ -247,8 +296,7 @@ func selectNodeType() string {
 	case "0":
 		return ""
 	default:
-		var idx int
-		if _, err := fmt.Sscanf(choice, "%d", &idx); err == nil && idx >= 1 && idx <= len(types) {
+		if idx, err := strconv.Atoi(choice); err == nil && idx >= 1 && idx <= len(types) {
 			return types[idx-1]
 		}
 		PrintError("无效选择")

@@ -124,7 +124,7 @@ class ServerService
     // 获取路由规则
     public static function getRoutes(array $routeIds)
     {
-        $routes = ServerRoute::select(['id', 'match', 'action', 'action_value'])->whereIn('id', $routeIds)->get();
+        $routes = ServerRoute::select(['id', 'match', 'action', 'action_value'])->whereIn('id', $routeIds)->orderBy('id')->get();
         return $routes->each(function (ServerRoute $route): void {
             if (is_array($route->match)) {
                 // Older edits filtered blanks without reindexing; the node expects a JSON list.
@@ -169,6 +169,14 @@ class ServerService
         );
     }
 
+    public static function buildPollingNodeConfig(Server $node): array
+    {
+        return self::buildNodeConfig($node) + ['base_config' => [
+            'push_interval' => (int) admin_setting('server_push_interval', 60),
+            'pull_interval' => (int) admin_setting('server_pull_interval', 60),
+        ]];
+    }
+
     public static function buildNodeConfig(Server $node): array
     {
         $nodeType = $node->type;
@@ -193,6 +201,7 @@ class ServerService
                 'server_key' => match ($protocolSettings['cipher']) {
                         '2022-blake3-aes-128-gcm' => Helper::getServerKey($node->created_at, 16),
                         '2022-blake3-aes-256-gcm' => Helper::getServerKey($node->created_at, 32),
+                        '2022-blake3-chacha20-poly1305' => Helper::getServerKey($node->created_at, 32),
                         default => null,
                     },
             ],

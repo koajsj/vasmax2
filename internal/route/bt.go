@@ -36,8 +36,7 @@ func (b *BTManager) Block() error {
 
 	// Enable sniffing on Xray inbounds to detect BT protocol.
 	if err := b.enableXraySniffing(); err != nil {
-		_ = restoreFileSnapshots(snapshot)
-		return fmt.Errorf("failed to enable sniffing: %w", err)
+		return errors.Join(fmt.Errorf("failed to enable sniffing: %w", err), restoreFileSnapshots(snapshot))
 	}
 
 	// Add BT block rule.
@@ -48,8 +47,7 @@ func (b *BTManager) Block() error {
 	}
 
 	if err := b.mgr.addXrayRule(rule); err != nil {
-		_ = restoreFileSnapshots(snapshot)
-		return fmt.Errorf("failed to add BT block rule: %w", err)
+		return errors.Join(fmt.Errorf("failed to add BT block rule: %w", err), restoreFileSnapshots(snapshot))
 	}
 
 	if b.mgr.logger != nil {
@@ -68,8 +66,7 @@ func (b *BTManager) Allow() error {
 		return err
 	}
 	if err := b.mgr.removeXrayRule("bt_block"); err != nil {
-		_ = restoreFileSnapshots(snapshot)
-		return fmt.Errorf("failed to remove BT block rule: %w", err)
+		return errors.Join(fmt.Errorf("failed to remove BT block rule: %w", err), restoreFileSnapshots(snapshot))
 	}
 
 	if b.mgr.logger != nil {

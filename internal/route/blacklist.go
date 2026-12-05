@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+
 	"vasmax/internal/security"
 )
 
@@ -35,15 +37,25 @@ func (b *BlacklistManager) Add(domains ...string) error {
 	if err != nil {
 		return err
 	}
-	current, _ := b.loadBlacklist()
+	current, err := b.loadBlacklist()
+	if err != nil {
+		return fmt.Errorf("failed to load blacklist: %w", err)
+	}
 	existing := make(map[string]bool)
 	for _, d := range current {
-		existing[d] = true
+		existing[canonicalBlacklistDomain(d)] = true
 	}
 
 	for _, d := range domains {
+		d = canonicalBlacklistDomain(d)
+		if d != "geosite:cn" {
+			if err := security.ValidateDomain(d); err != nil {
+				return fmt.Errorf("域名格式错误: %w", err)
+			}
+		}
 		if !existing[d] {
 			current = append(current, d)
+			existing[d] = true
 		}
 	}
 
@@ -52,8 +64,7 @@ func (b *BlacklistManager) Add(domains ...string) error {
 	}
 
 	if err := b.applyBlacklist(current); err != nil {
-		_ = restoreFileSnapshots(snapshot)
-		return err
+		return errors.Join(err, restoreFileSnapshots(snapshot))
 	}
 	return nil
 }
@@ -67,15 +78,18 @@ func (b *BlacklistManager) Remove(domains ...string) error {
 	if err != nil {
 		return err
 	}
-	current, _ := b.loadBlacklist()
+	current, err := b.loadBlacklist()
+	if err != nil {
+		return fmt.Errorf("failed to load blacklist: %w", err)
+	}
 	toRemove := make(map[string]bool)
 	for _, d := range domains {
-		toRemove[d] = true
+		toRemove[canonicalBlacklistDomain(d)] = true
 	}
 
 	var filtered []string
 	for _, d := range current {
-		if !toRemove[d] {
+		if !toRemove[canonicalBlacklistDomain(d)] {
 			filtered = append(filtered, d)
 		}
 	}
@@ -84,16 +98,8 @@ func (b *BlacklistManager) Remove(domains ...string) error {
 		return err
 	}
 
-	if len(filtered) == 0 {
-		if err := b.removeBlacklistRule(); err != nil {
-			_ = restoreFileSnapshots(snapshot)
-			return err
-		}
-		return nil
-	}
 	if err := b.applyBlacklist(filtered); err != nil {
-		_ = restoreFileSnapshots(snapshot)
-		return err
+		return errors.Join(err, restoreFileSnapshots(snapshot))
 	}
 	return nil
 }
@@ -129,39 +135,41 @@ func (b *BlacklistManager) saveBlacklist(domains []string) error {
 	return security.AtomicWriteJSON(b.blacklistFile, domains, 0644)
 }
 
-// applyBlacklist updates the routing rules with the current blacklist.
+func canonicalBlacklistDomain(domain string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(domain), "*."), "."))
+}
+
+// Plain domains use suffix matching on both cores. Historical Xray selectors
+// such as geosite:cn require Xray's data and do not become sing-box domain names.
 func (b *BlacklistManager) applyBlacklist(domains []string) error {
-	rule := &RouteRule{
-		Type:     "domain_blacklist",
-		Domains:  domains,
-		Outbound: "blocked",
+	const ruleType = "domain_blacklist"
+	if len(domains) == 0 {
+		if err := b.mgr.removeXrayRule(ruleType); err != nil {
+			return err
+		}
+		return b.mgr.writeSingboxBlacklist(nil)
 	}
 
-	// Remove existing blacklist rule first.
-	if err := b.mgr.removeXrayRule("domain_blacklist"); err != nil {
-		return fmt.Errorf("failed to clear xray blacklist: %w", err)
-	}
-	if err := b.mgr.removeSingboxRule("domain_blacklist"); err != nil {
-		return fmt.Errorf("failed to clear singbox blacklist: %w", err)
+	var xrayDomains, singboxDomains []string
+	for _, domain := range domains {
+		match := canonicalBlacklistDomain(domain)
+		if security.ValidateDomain(match) == nil {
+			xrayDomains = append(xrayDomains, "domain:"+match)
+			singboxDomains = append(singboxDomains, match)
+		} else {
+			xrayDomains = append(xrayDomains, domain)
+		}
 	}
 
-	if err := b.mgr.addXrayRule(rule); err != nil {
+	if err := b.mgr.addXrayRule(&RouteRule{Type: ruleType, Domains: xrayDomains, Outbound: "blocked"}); err != nil {
 		return fmt.Errorf("failed to apply xray blacklist: %w", err)
 	}
-	if err := b.mgr.addSingboxRule(rule); err != nil {
-		return fmt.Errorf("failed to apply singbox blacklist: %w", err)
+	if err := b.mgr.writeSingboxBlacklist(singboxDomains); err != nil {
+		return fmt.Errorf("failed to apply sing-box blacklist: %w", err)
 	}
 
 	if b.mgr.logger != nil {
-		b.mgr.logger.Infof("blacklist updated: %d domains", len(domains))
+		b.mgr.logger.Infof("blacklist updated: %d domains or selectors", len(domains))
 	}
 	return nil
-}
-
-// removeBlacklistRule removes the blacklist routing rule.
-func (b *BlacklistManager) removeBlacklistRule() error {
-	return errors.Join(
-		b.mgr.removeXrayRule("domain_blacklist"),
-		b.mgr.removeSingboxRule("domain_blacklist"),
-	)
 }

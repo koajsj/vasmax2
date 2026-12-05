@@ -33,7 +33,11 @@ final class VasmaXDashboardController
         abort_if($last->greaterThan($today) || $last->greaterThanOrEqualTo($first->addDays(90)), 422, '日期范围应为过去 90 天以内的一段区间。');
 
         $connection = $connections->inventory()['metrics'];
-        $managed = $this->flowTraffic($first->toDateString(), $last->toDateString());
+        $utcToday = $now->setTimezone('UTC')->startOfDay();
+        $managed = $this->flowTraffic(
+            $data['start'] ?? $utcToday->subDays((int) ($data['days'] ?? 7) - 1)->toDateString(),
+            $data['end'] ?? $utcToday->toDateString(),
+        );
         return new JsonResponse(['data' => [
             'generated_at' => $now->timestamp,
             'accounts' => $this->accounts($now->timestamp) + [
@@ -58,10 +62,16 @@ final class VasmaXDashboardController
     private function flowTraffic(string $from, string $through): array
     {
         $days = DB::table('v2_vasmax_flow_domain_days')->whereBetween('day', [$from, $through])
-            ->selectRaw('day, SUM(upload_bytes) AS upload_bytes, SUM(download_bytes) AS download_bytes,
-                SUM(uncertain_upload_bytes) + SUM(uncertain_download_bytes) AS uncertain_bytes')
+            ->whereRaw('upload_bytes + download_bytes + uncertain_upload_bytes + uncertain_download_bytes > 0')
+            ->selectRaw('day,
+                CASE WHEN SUM(upload_bytes + download_bytes) > 0 THEN SUM(upload_bytes) END AS upload_bytes,
+                CASE WHEN SUM(upload_bytes + download_bytes) > 0 THEN SUM(download_bytes) END AS download_bytes,
+                SUM(uncertain_upload_bytes) + SUM(uncertain_download_bytes) AS uncertain_bytes,
+                SUM(xray_endpoint_upload_bytes) AS xray_endpoint_upload_bytes,
+                SUM(xray_endpoint_download_bytes) AS xray_endpoint_download_bytes,
+                SUM(CASE WHEN core = ? THEN upload_bytes + download_bytes - xray_endpoint_upload_bytes - xray_endpoint_download_bytes END) AS xray_pipe_bytes', ['xray'])
             ->groupBy('day')->orderBy('day')->get();
-        return ['from' => $from, 'through' => $through, 'rows' => $days];
+        return ['from' => $from, 'through' => $through, 'measurement_basis' => 'core_adapter', 'rows' => $days];
     }
 
     private function accounts(int $now): array

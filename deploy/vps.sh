@@ -12,27 +12,50 @@ deploy_config=/etc/vasmax2
 releases="$deploy_state/releases"
 backup_root="$deploy_state/backups"
 pending="$deploy_state/transaction"
+github_https=https://github.com/koajsj/vasmax2.git
+github_token="$deploy_config/github-read-token"
 remote=git@github.com:koajsj/vasmax2.git
+remote_explicit=0
 operation="${1:-help}"
+wizard=0
+if (($# == 0)) && [[ -t 0 && -t 1 ]]; then
+    operation=install
+    wizard=1
+    set -- install
+fi
 mode= ref=stable ref_explicit=0 selected_tag= candidate= revision= stage= previous= old_revision=
-node_config= panel_domain= init_panel=0 allow_migrations=0 dependencies=0 transaction=0
+node_bootstrap_protocol= node_bootstrap_port= node_bootstrap_name= skip_node_bootstrap=0
+resource_profile= panel_image_id= node_config= panel_domain= init_panel=0 allow_migrations=0 dependencies=0 transaction=0
+panel_admin_domain= panel_user_domain= panel_ipv4= panel_ipv6= panel_acme_email= panel_cert_file= panel_key_file=
+panel_web_mode= panel_port= panel_web_options=0 panel_web_hosts=() manage_ufw=0
 allow_changed_migrations=0 compatible_recovery=0 resume_initialization=0 admin_account= admin_password_file= address_family=-4
 node_switched=0 panel_switched=0 node_quiesced=0 panel_quiesced=0 log_file=
-backup_dir= target=
+backup_dir= target= verified_backup_members=
 step=preflight
 has_node=0 has_panel=0
 
 usage() {
     cat <<'HELP'
+install.sh vps  # 首次交互式安装向导
 install.sh vps preflight --mode {node|panel|all}
 install.sh vps {install|update} [--mode {node|panel|all}]
     [--tag vX.Y.Z | --commit SHA | --main] [--github-https] [--install-deps]
-    [--node-config /absolute/config.yaml] [--panel-domain panel.example.com]
+    [--panel-image-id sha256:IMAGE_ID] [--resource-profile {low|standard|custom}] [--node-config /absolute/config.yaml] [--panel-domain panel.example.com]
+    [--panel-web-mode {nginx|external}] [--panel-admin-domain HOST] [--panel-user-domain HOST]
+    [--panel-ipv4 ADDRESS] [--panel-ipv6 ADDRESS] [--panel-port PORT]
+    [--panel-acme-email EMAIL | --panel-cert-file /absolute/fullchain.pem --panel-key-file /absolute/privkey.pem]
     [--admin-account USERNAME_OR_EMAIL --admin-password-file /absolute/private-file]
-    [--allow-panel-migrations] [--allow-changed-migrations]
+    [--vpn-protocol {hysteria2|anytls} --vpn-port PORT --node-name NAME | --no-init-node]
+    [--allow-panel-migrations] [--allow-changed-migrations] [--manage-ufw]
 install.sh vps {status|start|stop|restart|logs|backup|uninstall}
+install.sh vps backup-list
+install.sh vps backup-check <backup ID>
 install.sh vps verify-https [--ipv6]
 install.sh vps admin-url
+install.sh vps setup-code  # 在私有服务器终端重新签发首次设置代码
+install.sh vps {github-auth|github-auth-remove}
+install.sh vps versions [--github-https]
+install.sh vps {firewall-status|firewall-remove}
 install.sh vps rollback <commit SHA> --confirm-recovery-compatibility
 install.sh vps restore <backup ID>
 install.sh vps recover [--confirm-recovery-compatibility]
@@ -85,7 +108,7 @@ atomic_file() {
 parse_options() {
     while (($#)); do
         case "$1" in
-            --mode|--tag|--commit|--node-config|--panel-domain|--admin-account|--admin-password-file)
+            --mode|--tag|--commit|--node-config|--panel-domain|--panel-admin-domain|--panel-user-domain|--panel-ipv4|--panel-ipv6|--panel-port|--panel-web-mode|--panel-acme-email|--panel-cert-file|--panel-key-file|--admin-account|--admin-password-file|--resource-profile|--panel-image-id|--vpn-protocol|--vpn-port|--node-name)
                 (($# >= 2)) || die "参数缺少值：$1"
                 case "$1" in
                     --mode) mode="$2" ;;
@@ -100,12 +123,42 @@ parse_options() {
                         ref="$2"
                         ;;
                     --node-config) node_config="$2" ;;
+                    --vpn-protocol|--vpn-port|--node-name)
+                        [[ "$operation" == install && -n "$2" && "$2" != --* ]] || die '这些参数只用于首次本机 VPN 初始化。'
+                        case "$1" in
+                            --vpn-protocol) node_bootstrap_protocol="$2" ;;
+                            --vpn-port) node_bootstrap_port="$2" ;;
+                            --node-name) node_bootstrap_name="$2" ;;
+                        esac
+                        ;;
+                    --panel-image-id)
+                        [[ "$operation" == install || "$operation" == update ]] || die '只有安装或升级可选择已导入的面板镜像。'
+                        [[ "$2" =~ ^sha256:[0-9a-f]{64}$ ]] || die '请提供完整的面板镜像 SHA-256 ID。'
+                        panel_image_id="$2"
+                        ;;
+                    --resource-profile)
+                        [[ "$operation" == install && "$2" =~ ^(low|standard|custom)$ ]] ||
+                            die '资源档位只能用于首次面板安装，取值 low、standard 或 custom。'
+                        resource_profile="$2"
+                        ;;
                     --admin-account) admin_account="$2" ;;
                     --admin-password-file) admin_password_file="$2" ;;
-                    --panel-domain)
-                        [[ "${#2}" -le 253 && "$2" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ]] ||
-                            die '请使用有效的面板 HTTPS 主机名。'
-                        panel_domain="$2"
+                    --panel-domain|--panel-admin-domain|--panel-user-domain|--panel-ipv4|--panel-ipv6|--panel-port|--panel-web-mode|--panel-acme-email|--panel-cert-file|--panel-key-file)
+                        [[ "$operation" == install ]] || die '网站参数只用于首次安装面板。'
+                        [[ -n "$2" && "$2" != --* ]] || die "参数缺少值：$1"
+                        panel_web_options=1
+                        case "$1" in
+                            --panel-domain) panel_domain="$2" ;;
+                            --panel-admin-domain) panel_admin_domain="$2" ;;
+                            --panel-user-domain) panel_user_domain="$2" ;;
+                            --panel-ipv4) panel_ipv4="$2" ;;
+                            --panel-ipv6) panel_ipv6="$2" ;;
+                            --panel-port) panel_port="$2" ;;
+                            --panel-web-mode) panel_web_mode="$2" ;;
+                            --panel-acme-email) panel_acme_email="$2" ;;
+                            --panel-cert-file) panel_cert_file="$2" ;;
+                            --panel-key-file) panel_key_file="$2" ;;
+                        esac
                         ;;
                 esac
                 shift 2
@@ -116,7 +169,7 @@ parse_options() {
                 ref=main
                 shift
                 ;;
-            --github-https) remote=https://github.com/koajsj/vasmax2.git; shift ;;
+            --github-https) remote="$github_https"; remote_explicit=1; shift ;;
             --allow-panel-migrations) allow_migrations=1; shift ;;
             --allow-changed-migrations) allow_changed_migrations=1; shift ;;
             --confirm-recovery-compatibility)
@@ -127,8 +180,14 @@ parse_options() {
                 resume_initialization=1; shift ;;
             --ipv6) address_family=-6; shift ;;
             --install-deps) dependencies=1; shift ;;
+            --manage-ufw)
+                [[ "$operation" == install ]] || die '只在首次安装时确认托管 UFW 规则。'
+                manage_ufw=1; shift ;;
+            --no-init-node)
+                [[ "$operation" == install ]] || die '只在首次安装时选择跳过本机 VPN 初始化。'
+                skip_node_bootstrap=1; shift ;;
             *)
-                [[ -z "$target" && ( "$operation" == rollback || "$operation" == restore ) ]] ||
+            [[ -z "$target" && ( "$operation" == rollback || "$operation" == restore || "$operation" == backup-check ) ]] ||
                     die "未知参数：$1"
                 target="$1"
                 shift
@@ -157,6 +216,7 @@ inventory() {
     [[ -d /run/systemd/system ]] || die '未发现正在管理此主机的 systemd。'
     message "内核 $(uname -r)，CPU $(nproc) 核，内存 $(awk '/^MemTotal/{print $2,$3}' /proc/meminfo)"
     df -PT /var/lib
+    inventory_firewall
     local dependency
     for dependency in git go docker php composer node npm mysql mysqldump redis-cli nginx openssl ss; do
         if command -v "$dependency" >/dev/null; then
@@ -181,14 +241,30 @@ inventory() {
     done
 }
 
+inventory_firewall() {
+    local -a managers=()
+    if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active$'; then managers+=(UFW); fi
+    if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then managers+=(firewalld); fi
+    if systemctl is-active --quiet nftables.service; then managers+=(nftables); fi
+    if systemctl is-active --quiet iptables.service; then managers+=(iptables); fi
+    message "防火墙服务：${managers[*]:-未确认}。控制台安全组需单独核对。"
+}
+
 install_prerequisites() {
-    local needed=() tool
-    for tool in git curl openssl; do
-        command -v "$tool" >/dev/null || needed+=("$tool")
+    local needed=() tool package
+    while (($#)); do
+        tool="$1"; package="$2"; shift 2
+        command -v "$tool" >/dev/null || needed+=("$package")
     done
-    (("${#needed[@]}")) || return 0
-    ((dependencies == 1)) || die "缺少依赖 ${needed[*]}，可使用 --install-deps 安装系统包。"
-    message '通过系统包管理器安装缺失的基础工具。'
+    ((${#needed[@]})) || return 0
+    if ((wizard && !dependencies)); then
+        local choice
+        printf '需要通过系统软件源安装 %s。继续？[y/N]：' "${needed[*]}" >&2
+        IFS= read -r choice && [[ "$choice" == [yY] ]] || return 1
+    elif ((!dependencies)); then
+        die "缺少依赖 ${needed[*]}，可使用 --install-deps 安装系统包。"
+        return 1
+    fi
     case "$OS_TYPE" in
         debian|ubuntu) apt-get update && apt-get install -y --no-install-recommends "${needed[@]}" ca-certificates ;;
         *) local manager=yum; if command -v dnf >/dev/null; then manager=dnf; fi
@@ -226,13 +302,67 @@ read_current() {
     fi
 }
 
+repo_git() {
+    if [[ "$remote" == "$github_https" && -e "$github_token" ]]; then
+        secret_file "$github_token" || { die 'GitHub 凭据文件权限不安全。'; return 1; }
+        GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=0 \
+            GIT_ASKPASS= VASMAX_GITHUB_TOKEN_FILE="$github_token" \
+            VASMAX_GITHUB_HELPER="$script_root/deploy/github-credential.sh" \
+            git -c http.sslVerify=true -c http.followRedirects=false -c credential.useHttpPath=true \
+                -c credential.helper= -c 'credential.helper=!bash "$VASMAX_GITHUB_HELPER"' "$@"
+    else
+        git -c http.followRedirects=false "$@"
+    fi
+}
+
+github_auth() (
+    local destination="$github_token" token
+    [[ -t 0 ]] || { die '请在终端中输入 GitHub 只读凭据。'; return 1; }
+    if [[ -e "$destination" || -L "$destination" ]]; then
+        secret_file "$destination" || { die '现有 GitHub 凭据文件权限不安全。'; return 1; }
+    fi
+    printf '粘贴 GitHub 单仓库只读访问令牌（输入隐藏）：' >&2
+    IFS= read -rs token || return 1
+    printf '\n' >&2
+    [[ "$token" =~ ^github_pat_[A-Za-z0-9_]{20,250}$ ]] ||
+        { die '请用仅授权此仓库 Contents 读取的细粒度令牌。'; return 1; }
+    github_token="$(mktemp "$deploy_config/.github-read.XXXXXXXX")" || return 1
+    trap 'rm -f -- "$github_token"' EXIT
+    printf '%s\n' "$token" >"$github_token" || return 1
+    unset token
+    remote="$github_https"
+    sanitize_git
+    repo_git -C "$deploy_state" ls-remote --exit-code "$remote" refs/heads/main >/dev/null 2>&1 ||
+        { die 'GitHub 未确认此凭据能读取 main。现有凭据保留，请核对仓库、权限与有效期。'; return 1; }
+    atomic_file "$github_token" "$destination" 0600 || return 1
+    message 'GitHub 只读凭据已保存，后续安装与更新会自动使用。'
+)
+
+sanitize_git() {
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+    unset GIT_TRACE GIT_TRACE_CURL GIT_CURL_VERBOSE GIT_TRACE_PACKET GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF
+    unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_SSL_NO_VERIFY
+    export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=ssh:https
+    export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes'
+}
+
 select_remote() {
     local wanted="$ref" remote_ref advertised fetched
     if [[ "$wanted" == stable ]]; then
-        wanted="$(git -c http.followRedirects=false ls-remote --tags --refs "$remote" 2>"$stage/git.log" |
+        wanted="$(repo_git -C "$stage" ls-remote --tags --refs "$remote" 2>"$stage/git.log" |
             awk '{sub(/^refs\/tags\//,"",$2); if ($2 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) print $2}' |
             sort -V | tail -n 1)" || die '读取稳定标签失败，请检查只读 Deploy Key、SSH Agent 或 HTTPS 凭据助手。'
-        [[ -n "$wanted" ]] || die '没有稳定标签，请用 --commit 指定已审阅的提交或显式选择 --main。'
+        if [[ -z "$wanted" ]]; then
+            if ((!wizard)); then
+                die '没有稳定标签，请用 --commit 指定已审阅的提交或显式选择 --main。'
+                return 1
+            fi
+            wanted="$(git -C "$script_root" rev-parse --verify 'HEAD^{commit}' 2>/dev/null)" ||
+                { die '没有稳定标签，也无法读取当前检出的提交。请指定 --commit。'; return 1; }
+            local answer
+            printf '没有稳定标签。使用当前检出的已审阅提交 %s？[y/N]：' "$wanted" >&2
+            IFS= read -r answer && [[ "$answer" == [yY] ]] || return 1
+        fi
     fi
     case "$wanted" in
         main) remote_ref=refs/heads/main; message '已显式选择 main 开发分支。' ;;
@@ -240,7 +370,7 @@ select_remote() {
         *) remote_ref="$wanted" ;;
     esac
     if [[ "$remote_ref" == refs/* ]]; then
-        advertised="$(git -c http.followRedirects=false ls-remote --exit-code --refs "$remote" "$remote_ref" 2>"$stage/git.log" |
+        advertised="$(repo_git -C "$stage" ls-remote --exit-code --refs "$remote" "$remote_ref" 2>"$stage/git.log" |
             awk -v ref="$remote_ref" '$2==ref {print $1}')" ||
             die '读取目标引用失败，请检查只读 Deploy Key、SSH Agent 或 HTTPS 凭据助手。'
         advertised="${advertised:-}"
@@ -249,7 +379,7 @@ select_remote() {
         advertised="$remote_ref"
     fi
     git init -q "$stage/git"
-    git -C "$stage/git" -c fetch.fsckObjects=true -c http.followRedirects=false \
+    repo_git -C "$stage/git" -c fetch.fsckObjects=true \
         fetch --no-tags --depth=1 "$remote" "$remote_ref" 2>"$stage/git.log" ||
         die 'Git 拉取失败，请检查只读仓库凭证和目标版本。'
     fetched="$(git -C "$stage/git" rev-parse FETCH_HEAD)"
@@ -266,18 +396,27 @@ manifest_inputs=(
     VERSION install.sh install-flow-core.sh go.mod go.sum flowcore/go.mod
     cores/versions.tsv cores/xray.patch cores/xray.dependencies.patch
     cores/sing-box.patch cores/sing-box.dependencies.patch scripts/build-flow-core.sh scripts/flow-core-provenance.sh
-    deploy/vps.sh deploy/node-ops.sh deploy/panel-ops.sh deploy/panel.compose.yaml
+    deploy/vps.sh deploy/node-ops.sh deploy/panel-ops.sh deploy/panel-web.sh
+    deploy/vpn-firewall.sh deploy/panel.compose.yaml
     panel/Dockerfile panel/composer.json panel/composer.lock panel/package.json panel/package-lock.json
 )
 prepare_source() {
     stage="$(mktemp -d "$deploy_state/.staging.XXXXXXXX")"
-    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
-    unset GIT_TRACE GIT_TRACE_CURL GIT_CURL_VERBOSE GIT_TRACE_PACKET GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF
-    export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=ssh:https
-    # Git discovers SSH keys/agents and credential helpers in its normal host configuration.
-    # An explicit SSH config may choose another identity, but unknown host keys fail by default.
-    export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes'
-    [[ "$(git ls-remote --get-url "$remote")" == "$remote" ]] || die 'Git 配置重写了目标地址。请检查系统和 root 的 Git URL 配置。'
+    if [[ -e "$github_token" || -L "$github_token" ]]; then
+        secret_file "$github_token" || die 'GitHub 凭据文件权限不安全。'
+        remote="$github_https"
+    elif ((wizard && !remote_explicit)); then
+        local choice
+        printf '为此服务器保存 GitHub 只读凭据？已有 SSH 访问请直接回车 [y/N]：' >&2
+        IFS= read -r choice || return 1
+        if [[ "$choice" == [yY] ]]; then
+            github_auth || return 1
+            remote="$github_https"
+        fi
+    fi
+    sanitize_git
+    [[ "$(repo_git -C "$stage" ls-remote --get-url "$remote")" == "$remote" ]] ||
+        die 'Git 配置重写了目标地址。请检查系统和 root 的 Git URL 配置。'
     select_remote
     candidate="$stage/release"
     mkdir -- "$candidate"
@@ -309,8 +448,9 @@ verify_release() {
     local dir="$1" expected="$2"
     [[ -d "$dir" && ! -L "$dir" ]] && secret_file "$dir/source.sha256" &&
         secret_file "$dir/deploy-revision" && secret_file "$dir/deploy-mode" ||
-        die '候选版本目录或清单无效。'
-    (cd -- "$dir" && sha256sum -c --quiet source.sha256) || die '候选版本清单校验失败。'
+        { die '候选版本目录或清单无效。'; return 1; }
+    (cd -- "$dir" && sha256sum -c --quiet source.sha256) ||
+        { die '候选版本清单校验失败。'; return 1; }
     [[ "$(cat -- "$dir/deploy-revision")" == "$expected" ]] || die '代码版本与版本指针不一致。'
 }
 
@@ -388,18 +528,44 @@ stop_transaction() {
     rm -rf -- "$done" || message "已完成事务，历史临时文件仍保留在 $done。"
 }
 
+backup_members() {
+    local root="$1" line file
+    local record_format='^[0-9a-f]{64}  \./([A-Za-z0-9._/-]+)$'
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" =~ $record_format ]] || return 1
+        file="${BASH_REMATCH[1]}"
+        case "$file" in
+            mode|revision|backup-info|node-data.tar.gz|wal-xray.json|wal-sbox.json|\
+            core-xray.provenance.txt|core-sbox.provenance.txt|\
+            panel.env|mysql-root.env|redis.conf|panel-mysql.sql|panel-redis.rdb|\
+            panel-storage.tar.gz|panel-sha256.txt|panel-migrations.tsv|panel-web.tar.gz|panel-web-certificate.tar.gz|\
+            panel-flow-watermarks.tsv|panel-legacy-traffic-watermarks.tsv|\
+            panel-service-panel|panel-service-database|panel-service-redis) ;;
+            node-runtime/*)
+                [[ "$file" =~ ^node-runtime/(file|service)-[0-9]+$ && ! -L "$root/node-runtime" ]] || return 1
+                ;;
+            *) return 1 ;;
+        esac
+        [[ -f "$root/$file" && ! -L "$root/$file" ]] || return 1
+        printf '%s\n' "$file" || return 1
+    done < "$root/SHA256SUMS"
+}
+
 verify_backup() {
-    [[ "$1" =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{8}$ ]] || die '备份 ID 格式无效。'
-    backup_dir="$backup_root/$1"
-    [[ -d "$backup_dir" && ! -L "$backup_dir" ]] && secret_file "$backup_dir/SHA256SUMS" &&
-        (cd -- "$backup_dir" && sha256sum -c --quiet SHA256SUMS) || die '备份摘要校验失败。'
+    [[ "$1" =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{8}$ ]] ||
+        { die '备份 ID 格式无效。'; return 1; }
+    local verified="$backup_root/$1" members
+    [[ -d "$verified" && ! -L "$verified" ]] && secret_file "$verified/SHA256SUMS" &&
+        members="$(backup_members "$verified")" && [[ -n "$members" ]] &&
+        (cd -- "$verified" && sha256sum -c --strict --quiet SHA256SUMS) ||
+        { die '备份清单含无效条目，或摘要校验失败。'; return 1; }
+    backup_dir="$verified"
+    verified_backup_members="$members"
 }
 
 restore_backup_bundle() {
     local restore_root="$deploy_state/restore-points" output file
     private_directory "$restore_root"
-    if [[ -f "$backup_dir/panel-sha256.txt" ]]; then panel_stage_restore "$backup_dir"; fi
-    if [[ -f "$backup_dir/node-data.tar.gz" ]]; then tar -tzf "$backup_dir/node-data.tar.gz" >/dev/null; fi
     check_free_space "$restore_root" "$(du -sk -- "$backup_dir" | awk '{print $1}')"
     [[ ! -e "$restore_root/$target" && ! -L "$restore_root/$target" ]] ||
         die '该备份已有恢复点。请使用现有恢复点或单独移走它。'
@@ -407,18 +573,32 @@ restore_backup_bundle() {
     output="$stage/bundle"
     mkdir -m 0700 -- "$output"
     # Copy only entries covered by the sealed hash manifest. Never unpack application data here.
-    for file in mode revision backup-info node-data.tar.gz node-runtime \
-        wal-{xray,sbox}.json core-{xray,sbox}.provenance.txt \
-        panel.env mysql-root.env redis.conf panel-mysql.sql panel-redis.rdb panel-storage.tar.gz \
-        panel-sha256.txt panel-migrations.tsv panel-flow-watermarks.tsv panel-legacy-traffic-watermarks.tsv +        panel-service-{panel,database,redis}; do
-        if [[ -e "$backup_dir/$file" ]]; then cp -a -- "$backup_dir/$file" "$output/"; fi
-    done
+    while IFS= read -r file; do
+        if [[ "$file" == node-runtime/* ]]; then mkdir -p -m 0700 -- "$output/node-runtime"; fi
+        cp -p -- "$backup_dir/$file" "$output/$file"
+    done <<< "$verified_backup_members"
     cp -- "$backup_dir/SHA256SUMS" "$output/"
-    (cd -- "$output" && sha256sum -c --quiet SHA256SUMS)
+    (cd -- "$output" && sha256sum -c --strict --quiet SHA256SUMS)
+    if [[ -f "$output/panel-sha256.txt" ]]; then panel_stage_restore "$output"; fi
+    if [[ -f "$output/node-data.tar.gz" ]]; then tar -tzf "$output/node-data.tar.gz" >/dev/null; fi
+    for file in panel-web.tar.gz panel-web-certificate.tar.gz; do
+        if [[ -f "$output/$file" ]]; then tar -tzf "$output/$file" >/dev/null; fi
+    done
     sync -f "$output"
     mv -T -- "$output" "$restore_root/$target"
     sync "$restore_root"
     message "已暂存恢复点 $restore_root/$target。按部署文档将对应的数据恢复到隔离环境。"
+}
+
+list_backups() {
+    local entry name sealed
+    for entry in "$backup_root"/*; do
+        name="${entry##*/}"
+        [[ "$name" =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{8}$ && -d "$entry" && ! -L "$entry" ]] || continue
+        sealed=未封存
+        if secret_file "$entry/SHA256SUMS"; then sealed=已封存待核验; fi
+        printf '%s  %s\n' "$name" "$sealed"
+    done
 }
 
 uninstall_deployment() {
@@ -496,12 +676,20 @@ finish() {
     trap - EXIT INT TERM
     if ((rc != 0)); then
         message "操作 $operation 在 $step 失败，退出码 $rc。"
+        case "$step" in
+            environment|source|staging)
+                message '服务切换尚未开始。解决上方依赖、GitHub 凭据或磁盘问题后，重新运行原命令。'
+                ;;
+            website)
+                message '请先在域名商核对 A/AAAA，再在云控制台允许网站 TCP 80 和 443。修正后可继续首次初始化。'
+                ;;
+        esac
         preserve_build_diagnostics
         if ((transaction)); then
             if recover_transaction; then
                 message '已恢复切换前的运行状态。数据库与流量 WAL 未从备份覆盖。'
             else
-                message '恢复未完成。事务记录和备份已保留，请使用 recover 核对。'
+                message '已保留事务记录和备份。继续首次初始化用 vps recover --resume-initialization。已有部署请先核对数据库及 WAL 兼容性，再用 vps recover。'
             fi
         fi
     fi
@@ -516,6 +704,10 @@ source "$script_root/install.sh"
 source "$script_root/deploy/node-ops.sh"
 # shellcheck source=deploy/panel-ops.sh
 source "$script_root/deploy/panel-ops.sh"
+# shellcheck source=deploy/panel-web.sh
+source "$script_root/deploy/panel-web.sh"
+# shellcheck source=deploy/vpn-firewall.sh
+source "$script_root/deploy/vpn-firewall.sh"
 umask 077
 
 main_vps() {
@@ -535,6 +727,42 @@ main_vps() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
     case "$operation" in
+        github-auth)
+            detect_os
+            install_prerequisites git git
+            github_auth
+            return
+            ;;
+        github-auth-remove)
+            if [[ -e "$github_token" || -L "$github_token" ]]; then
+                secret_file "$github_token" || die '现有 GitHub 凭据文件权限不安全。'
+                rm -- "$github_token"
+                sync "$deploy_config"
+            fi
+            message '本站已移除保存的 GitHub 凭据。请在 GitHub 作废不再使用的令牌。'
+            return
+            ;;
+        versions)
+            command -v git >/dev/null || die '请先安装 Git。'
+            if [[ -e "$github_token" || -L "$github_token" ]]; then
+                secret_file "$github_token" || die 'GitHub 凭据文件权限不安全。'
+                remote="$github_https"
+            fi
+            sanitize_git
+            [[ "$(repo_git -C "$deploy_state" ls-remote --get-url "$remote")" == "$remote" ]] ||
+                die 'Git 配置重写了目标地址。'
+            local listing
+            listing="$(repo_git -C "$deploy_state" ls-remote --tags --refs "$remote" 2>/dev/null |
+                awk '$2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/ {sub(/^refs\/tags\//, "", $2); print $2}' |
+                sort -Vr | sed -n '1,10p')" ||
+                die '无法读取 GitHub 版本，请检查服务器的只读凭据和网络。'
+            if [[ -n "$listing" ]]; then printf '%s\n' "$listing"
+            else message '尚无稳定标签。更新前请选定已审阅的完整提交。'; fi
+            return
+            ;;
+        firewall-status|firewall-remove) vpn_ufw_action "$operation"; return ;;
+        backup-list) list_backups; return ;;
+        backup-check) verify_backup "$target"; message '备份文件摘要通过，活动数据未改变。'; return ;;
         recover|restore) ;;
         *)
             [[ ! -e "$pending" ]] || die '上一次更新未完成。先执行 recover 处理事务记录。'
@@ -565,10 +793,20 @@ main_vps() {
             if [[ "$operation" == update && -z "$previous" && -z "$mode" ]]; then
                 die '首次接管已有节点请显式指定 --mode node。已有独立面板继续使用原环境与升级入口。'
             fi
+            if ((wizard)) && [[ -z "$previous" ]]; then
+                printf '部署模式 [all 同机个人使用 / node 仅节点 / panel 仅网站，默认 all]：' >&2
+                IFS= read -r mode || return 1
+            fi
             set_mode "${mode:-all}"
+            if ((panel_web_options)) && { ((!has_panel)) || [[ -n "$previous" ]]; }; then
+                die '网站参数只用于首次安装面板。已有域名、证书和反代配置会保留。'
+            fi
+            if [[ -n "$panel_image_id" ]] && ((!has_panel)); then
+                die '仅节点部署不使用面板镜像。'
+            fi
             set_step environment '检查 VPS 环境。'
             inventory
-            install_prerequisites
+            install_prerequisites git git curl curl openssl openssl
             local min_disk=6291456
             if ((has_node)); then min_disk=8388608; fi
             if ((has_node && has_panel)); then min_disk=12582912; fi
@@ -589,18 +827,34 @@ main_vps() {
                     return
                 fi
             fi
+            if [[ -n "$resource_profile" ]] && { ((!has_panel)) || [[ -n "$previous" ]]; }; then
+                die '资源档位参数只用于首次配置面板。'
+            fi
             if ((has_panel)); then
                 [[ -n "$previous" ]] || init_panel=1
+                if ((wizard && init_panel && !allow_migrations)); then
+                    local choice
+                    printf '在托管数据库中创建面板表和首个管理员？[y/N]：' >&2
+                    IFS= read -r choice && [[ "$choice" == [yY] ]] || return 1
+                    allow_migrations=1
+                fi
                 panel_preflight
+            fi
+            node_bootstrap_preflight
+            vpn_ufw_confirm
+            if [[ -n "$node_bootstrap_protocol" && ! -f "$candidate/panel/app/Console/Commands/ProvisionLocalNode.php" ]]; then
+                die '所选版本没有本机自动登记功能。请用支持此功能的版本，或选择 --no-init-node。'
             fi
             set_step staging '准备候选版本与组件工件。'
             if ((has_node)); then node_prepare; fi
-            if ((has_panel)); then panel_prepare; fi
+            if ((has_panel)); then panel_prepare; panel_publish_assets; fi
             publish_candidate
             set_step backup '记录运行状态并封存更新前的数据。'
             create_backup
             transaction=1
             save_transaction
+            node_save_bootstrap
+            vpn_ufw_save_plan
             if ((has_node)); then
                 node_capture_runtime
                 node_quiesced=1
@@ -621,17 +875,28 @@ main_vps() {
                 save_transaction
                 panel_activate
             fi
+            if ((has_panel && init_panel)); then
+                set_step website '启用面板网站入口。'
+                vpn_ufw_apply
+                panel_web_activate
+                node_provision_local
+            fi
             if ((has_node)); then
+                set_step node '应用节点配置与服务。'
                 node_switched=1
                 save_transaction
                 node_activate
             fi
             set_step version-pointer '提交本机活动版本指针。'
             set_current "$candidate"
+            local show_setup=0
+            if [[ -e "$pending/node-bootstrap" ]]; then show_setup=1; fi
             stop_transaction
             transaction=0
             rm -f -- "$deploy_state/uninstalled"
             message "已切换到 $revision。"
+            if ((has_panel)); then panel_ops_report || message '面板运维摘要暂未写入。'; fi
+            if ((has_panel && init_panel)); then panel_show_first_steps "$show_setup"; fi
             ;;
         recover)
             step=recovery
@@ -678,13 +943,20 @@ main_vps() {
                 fi
                 panel_service stop-writers
                 panel_activate
+                vpn_ufw_apply
+                panel_web_activate
+                node_provision_local
                 if ((has_node)); then
                     node_switched=1
                     save_transaction
                     node_activate
                 fi
                 set_current "$candidate"
+                local show_setup=0
+                if [[ -e "$pending/node-bootstrap" ]]; then show_setup=1; fi
                 stop_transaction
+                panel_ops_report || message '面板运维摘要暂未写入。'
+                panel_show_first_steps "$show_setup"
             else
                 recover_transaction || die '恢复有未完成步骤，保留事务记录。'
             fi
@@ -695,7 +967,7 @@ main_vps() {
             verify_backup "$target"
             restore_backup_bundle
             ;;
-        status|start|stop|restart|logs|backup|uninstall|verify-https|admin-url)
+        status|start|stop|restart|logs|backup|uninstall|verify-https|admin-url|setup-code)
             [[ -n "$previous" ]] || die '暂无源码部署记录。原节点请继续使用 vasmax 菜单。'
             set_mode "$mode"
             detect_os
@@ -723,8 +995,16 @@ main_vps() {
                 seal_backup
                 recover_transaction
                 transaction=0
+                if ((has_panel)); then panel_ops_report || message '面板运维摘要暂未写入。'; fi
             else
                 case "$operation" in
+                    status)
+                        if ((has_panel)); then
+                            panel_service status
+                            panel_ops_report || message '面板运维摘要暂未写入。'
+                        fi
+                        if ((has_node)); then node_service_action status; fi
+                        ;;
                     stop)
                         if ((has_node)); then node_service_action stop; fi
                         if ((has_panel)); then panel_service stop; fi
@@ -739,10 +1019,16 @@ main_vps() {
                     verify-https)
                         ((has_panel)) || die '当前部署没有面板。'
                         panel_verify_https
+                        panel_ops_report || message '面板运维摘要暂未写入。'
                         ;;
                     admin-url)
                         ((has_panel)) || die '当前部署没有面板。'
                         panel_admin_url
+                        ;;
+                    setup-code)
+                        ((has_panel)) || die '当前部署没有面板。'
+                        [[ -t 1 ]] || die '请在私有服务器终端读取一次性代码。'
+                        panel_setup_code
                         ;;
                     *)
                         if ((has_panel)); then panel_service "$operation"; fi

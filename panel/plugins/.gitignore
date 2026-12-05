@@ -1,8 +1,6 @@
 *
 !.gitignore
-!AlipayF2f/
-!Btcpay
-!Coinbase
-!Epay
-!Mgate
-!Telegram
+!Telegram/
+!Telegram/Plugin.php
+!Telegram/README.md
+!Telegram/config.json

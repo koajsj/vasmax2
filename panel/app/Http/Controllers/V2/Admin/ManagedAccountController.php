@@ -28,7 +28,7 @@ class ManagedAccountController extends Controller
             'force_password_change' => ['sometimes', 'boolean'],
             'plan_id' => ['nullable', 'integer', Rule::exists('v2_plan', 'id')->whereNull('archived_at')],
             'expired_at' => ['nullable', 'integer', 'min:1'],
-            'transfer_enable' => ['sometimes', 'integer', 'min:0'],
+            'transfer_enable' => ['sometimes', 'integer', 'between:0,9007199254740991'],
             'speed_limit' => ['nullable', 'integer', 'min:0', 'max:100000'],
             'upload_mbps' => ['nullable', 'integer', 'min:0', 'max:100000'],
             'download_mbps' => ['nullable', 'integer', 'min:0', 'max:100000'],
@@ -39,7 +39,7 @@ class ManagedAccountController extends Controller
 
         try {
             $user = DB::transaction(function () use ($request, $data, $users): User {
-                $user = $users->createUser($data + ['email' => null], applyTrial: false);
+                $user = $users->createUser($data + ['email' => null]);
                 $user->username = $data['username'];
                 $user->fill(array_intersect_key($data, array_flip([
                     'transfer_enable', 'expired_at', 'speed_limit', 'upload_mbps', 'download_mbps', 'device_limit', 'remarks',

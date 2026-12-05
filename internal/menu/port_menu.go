@@ -3,6 +3,7 @@ package menu
 import (
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/sirupsen/logrus"
 
@@ -63,8 +64,8 @@ func (m *PortMenu) openPort() {
 	PrintTitle("开放新端口")
 
 	portStr := ReadInput("请输入端口号 (1-65535)")
-	var port int
-	if _, err := fmt.Sscanf(portStr, "%d", &port); err != nil || port < 1 || port > 65535 {
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
 		PrintError("端口号无效")
 		return
 	}
@@ -111,12 +112,14 @@ func (m *PortMenu) openPort() {
 	})
 	if err := config.SaveConfig(config.DefaultConfigPath, m.config); err != nil {
 		m.config.ExtraPorts = oldPorts
-		_ = m.removeFirewallPortRules(port, proto)
+		if rollbackErr := m.removeFirewallPortRules(port, proto); rollbackErr != nil {
+			PrintWarning(fmt.Sprintf("防火墙规则回滚失败，请手动核对: %v", rollbackErr))
+		}
 		PrintError(fmt.Sprintf("保存配置失败: %v", err))
 		return
 	}
 
-	PrintSuccess(fmt.Sprintf("端口 %d/%s 已开放", port, proto))
+	PrintSuccess(fmt.Sprintf("已添加端口 %d/%s 的项目规则，请核对实际防火墙策略及访问", port, proto))
 }
 
 func (m *PortMenu) closePort() {
@@ -135,8 +138,8 @@ func (m *PortMenu) closePort() {
 	if input == "" || input == "0" {
 		return
 	}
-	var idx int
-	if _, err := fmt.Sscanf(input, "%d", &idx); err != nil || idx < 1 || idx > len(ports) {
+	idx, err := strconv.Atoi(input)
+	if err != nil || idx < 1 || idx > len(ports) {
 		PrintError("无效编号")
 		return
 	}
@@ -156,12 +159,14 @@ func (m *PortMenu) closePort() {
 	m.config.ExtraPorts = append(m.config.ExtraPorts[:idx-1], m.config.ExtraPorts[idx:]...)
 	if err := config.SaveConfig(config.DefaultConfigPath, m.config); err != nil {
 		m.config.ExtraPorts = oldPorts
-		_ = m.addFirewallPortRules(p.Port, p.Protocol)
+		if rollbackErr := m.addFirewallPortRules(p.Port, p.Protocol); rollbackErr != nil {
+			PrintWarning(fmt.Sprintf("防火墙规则恢复失败，请手动核对: %v", rollbackErr))
+		}
 		PrintError(fmt.Sprintf("保存配置失败: %v", err))
 		return
 	}
 
-	PrintSuccess(fmt.Sprintf("端口 %d/%s 已关闭", p.Port, p.Protocol))
+	PrintSuccess(fmt.Sprintf("已移除端口 %d/%s 的项目规则，请核对其他防火墙规则", p.Port, p.Protocol))
 }
 
 func (m *PortMenu) showFirewallStatus() {
@@ -176,7 +181,7 @@ func (m *PortMenu) showFirewallStatus() {
 
 func (m *PortMenu) addFirewallPortRules(port int, proto string) error {
 	if m.firewallMgr == nil {
-		return nil
+		return fmt.Errorf("未检测到可用防火墙，请由管理员手动配置并核对")
 	}
 	if proto != "both" {
 		return m.firewallMgr.AddPort(port, proto)
@@ -185,15 +190,14 @@ func (m *PortMenu) addFirewallPortRules(port int, proto string) error {
 		return err
 	}
 	if err := m.firewallMgr.AddPort(port, "udp"); err != nil {
-		_ = m.firewallMgr.RemovePort(port, "tcp")
-		return err
+		return errors.Join(err, m.firewallMgr.RemovePort(port, "tcp"))
 	}
 	return nil
 }
 
 func (m *PortMenu) removeFirewallPortRules(port int, proto string) error {
 	if m.firewallMgr == nil {
-		return nil
+		return fmt.Errorf("未检测到可用防火墙，请由管理员手动配置并核对")
 	}
 	if proto != "both" {
 		return m.firewallMgr.RemovePort(port, proto)

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\File;
 
 class SubscribeTemplate extends Model
 {
@@ -21,7 +22,20 @@ class SubscribeTemplate extends Model
         $cacheKey = self::$cachePrefix . $name;
 
         return Cache::store('redis')->remember($cacheKey, 3600, function () use ($name) {
-            return self::where('name', $name)->value('content');
+            $content = self::where('name', $name)->value('content');
+            if ($content !== null && trim($content) !== '') {
+                return $content;
+            }
+
+            $file = match ($name) {
+                'clash', 'clashmeta', 'stash' => 'default.clash.yaml',
+                'singbox' => 'default.sing-box.json',
+                'surge' => 'default.surge.conf',
+                'surfboard' => 'default.surfboard.conf',
+                default => null,
+            };
+
+            return $file === null ? null : File::get(resource_path('rules/' . $file));
         });
     }
 

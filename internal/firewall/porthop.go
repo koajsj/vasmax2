@@ -48,8 +48,8 @@ func (m *Manager) SetupPortHopping(cfg *PortHopConfig) error {
 
 	// Set up NAT forwarding from range to target port.
 	if err := m.backend.AddPortForward(cfg.StartPort, cfg.EndPort, cfg.TargetPort, cfg.Protocol); err != nil {
-		_ = m.backend.RemovePortRange(cfg.StartPort, cfg.EndPort, cfg.Protocol)
-		return fmt.Errorf("failed to setup port forwarding: %w", err)
+		return errors.Join(fmt.Errorf("failed to setup port forwarding: %w", err),
+			m.backend.RemovePortRange(cfg.StartPort, cfg.EndPort, cfg.Protocol))
 	}
 
 	if m.logger != nil {
@@ -61,11 +61,8 @@ func (m *Manager) SetupPortHopping(cfg *PortHopConfig) error {
 
 // RemovePortHopping removes port hopping configuration.
 func (m *Manager) RemovePortHopping(cfg *PortHopConfig) error {
-	if m == nil {
-		return nil
-	}
-	if m.backend == nil {
-		return nil
+	if m == nil || m.backend == nil {
+		return missingFirewallError()
 	}
 
 	if cfg.Protocol == "" {

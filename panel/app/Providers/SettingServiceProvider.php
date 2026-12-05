@@ -30,7 +30,7 @@ class SettingServiceProvider extends ServiceProvider
      */
     public function boot()
     {
-        if ($appUrl = admin_setting('app_url')) {
+        if (!config('app.web_domain') && ($appUrl = admin_setting('app_url'))) {
             URL::forceRootUrl($appUrl);
         }
     }

@@ -5,8 +5,11 @@ namespace Plugin\Telegram;
 use App\Models\User;
 use App\Services\Plugin\AbstractPlugin;
 use App\Services\Plugin\HookManager;
+use App\Services\SubscriptionCatalog;
 use App\Services\TelegramService;
 use App\Utils\Helper;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class Plugin extends AbstractPlugin
@@ -75,25 +78,27 @@ class Plugin extends AbstractPlugin
    */
   protected function getBoundUser(object $msg): ?User
   {
-    $user = User::where('telegram_id', $msg->chat_id)->first();
-    if (!$user) {
-      $this->sendMessage($msg, '请先绑定账号');
+    $users = User::where('telegram_id', $msg->chat_id)->limit(2)->get();
+    if ($users->count() !== 1) {
+      $this->sendMessage($msg, $users->isEmpty() ? '请先绑定账号' : '此聊天有多条历史绑定，请联系管理员核对。');
       return null;
     }
-    return $user;
+    return $users->first();
   }
 
   public function handleStartCommand(object $msg): void
   {
+    if (!$this->checkPrivateChat($msg)) {
+      return;
+    }
     $welcomeTitle = $this->getConfig('start_welcome_title', '🎉 欢迎使用 XBoard Telegram Bot！');
     $botDescription = $this->getConfig('start_bot_description', '🤖 我是您的专属助手，可以帮助您：\\n• 绑定您的 XBoard 账号\\n• 查看流量使用情况\\n• 获取最新订阅链接\\n• 管理账号绑定状态');
     $footer = $this->getConfig('start_footer', '💡 提示：所有命令都需要在私聊中使用');
 
     $welcomeText = $welcomeTitle . "\n\n" . $botDescription . "\n\n";
 
-    $user = User::where('telegram_id', $msg->chat_id)->first();
-    if ($user) {
-      $welcomeText .= "✅ 您已绑定账号：{$user->email}\n\n";
+    if (User::where('telegram_id', $msg->chat_id)->exists()) {
+      $welcomeText .= "已存在绑定。\n\n";
       $welcomeText .= $this->getConfig('start_unbind_guide', '📋 可用命令：\\n/traffic - 查看流量使用情况\\n/getlatesturl - 获取订阅链接\\n/unbind - 解绑账号');
     } else {
       $welcomeText .= $this->getConfig('start_bind_guide', '🔗 请先绑定您的 XBoard 账号：\\n1. 登录您的 XBoard 账户\\n2. 复制您的订阅链接\\n3. 发送 /bind + 订阅链接') . "\n\n";
@@ -120,11 +125,7 @@ class Plugin extends AbstractPlugin
       };
     } catch (\Exception $e) {
       Log::error('Telegram 命令处理意外错误', [
-        'command' => $msg->command ?? 'unknown',
-        'chat_id' => $msg->chat_id ?? 'unknown',
-        'error' => $e->getMessage(),
-        'file' => $e->getFile(),
-        'line' => $e->getLine()
+        'exception' => $e::class,
       ]);
 
       if (isset($msg->chat_id)) {
@@ -173,15 +174,8 @@ class Plugin extends AbstractPlugin
 
   public function handleError(array $data): void
   {
-    list($msg, $e) = $data;
-    Log::error('Telegram 消息处理错误', [
-      'chat_id' => $msg->chat_id ?? 'unknown',
-      'command' => $msg->command ?? 'unknown',
-      'message_type' => $msg->message_type ?? 'unknown',
-      'error' => $e->getMessage(),
-      'file' => $e->getFile(),
-      'line' => $e->getLine()
-    ]);
+    [, $exception] = $data;
+    Log::error('Telegram 消息处理错误', ['exception' => $exception::class]);
   }
 
   public function handleBindCommand(object $msg): void
@@ -197,40 +191,43 @@ class Plugin extends AbstractPlugin
     }
 
     $token = $this->extractTokenFromUrl($subscribeUrl);
-    if (!$token) {
+    if ($token === null || $token === "" || strlen($token) > 32) {
       $this->sendMessage($msg, '订阅地址无效');
       return;
     }
 
-    $user = User::where('token', $token)->first();
-    if (!$user) {
-      $this->sendMessage($msg, '用户不存在');
+    $binding = Cache::lock("telegram-binding:{$msg->chat_id}", 15)->get(function () use ($msg, $token): ?User {
+      return DB::transaction(function () use ($msg, $token): ?User {
+        $user = User::where('token', $token)->lockForUpdate()->first();
+        if (!$user || !hash_equals($user->token, $token) || !$user->allowsWebLogin() || $user->must_change_password
+          || $user->telegram_id !== null || User::where('telegram_id', $msg->chat_id)->exists()) {
+          return null;
+        }
+        $user->telegram_id = $msg->chat_id;
+        $user->saveOrFail();
+        return $user;
+      }, 3);
+    });
+    if (!$binding instanceof User) {
+      $this->sendMessage($msg, '无法绑定。请核对订阅地址、账号状态及已有绑定。');
       return;
     }
 
-    if ($user->telegram_id) {
-      $this->sendMessage($msg, '该账号已经绑定了Telegram账号');
-      return;
-    }
-
-    $user->telegram_id = $msg->chat_id;
-    if (!$user->save()) {
-      $this->sendMessage($msg, '设置失败');
-      return;
-    }
-
-    HookManager::call('user.telegram.bind.after', [$user]);
+    HookManager::call('user.telegram.bind.after', [$binding]);
     $this->sendMessage($msg, '绑定成功');
   }
 
   protected function extractTokenFromUrl(string $url): ?string
   {
+    if (strlen($url) > 4096) {
+      return null;
+    }
     $parsedUrl = parse_url($url);
 
     if (isset($parsedUrl['query'])) {
       parse_str($parsedUrl['query'], $query);
       if (isset($query['token'])) {
-        return $query['token'];
+        return is_string($query['token']) ? $query['token'] : null;
       }
     }
 
@@ -281,7 +278,12 @@ class Plugin extends AbstractPlugin
       return;
     }
 
-    $subscribeUrl = Helper::getSubscribeUrl($user->token);
+    $catalog = app(SubscriptionCatalog::class);
+    $subscribeUrl = $catalog->status($user) === 'active' ? $catalog->baseUrl($user) : null;
+    if ($subscribeUrl === null) {
+      $this->sendMessage($msg, '此账号当前没有可用订阅。');
+      return;
+    }
     $text = sprintf("🔗 您的订阅链接：\n\n%s", $subscribeUrl);
 
     $this->sendMessage($msg, $text);
@@ -298,8 +300,7 @@ class Plugin extends AbstractPlugin
       return;
     }
 
-    $user->telegram_id = null;
-    if (!$user->save()) {
+    if (User::whereKey($user->id)->where('telegram_id', $msg->chat_id)->update(['telegram_id' => null]) !== 1) {
       $this->sendMessage($msg, '解绑失败');
       return;
     }

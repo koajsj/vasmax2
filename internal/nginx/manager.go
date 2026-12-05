@@ -19,7 +19,7 @@ import (
 // Default paths for Nginx configuration.
 const (
 	DefaultConfDir  = "/etc/nginx/conf.d/"
-	DefaultHTMLDir  = "/usr/share/nginx/html"
+	DefaultHTMLDir  = "/usr/share/nginx/vasmax-site"
 	AllowedNginxDir = "/etc/nginx/"
 )
 

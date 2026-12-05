@@ -1,0 +1,120 @@
+# VasmaX2 网站地址与 HTTPS
+
+React 节点详情按签名节点身份展示当前流量。旧节点归属未确认时，从历史报表按原协议和 ID 查询。用户中心与客户端兼容接口共用安全订阅 URL 构造，生产地址要求 HTTPS。 [归属处置](FULL_PROJECT_REVIEW.md#历史节点归属)
+
+首次同机部署使用本文的托管 Nginx 模式时，可为选定的本机 VPN 协议复用同域名证书。网站 URL、代理端口和云安全组分别按实际配置核对。 [个人 VPN 安装](PERSONAL_VPN_SETUP.md)
+
+
+默认使用一个域名。Blade 用户中心在 `https://你的域名/`，React 管理后台在 `https://你的域名/admin/`。两个界面由同一个 Laravel 面板提供，调用所在域名上的 API。原有 `/account` 和旧管理入口仍可用。
+
+## 1. 准备域名、DNS 和 VPS
+
+1. 选择自己管理的域名或子域名。以下使用 `panel.example.com` 表示面板主域名。
+2. 在 VPS 控制台确认公网 IPv4。添加 A 记录指向该地址。若 VPS 具备可从公网访问的 IPv6，可添加指向它的 AAAA 记录。仅 IPv6 时可以没有 A 记录。启用多个入口域名时，每个域名使用同样的地址规则。
+3. 等待解析生效。托管模式把主域名的 A 和 AAAA 与本机网卡匹配，也复核各入口解析。VPS 使用 NAT 时从云控制台查询公网地址并显式输入。使用公共 CDN 代理时，托管模式会拒绝与 VPS 不一致的 DNS 结果。签发阶段可使用 DNS-only 记录，或选用外部反代并按该反代的规则配置证书。
+4. 在 VPS 云安全组和宿主机策略中允许访问 TCP 80 和 443。HTTP-01 验证和续期都使用 80。已独立运行的 UFW 可由安装向导经确认添加专用应用档案。面板内部端口默认为 `127.0.0.1:7001`。同机节点用独立协议端口。已有节点证书若使用 standalone HTTP-01，应先改用该节点支持的 DNS 验证或 webroot。 [Let's Encrypt HTTP-01](https://letsencrypt.org/docs/challenge-types/#http-01-challenge)
+
+## 2. 接入一键安装器
+
+先准备 [VPS 基础要求](../deploy/VPS.md#初次准备)、支持 HTTPS 的系统 Nginx（含 HTTP real-IP 模块）、`dig`、Python 3、OpenSSL，自动签证书时还需要 Certbot。现有 Nginx 的 `http` 配置应加载 `/etc/nginx/conf.d/*.conf`。只安装代理节点时使用 `--mode node`，不需要网站依赖。
+
+从审阅过的源码版本执行。替换示例域名。默认由安装器检测公网地址并签发证书，首次设置无需邮箱。如需为支持的 ACME 客户端注册联系人，可显式传入 `--panel-acme-email`。证书到期状态以本机检查为准。 [Let's Encrypt 证书到期通知](https://letsencrypt.org/docs/expiration-emails/)
+
+```bash
+sudo bash ./install.sh vps install --mode panel --panel-domain panel.example.com --allow-panel-migrations
+```
+
+- 同机部署改用 `--mode all`。手动指定地址时，传入与 A 和 AAAA 对应的 `--panel-ipv4`、`--panel-ipv6`。可通过 `--panel-port` 指定宿主机回环端口，容器 Web 端口为 `7001`。
+- 要为两类用户提供独立入口，可加 `--panel-admin-domain admin.example.com` 与 `--panel-user-domain app.example.com`，也可只配其中一个。管理员域名的首页跳往同域名的 `/admin/`；所有配置域名都使用各自的同源 API 和浏览器会话。主域名仍可打开两个入口。旧管理 API 路径设置变更后，需要重新加载面板进程，浏览器入口仍为 `/admin/`。
+- 要复用现有可信证书，给出 `--panel-cert-file` 和 `--panel-key-file` 的绝对路径。证书需覆盖所有入口，证书及路径应受 root 保护，私钥仅 root 可读。现有证书由原运维流程续期，更新后重载 Nginx。
+- 已经由其他 Nginx、负载均衡或受信任的 CDN 终止 TLS 时，选用 `--panel-web-mode external`。安装器仍设置域名和 Laravel 配置，并生成 `/etc/vasmax2/panel/nginx.conf.example` 供审阅。部署者在自己的代理上配置 HTTPS 和 Host，验证网站后再公开使用。
+- 首次安装可交互输入主域名、反代模式、地址和初始管理员凭证。非交互式自动化使用 [VPS 文档的参数](../deploy/VPS.md) 及 root 私有密码文件。升级沿用现有网站配置。安装中断后，先按 `recover` 提示核对事务。
+
+## 3. Nginx、Laravel 和前端路由
+
+托管模式把站点写入 `/etc/nginx/conf.d/vasmax2-panel.conf`。HTTP 签发阶段只服务 ACME challenge。安装可信证书后，常规 HTTP 页面访问跳转 HTTPS，明文写入请求在入口被拒绝。已有同域名站点或人工修改过的同名配置需要先由部署者处理。写入后会检查 Nginx 是否实际加载该文件，再启动或重载 Nginx。失败时恢复该次操作前的配置。
+
+| 浏览器请求 | 实际处理位置 |
+| --- | --- |
+| `/`、`/account` | Blade 用户中心 |
+| `/admin/` | React 管理后台及其登录页 |
+| `/admin/?section=users`、`/?section=devices` | Blade 由 Laravel 渲染指定栏目，React 从地址读取栏目，刷新保留栏目 |
+| `/build/` | Vite 输出的 JS、CSS 和前端资源 |
+| `/api/v1/…`、`/api/v2/…` | Laravel API，管理 API 继续使用 `/api/v2/{secure_path}/…` |
+| `/s/…` | 默认订阅前缀，沿用当前面板订阅路径配置 |
+
+Nginx 以 HTTP/1.1 反代到回环端口，站点上传上限 4 MiB，连接超时 5 秒，读写超时 65 秒。Compose 面板使用 Octane，Web 根为容器内 `/www/public`，对应源码的 `panel/public/`。托管 Nginx 另外从宿主机发布区直供带哈希的 Vite 静态资源。HTTP 的文件服务用于 ACME challenge。普通站点请求不使用 Monorepo 作为文件根。MySQL、Redis 只在 Compose 内部网络通信。面板 WebSocket 默认关闭，两套前端和节点 HTTPS API 可在此模式运行。
+
+节点的可选静态站点使用独立的 `/usr/share/nginx/vasmax-site`。已有节点保留旧 Nginx 配置及原有站点内容。需要使用新目录时，在维护窗口重新生成该节点的自有 Nginx 配置。
+
+托管 Nginx 核对 Host，并重建 `X-Forwarded-For`、`X-Forwarded-Proto` 和 `X-Forwarded-Port`。Laravel 只接受配置的代理来源。安装器将 Compose 两个专用网桥的宿主机 IPv4 网关设为可信地址。外部代理应在实际边缘验证 Host、替换客户端提供的转发头、关闭带凭证的 URL 日志和页面/API 缓存，并仅在可信链路上转发真实地址。 [Nginx 代理头](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)
+
+## 4. 生产变量、Cookie、CSRF 和权限
+
+VPS 安装器写入 `/etc/vasmax2/panel/panel.env`。自行维护的安装可以按以下含义配置。
+
+| 环境变量 | 生产配置 |
+| --- | --- |
+| `APP_ENV`、`APP_DEBUG` | `production`、`false` |
+| `APP_URL`、`APP_DOMAIN` | `https://panel.example.com`、`panel.example.com`。主 URL 用于生成订阅和外发链接 |
+| `APP_ADMIN_DOMAIN`、`APP_USER_DOMAIN` | 可选精确主机名，留空即可使用单域名 |
+| `TRUSTED_PROXY_CIDRS` | 实际反代地址或受控网段，Docker 回环发布场景可用精确网桥网关 |
+| `SESSION_SECURE_COOKIE`、`SESSION_SAME_SITE` | `true`、`lax`。Laravel 的会话 Cookie 配置使用 HttpOnly |
+| `SESSION_DOMAIN`、`ASSET_URL` | 保持未设置，确保 Cookie 为 host-only，静态资源跟随当前入口 |
+| `CORS_ALLOWED_ORIGINS` | 同源部署保持空值 |
+| `APP_HSTS` | 托管模式开启；自管模式在正式 HTTPS 稳定后开启 |
+
+Blade 用户中心使用 Laravel 加密会话和表单 CSRF。浏览器的会话 Cookie 保持 HttpOnly、Secure 和 SameSite=Lax。React 管理端继续通过 `Authorization` 发送 Sanctum Bearer 凭证。不同主机名分别建立浏览器会话。管理接口保持后端管理员角色、权限、登录限速及既有验证码和密保卡流程。用户需要管理员分配的账号，登录后可改密码、管理设备及复制或扫码导入订阅。
+
+缺少 `APP_ENV` 时，应用与会话均采用生产默认值。托管安装仍显式写入生产环境与 Secure Cookie。订阅操作按需通过同源请求取得凭证，并在触发按钮附近显示结果。
+
+用户能打开个人中心但订阅目录为空时，可从管理端核对该账号或设备的签名应用回执、有效配额及节点心跳。轮换凭证须等待节点确认后再获取新配置。 [订阅状态](../panel/docs/vasmax/subscription-center.md)
+
+管理员密保卡的格值属于登录凭证。面板的历史文档只描述操作，当前工作区不再包含完整卡片图片。
+
+## 5. 证书续期与状态
+
+自动签发的证书及私钥只保存在 VPS 的 `/var/lib/vasmax2-web/letsencrypt/`。专用 systemd timer 每日检查两次。续期使用同一个 HTTP-01 webroot；证书更新后检查并重载 Nginx，续期和重载失败会写入 systemd 日志，证书剩余不足 14 天时会提示。维护者应按需把失败日志接入已有告警系统。无需在镜像中携带私钥，也无需为面板证书重启代理核心。 [Certbot 续期](https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates)
+
+实际部署后可查询以下状态。
+
+```bash
+sudo systemctl list-timers vasmax2-panel-renew.timer
+sudo journalctl -u vasmax2-panel-renew.service
+sudo bash /var/lib/vasmax2/current/install.sh vps verify-https
+sudo bash /var/lib/vasmax2/current/install.sh vps verify-https --ipv6
+sudo bash /var/lib/vasmax2/current/install.sh vps admin-url
+```
+
+IPv6 验证仅在发布 AAAA 后执行。托管安装会先经本机 HTTPS 检查证书和两个入口。管理端「VPS 运维」显示宿主机最近一次采集的证书到期时间。续期后可用 `verify-https` 或 `status` 刷新。部署者仍需从 VPS 外的浏览器确认公网路由、登录、设备管理、订阅下载和页面刷新。
+
+## 6. 常见访问错误
+
+| 现象 | 排查 |
+| --- | --- |
+| 无法访问或证书签发失败 | 核对 A/AAAA、80/443 云规则、Nginx 监听、已有站点冲突及 ACME challenge 是否可达。 |
+| 421 | 请求主机名不在站点和 Laravel 的允许列表中，或协商的 TLS 版本低于要求。 |
+| 502/504 | 检查 Compose 面板状态、回环端口、代理超时和 Nginx 取源日志策略。 |
+| 503 或资源找不到 | 确认面板镜像包含 `public/build/manifest.json` 和同批次静态资源，且生产环境没有 Vite 热更新文件。 |
+| 登录失败或生成了 HTTP 链接 | 核对代理覆盖的 HTTPS 头、实际的代理网关、`APP_URL`、浏览器所在域名及访问权限。域名变化后需要在新来源登录。 |
+
+## 7. 域名更换与代理回滚
+
+1. 保存 root 私有的 `panel.env`、当前站点配置和证书状态。先让新域名解析到 VPS，准备覆盖所有新入口的可信证书。在新域名首次启用前保留旧站点和证书。
+2. 修改已有站点时，以 [同一 Nginx 模板](../deploy/nginx/panel.conf.example) 为基础，在维护窗口更新 `server_name`、严格 Host 校验表达式和证书路径。IPv6 与回环端口应跟实际值一致。如使用新证书续期流程，先配置新证书的 webroot 或 DNS 验证和 Nginx 重载，再退出旧站点的自动续期。由现有代理接管后，将 `VASMAX_WEB_MODE` 设为 `external`。重复运行安装器不会接管已有站点配置。
+3. 同步修改 `APP_URL`、`APP_DOMAIN` 及可选域名。密钥、数据库卷、Redis、密码和设备凭证应沿用原配置。检查 Nginx 配置，然后重载 Nginx。仅重新创建 Compose 面板容器，使 Laravel 读取更新后的环境文件，命令见下方。同步调整任何显式订阅 URL、邮件或 Telegram 回调地址、配置了旧地址的节点和已导入的客户端订阅。
+4. 验证两套入口、资产、登录和设备订阅。若切换失败，恢复备份的环境、站点、证书引用及对应续期设置，检查并重载 Nginx，再用同一 Compose 命令重新载入旧设置。按旧 DNS 缓存时间保留回退窗口。
+
+使用托管 Compose 的部署，在目标 VPS 上只刷新 Web、队列和调度所在的面板容器。
+
+```bash
+sudo docker --host unix:///var/run/docker.sock compose --project-name vasmax2-panel \
+  --env-file /etc/vasmax2/panel/panel.env --env-file /etc/vasmax2/panel/mysql-root.env \
+  -f /var/lib/vasmax2/current/deploy/panel.compose.yaml up -d --no-deps --force-recreate panel
+```
+
+在面板永久卸载且回环端口将另作他用时，先停用对应 Nginx 站点及专用续期 timer。保留配置和证书用于恢复。
+
+## 8. 上线安全检查
+
+从 VPS 外部分别验证 IPv4 和已启用的 IPv6。检查错误 Host 无法访问平台，伪造转发头无法改变生成地址，HTTP 无法调用登录或管理员接口。确认静态路径不能读取 `.env`、`.git`、依赖目录、私钥、备份、数据库、WAL 与日志。核对公网只有预期网站和节点端口，代理日志不含订阅路径、查询和认证头。把配置校验和浏览器验收分别记录。

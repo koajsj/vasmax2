@@ -2,99 +2,162 @@
 
 namespace App\Console\Commands;
 
-use Illuminate\Console\Command;
 use Google\Cloud\Storage\StorageClient;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Symfony\Component\Process\Process;
 
 class BackupDatabase extends Command
 {
     protected $signature = 'backup:database {upload?}';
-    protected $description = '备份数据库并上传到 Google Cloud Storage';
+    protected $description = '备份数据库，可选上传到 Google Cloud Storage';
 
-    public function handle()
+    public function handle(): int
     {
-        $isUpload = $this->argument('upload');
-        // 如果是上传到云端则判断是否存在必要配置
-        if($isUpload){
-            $requiredConfigs = ['database.connections.mysql', 'cloud_storage.google_cloud.key_file', 'cloud_storage.google_cloud.storage_bucket'];
-            foreach ($requiredConfigs as $config) {
-                if (blank(config($config))) {
-                    $this->error("❌：缺少必要配置项: $config ， 取消备份");
-                    return;
-                }
-            }
+        $database = DB::connection()->getConfig();
+        $driver = $database['driver'];
+        if (!in_array($driver, ['mysql', 'sqlite'], true)) {
+            $this->error('数据库备份仅支持 MySQL 和 SQLite。');
+            return self::FAILURE;
         }
 
-        // 数据库备份逻辑
-        try{
-            if (config('database.default') === 'mysql'){
-                $databaseBackupPath = storage_path('backup/' .  now()->format('Y-m-d_H-i-s') . '_' . config('database.connections.mysql.database') . '_database_backup.sql');
-                $this->info("1️⃣：开始备份Mysql");
-                \Spatie\DbDumper\Databases\MySql::create()
-                    ->setHost(config('database.connections.mysql.host'))
-                    ->setPort(config('database.connections.mysql.port'))
-                    ->setDbName(config('database.connections.mysql.database'))
-                    ->setUserName(config('database.connections.mysql.username'))
-                    ->setPassword(config('database.connections.mysql.password'))
-                    ->dumpToFile($databaseBackupPath);
-                $this->info("2️⃣：Mysql备份完成");
-            }elseif(config('database.default') === 'sqlite'){
-                $databaseBackupPath = storage_path('backup/' .  now()->format('Y-m-d_H-i-s') . '_sqlite'  . '_database_backup.sql');
-                $this->info("1️⃣：开始备份Sqlite");
-                \Spatie\DbDumper\Databases\Sqlite::create()
-                    ->setDbName(config('database.connections.sqlite.database'))
-                    ->dumpToFile($databaseBackupPath);
-                $this->info("2️⃣：Sqlite备份完成");
-            }else{
-                $this->error('备份失败，你的数据库不是sqlite或者mysql');
-                return;
-            }
-            $this->info('3️⃣：开始压缩备份文件');
-            // 使用 gzip 压缩备份文件
-            $compressedBackupPath = $databaseBackupPath . '.gz';
-            $gzipCommand = new Process(["gzip", "-c", $databaseBackupPath]);
-            $gzipCommand->run();
+        $upload = (bool) $this->argument('upload');
+        $keyFile = config('cloud_storage.google_cloud.key_file');
+        $bucketName = config('cloud_storage.google_cloud.storage_bucket');
+        if ($upload && (blank($keyFile) || blank($bucketName))) {
+            $this->error('缺少云端备份配置。');
+            return self::FAILURE;
+        }
 
-            // 检查压缩是否成功
-            if ($gzipCommand->isSuccessful()) {
-                // 压缩成功，你可以删除原始备份文件
-                file_put_contents($compressedBackupPath, $gzipCommand->getOutput());
-                $this->info('4️⃣：文件压缩成功');
-                unlink($databaseBackupPath);
+        $name = now()->format('Y-m-d_H-i-s') . '_' . $driver . '_' . Str::random(12) . '_database_backup.sql';
+        $directory = storage_path('backup');
+        $dump = $directory . DIRECTORY_SEPARATOR . $name;
+        $archive = $dump . '.gz';
+        $oldUmask = umask(0077);
+        $dumpComplete = false;
+
+        try {
+            File::ensureDirectoryExists($directory, 0700);
+            if ($driver === 'mysql') {
+                $this->dumpMySql($database, $dump);
             } else {
-                // 压缩失败，处理错误
-                echo $gzipCommand->getErrorOutput();
-                $this->error('😔：文件压缩失败');
-                unlink($databaseBackupPath);
-                return;
+                $this->dumpSqlite($database['database'], $dump);
             }
-            if (!$isUpload){
-                $this->info("🎉：数据库成功备份到：$compressedBackupPath");
-            }else{
-                // 传到云盘
-                $this->info("5️⃣：开始将备份上传到Google Cloud");
-                // Google Cloud Storage 配置
-                $storage = new StorageClient([
-                    'keyFilePath' => config('cloud_storage.google_cloud.key_file'),
-                ]);
-                $bucket = $storage->bucket(config('cloud_storage.google_cloud.storage_bucket'));
-                $objectName = 'backup/' . now()->format('Y-m-d_H-i-s') . '_database_backup.sql.gz';
-                // 上传文件
-                $bucket->upload(fopen($compressedBackupPath, 'r'), [
-                    'name' => $objectName,
-                ]);
-        
-                // 输出文件链接
-                Log::channel('backup')->info("🎉：数据库备份已上传到 Google Cloud Storage: $objectName");
-                $this->info("🎉：数据库备份已上传到 Google Cloud Storage: $objectName");
-                File::delete($compressedBackupPath);
+            if (!is_file($dump) || filesize($dump) === 0) {
+                throw new \RuntimeException('Database backup is empty.');
             }
-        }catch(\Exception $e){
-            Log::channel('backup')->error("😔：数据库备份失败 \n" . $e);
-            $this->error("😔：数据库备份失败\n" . $e);
-            File::delete($compressedBackupPath);
+            $dumpComplete = true;
+
+            // Let gzip stream to disk and remove the original only after successful compression.
+            (new Process(['gzip', '--', $dump]))->disableOutput()->mustRun();
+            if (!$upload) {
+                $this->info("数据库备份已保存到 {$archive}");
+                return self::SUCCESS;
+            }
+
+            $storage = new StorageClient(['keyFilePath' => $keyFile]);
+            $stream = fopen($archive, 'rb');
+            if ($stream === false) {
+                throw new \RuntimeException('Cannot read completed database backup.');
+            }
+            try {
+                $storage->bucket($bucketName)->upload($stream, ['name' => 'backup/' . basename($archive)]);
+            } finally {
+                fclose($stream);
+            }
+
+            $this->info('数据库备份已上传。');
+            if (!unlink($archive)) {
+                $this->warn("请手动清理本地副本 {$archive}");
+            }
+            return self::SUCCESS;
+        } catch (\Exception $e) {
+            Log::channel('backup')->error('Database backup failed', ['exception' => $e::class]);
+            $this->error('数据库备份未完成。');
+            if (is_file($dump)) {
+                $this->warn($dumpComplete ? "原始备份已保留于 {$dump}" : "请清理未完成的备份文件 {$dump}");
+            } elseif (is_file($archive)) {
+                $this->warn("本地备份已保留于 {$archive}");
+            }
+            return self::FAILURE;
+        } finally {
+            umask($oldUmask);
+        }
+    }
+
+    private function dumpMySql(array $database, string $dump): void
+    {
+        $credentials = tmpfile();
+        if ($credentials === false) {
+            throw new \RuntimeException('Cannot create private database client configuration.');
+        }
+
+        try {
+            $options = [
+                'user' => $database['username'],
+                'password' => $database['password'] ?? '',
+            ];
+            if (!empty($database['unix_socket'])) {
+                $options['socket'] = $database['unix_socket'];
+            } else {
+                $options['host'] = $database['host'];
+                $options['port'] = $database['port'];
+            }
+            $ssl = extension_loaded('pdo_mysql') ? ($database['options'][\PDO::MYSQL_ATTR_SSL_CA] ?? null) : null;
+            if ($ssl !== null) {
+                $options['ssl-ca'] = $ssl;
+            }
+            $settings = "[client]\n";
+            foreach ($options as $key => $value) {
+                $settings .= $key . '="' . addcslashes((string) $value, "\\\"\n\r\t") . "\"\n";
+            }
+            if (fwrite($credentials, $settings) !== strlen($settings) || !fflush($credentials)) {
+                throw new \RuntimeException('Cannot write private database client configuration.');
+            }
+
+            $credentialsPath = stream_get_meta_data($credentials)['uri'];
+            (new Process([
+                'mysqldump', "--defaults-file={$credentialsPath}", '--single-transaction', '--quick',
+                "--result-file={$dump}", '--', $database['database'],
+            ]))->disableOutput()->mustRun();
+        } finally {
+            fclose($credentials);
+        }
+    }
+
+    private function dumpSqlite(string $database, string $dump): void
+    {
+        $source = realpath($database);
+        if ($source === false || !is_file($source)) {
+            throw new \RuntimeException('SQLite file-based database is required for this command.');
+        }
+        $output = fopen($dump, 'xb');
+        if ($output === false) {
+            throw new \RuntimeException('Cannot create SQLite backup.');
+        }
+        $process = new Process(['sqlite3', '-batch', '-bail', '-readonly', $source, 'BEGIN;', '.dump']);
+        try {
+            $process->mustRun(function (string $type, string $bytes) use ($output, $process): void {
+                if ($type === Process::OUT) {
+                    if (fwrite($output, $bytes) !== strlen($bytes)) {
+                        throw new \RuntimeException('Cannot write SQLite backup.');
+                    }
+                    $process->clearOutput();
+                } else {
+                    $process->clearErrorOutput();
+                }
+            });
+            if (!fflush($output)) {
+                throw new \RuntimeException('Cannot flush SQLite backup.');
+            }
+        } finally {
+            if ($process->isRunning()) {
+                $process->stop();
+            }
+            fclose($output);
         }
     }
 }

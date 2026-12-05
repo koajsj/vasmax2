@@ -64,7 +64,7 @@ class AuthService
         return true;
     }
 
-    public static function findUserByBearerToken(string $bearerToken): ?User
+    public static function resolveWebAccessToken(string $bearerToken): ?PersonalAccessToken
     {
         $token = preg_replace('/^Bearer /i', '', $bearerToken);
         if ($token === '' || strlen($token) > 255) {
@@ -81,8 +81,17 @@ class AuthService
         }
 
         $user = $accessToken->tokenable;
-        return $user instanceof User && $user->allowsWebLogin() && !WebCredentials::requiresPasswordChange($user, $accessToken)
-            ? $user : null;
+        return $user instanceof User && $user->allowsWebLogin() ? $accessToken : null;
+    }
+
+    public static function findUserByBearerToken(string $bearerToken): ?User
+    {
+        $accessToken = self::resolveWebAccessToken($bearerToken);
+        if (!$accessToken || WebCredentials::requiresPasswordChange($accessToken->tokenable, $accessToken)) {
+            return null;
+        }
+
+        return $accessToken->tokenable;
     }
 
     public static function decryptAuthData(string $authorization): ?array

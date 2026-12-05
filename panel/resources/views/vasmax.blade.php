@@ -6,7 +6,6 @@
     <title>{{ $title }}</title>
     <script nonce="{{ $nonce }}">
         window.VASMAX_ADMIN_PATH = {{ Illuminate\Support\Js::from($adminPath) }};
-        window.VASMAX_LEGACY_ADMIN = {{ Illuminate\Support\Js::from($legacyAdmin) }};
     </script>
     @vite($entry)
 </head>

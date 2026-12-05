@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -73,9 +74,9 @@ func (m *Manager) InstallCore(ctx context.Context, coreType string) error {
 
 	switch coreType {
 	case "xray":
-		return m.installXray(ctx)
+		return m.installXray(ctx, true)
 	case "singbox":
-		return m.installSingBox(ctx)
+		return m.installSingBox(ctx, true)
 	default:
 		return fmt.Errorf("未知核心类型: %s", coreType)
 	}
@@ -95,7 +96,7 @@ func (m *Manager) UpdateCore(ctx context.Context, coreType string) error {
 		return errors.New("use install-flow-core.sh to update a patched core")
 	}
 	var binary, service string
-	var install func(context.Context) error
+	var install func(context.Context, bool) error
 	switch coreType {
 	case "xray":
 		binary, service, install = m.xray.BinaryPath, m.xray.ServiceName, m.installXray
@@ -104,8 +105,12 @@ func (m *Manager) UpdateCore(ctx context.Context, coreType string) error {
 	default:
 		return fmt.Errorf("未知核心类型: %s", coreType)
 	}
-	if _, err := managedUnit(service, binary); err != nil {
+	owned, err := managedUnit(service, binary)
+	if err != nil {
 		return err
+	}
+	if !owned {
+		return fmt.Errorf("没有可验证的 VasmaX 服务: %s", service)
 	}
 	wasRunning, err := m.ServiceRunning(coreType)
 	if err != nil {
@@ -114,23 +119,17 @@ func (m *Manager) UpdateCore(ctx context.Context, coreType string) error {
 	if err := backupFile(binary); err != nil {
 		return fmt.Errorf("备份 %s 二进制: %w", coreType, err)
 	}
-	if err := install(ctx); err != nil {
+	if err := install(ctx, false); err != nil {
 		return errors.Join(err, restoreFile(binary))
 	}
-	if err := m.restartCoreIfNeeded(coreType); err != nil {
+	if !wasRunning {
+		return nil
+	}
+	if err := m.restartAndCheck(service, coreType); err != nil {
 		if restoreErr := restoreFile(binary); restoreErr != nil {
 			return errors.Join(err, restoreErr)
 		}
-		if wasRunning {
-			running, stateErr := m.ServiceRunning(coreType)
-			if stateErr != nil {
-				return errors.Join(err, stateErr)
-			}
-			if !running {
-				return errors.Join(err, m.restartCoreIfNeeded(coreType))
-			}
-		}
-		return err
+		return errors.Join(err, m.restartAndCheck(service, coreType))
 	}
 	return nil
 }
@@ -149,20 +148,33 @@ func (m *Manager) RollbackCore(coreType string) error {
 		return errors.New("use install-flow-core.sh with a previously approved patched core")
 	}
 
+	var service, binary string
 	switch coreType {
 	case "xray":
-		if err := restoreFile(m.xray.BinaryPath); err != nil {
-			return fmt.Errorf("回滚 Xray 失败: %w", err)
-		}
-		return m.restartCoreIfNeeded("xray")
+		service, binary = m.xray.ServiceName, m.xray.BinaryPath
 	case "singbox":
-		if err := restoreFile(m.singbox.BinaryPath); err != nil {
-			return fmt.Errorf("回滚 sing-box 失败: %w", err)
-		}
-		return m.restartCoreIfNeeded("singbox")
+		service, binary = m.singbox.ServiceName, m.singbox.BinaryPath
 	default:
 		return fmt.Errorf("未知核心类型: %s", coreType)
 	}
+	owned, err := managedUnit(service, binary)
+	if err != nil {
+		return err
+	}
+	if !owned {
+		return fmt.Errorf("没有可验证的 VasmaX 服务: %s", service)
+	}
+	wasRunning, err := m.ServiceRunning(coreType)
+	if err != nil {
+		return err
+	}
+	if err := restoreFile(binary); err != nil {
+		return fmt.Errorf("回滚 %s 二进制失败: %w", coreType, err)
+	}
+	if wasRunning {
+		return m.restartAndCheck(service, coreType)
+	}
+	return nil
 }
 
 // UninstallCore 卸载指定核心（停止服务 → 删除 service → 删除二进制）
@@ -207,12 +219,12 @@ func (m *Manager) uninstallCore(serviceName, binaryPath string) error {
 	// 3. 删除 service 文件
 	servicePath := "/etc/systemd/system/" + serviceName
 	if err := os.Remove(servicePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		errs = append(errs, fmt.Errorf("remove service file: %w", err))
+		return fmt.Errorf("remove service file: %w", err)
 	}
 
 	// 4. daemon-reload
 	if err := systemctl("daemon-reload", ""); err != nil {
-		errs = append(errs, fmt.Errorf("daemon-reload: %w", err))
+		return fmt.Errorf("daemon-reload: %w", err)
 	}
 
 	// 5. 删除二进制文件
@@ -295,24 +307,6 @@ func (m *Manager) neededCores() map[string]bool {
 		}
 	}
 	return needed
-}
-
-func (m *Manager) coreNeeded(coreType string) bool {
-	return m.neededCores()[coreType]
-}
-
-func (m *Manager) restartCoreIfNeeded(coreType string) error {
-	if !m.coreNeeded(coreType) {
-		return nil
-	}
-	switch coreType {
-	case "xray":
-		return m.RestartXray()
-	case "singbox":
-		return m.RestartSingBox()
-	default:
-		return fmt.Errorf("unknown core type: %s", coreType)
-	}
 }
 
 // EnsureRuntimeBaseConfigs regenerates DNS/outbound base config files for the
@@ -820,7 +814,7 @@ func (m *Manager) GetStatus() map[string]CoreStatus {
 	return status
 }
 
-func (m *Manager) installXray(ctx context.Context) error {
+func (m *Manager) installXray(ctx context.Context, installUnit bool) error {
 	if m.config != nil && m.config.NodeHeartbeat != nil && m.config.NodeHeartbeat.FlowControl {
 		return errors.New("use install-flow-core.sh for patched Xray")
 	}
@@ -829,14 +823,21 @@ func (m *Manager) installXray(ctx context.Context) error {
 	}
 	// 下载 Xray-core zip 包到临时文件
 	zipPath := m.xray.BinaryPath + ".zip"
-	tasks := []downloader.DownloadTask{
-		{URL: m.xray.DownloadURL(), DestPath: zipPath, Name: "xray-core"},
-	}
-	if err := downloader.DownloadAll(ctx, tasks, func(name string, pct int) {
-		if m.logger != nil {
-			m.logger.WithFields(logrus.Fields{"name": name, "progress": pct}).Info("下载进度")
+	asset, err := officialReleaseAsset(ctx, "XTLS/Xray-core", func(string) string {
+		arch := runtime.GOARCH
+		switch arch {
+		case "amd64":
+			arch = "64"
+		case "arm64":
+			arch = "arm64-v8a"
 		}
-	}); err != nil {
+		return "Xray-linux-" + arch + ".zip"
+	})
+	if err != nil {
+		return err
+	}
+	asset.DestPath = zipPath
+	if err := downloader.DownloadOne(ctx, asset); err != nil {
 		return err
 	}
 	defer os.Remove(zipPath)
@@ -846,11 +847,10 @@ func (m *Manager) installXray(ctx context.Context) error {
 		return fmt.Errorf("解压 Xray 失败: %w", err)
 	}
 
-	// 设置可执行权限
-	if err := os.Chmod(m.xray.BinaryPath, 0755); err != nil {
-		return fmt.Errorf("设置 Xray 可执行权限: %w", err)
+	// A binary-only update must preserve the existing service and configuration.
+	if !installUnit {
+		return nil
 	}
-
 	// 创建配置目录
 	if err := os.MkdirAll(m.xray.ConfDir, 0755); err != nil {
 		return err
@@ -915,7 +915,7 @@ func (m *Manager) verifyFlowBinary(coreName, binary string) error {
 	}
 	manifest := filepath.Join(filepath.Dir(flowcontrol.Path(coreName)), "binary.sha256")
 	info, err := os.Lstat(manifest)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() != 65 {
 		return errors.New("patched core hash file is missing or not private")
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
@@ -985,7 +985,7 @@ WantedBy=multi-user.target
 `, unitArgument(m.xray.BinaryPath), unitArgument(m.xray.ConfDir), m.flowEnvironment("xray"))
 }
 
-func (m *Manager) installSingBox(ctx context.Context) error {
+func (m *Manager) installSingBox(ctx context.Context, installUnit bool) error {
 	if m.config != nil && m.config.NodeHeartbeat != nil && m.config.NodeHeartbeat.FlowControl {
 		return errors.New("use install-flow-core.sh for patched sing-box")
 	}
@@ -994,14 +994,14 @@ func (m *Manager) installSingBox(ctx context.Context) error {
 	}
 	// 下载 sing-box tar.gz 包到临时文件
 	tgzPath := m.singbox.BinaryPath + ".tar.gz"
-	tasks := []downloader.DownloadTask{
-		{URL: m.singbox.DownloadURL(), DestPath: tgzPath, Name: "sing-box"},
+	asset, err := officialReleaseAsset(ctx, "SagerNet/sing-box", func(tag string) string {
+		return "sing-box-" + strings.TrimPrefix(tag, "v") + "-linux-" + runtime.GOARCH + ".tar.gz"
+	})
+	if err != nil {
+		return err
 	}
-	if err := downloader.DownloadAll(ctx, tasks, func(name string, pct int) {
-		if m.logger != nil {
-			m.logger.WithFields(logrus.Fields{"name": name, "progress": pct}).Info("下载进度")
-		}
-	}); err != nil {
+	asset.DestPath = tgzPath
+	if err := downloader.DownloadOne(ctx, asset); err != nil {
 		return err
 	}
 	defer os.Remove(tgzPath)
@@ -1011,11 +1011,10 @@ func (m *Manager) installSingBox(ctx context.Context) error {
 		return fmt.Errorf("解压 sing-box 失败: %w", err)
 	}
 
-	// 设置可执行权限
-	if err := os.Chmod(m.singbox.BinaryPath, 0755); err != nil {
-		return fmt.Errorf("设置 sing-box 可执行权限: %w", err)
+	// A binary-only update must preserve the existing service and configuration.
+	if !installUnit {
+		return nil
 	}
-
 	// 创建配置目录
 	if err := os.MkdirAll(m.singbox.ConfDir, 0755); err != nil {
 		return err
@@ -1148,10 +1147,14 @@ func managedUnit(service, binary string) (bool, error) {
 		return false, fmt.Errorf("identify systemd unit %s: %w", service, err)
 	}
 	path := strings.TrimSpace(string(out))
+	expectedPath := filepath.Join("/etc/systemd/system", service)
 	if path == "" {
+		if _, err := os.Lstat(expectedPath); !errors.Is(err, os.ErrNotExist) {
+			return false, fmt.Errorf("cannot verify on-disk systemd unit %s", service)
+		}
 		return false, nil
 	}
-	if path != filepath.Join("/etc/systemd/system", service) {
+	if path != expectedPath {
 		return false, fmt.Errorf("systemd unit %s belongs to another installation", service)
 	}
 	info, err := os.Lstat(path)
@@ -1332,6 +1335,10 @@ func copyReaderAtomic(r io.Reader, destPath string) error {
 	if n == 0 || n > maxExtractedCoreSize {
 		_ = tmp.Close()
 		return errors.New("core binary is empty or exceeds the extraction size limit")
+	}
+	if err := tmp.Chmod(0755); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("设置核心文件权限: %w", err)
 	}
 	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
 		return err

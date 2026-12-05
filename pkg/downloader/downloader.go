@@ -21,6 +21,7 @@ type DownloadTask struct {
 	URL       string // 下载地址
 	DestPath  string // 目标路径
 	SHA256URL string // SHA256 校验文件 URL（可选）
+	SHA256    string // 已从发行元数据取得的摘要（可选）
 	Name      string // 显示名称
 }
 
@@ -112,16 +113,15 @@ func DownloadOne(ctx context.Context, task DownloadTask) error {
 		return errors.New("下载文件为空或超出大小限制")
 	}
 
-	// SHA256 校验
-	if task.SHA256URL != "" {
-		expectedHash, err := fetchExpectedHash(ctx, task.SHA256URL, filepath.Base(task.DestPath))
+	expectedHash := task.SHA256
+	if expectedHash == "" && task.SHA256URL != "" {
+		expectedHash, err = fetchExpectedHash(ctx, task.SHA256URL, filepath.Base(task.DestPath))
 		if err != nil {
 			return fmt.Errorf("获取 SHA256 校验值失败: %w", err)
 		}
-		actualHash := hex.EncodeToString(hasher.Sum(nil))
-		if !strings.EqualFold(actualHash, expectedHash) {
-			return errors.New("SHA256 校验失败")
-		}
+	}
+	if expectedHash != "" && !strings.EqualFold(hex.EncodeToString(hasher.Sum(nil)), expectedHash) {
+		return errors.New("SHA256 校验失败")
 	}
 	if err := tmpFile.Sync(); err != nil {
 		return fmt.Errorf("持久化下载文件失败: %w", err)

@@ -37,7 +37,7 @@ class TrafficResetService
       $performed = DB::transaction(function () use ($user, $triggerSource, $metadata): bool {
         $target = $user;
         $user = User::lockForUpdate()->findOrFail($target->id);
-        if (in_array($triggerSource, [TrafficResetLog::SOURCE_AUTO, TrafficResetLog::SOURCE_CRON], true)
+        if (in_array($triggerSource, [TrafficResetLog::SOURCE_AUTO, TrafficResetLog::SOURCE_CRON, TrafficResetLog::SOURCE_USER_ACCESS], true)
           && !$user->shouldResetTraffic()) {
           return false;
         }
@@ -94,6 +94,9 @@ class TrafficResetService
         'trigger_source' => $triggerSource,
       ]);
 
+      if ($triggerSource === TrafficResetLog::SOURCE_CRON) {
+        throw $e;
+      }
       return false;
     }
   }
@@ -158,17 +161,8 @@ class TrafficResetService
       return $currentMonthTarget;
     }
     
-    $nextMonthTarget = $from->copy()->startOfMonth()->addMonths(1)->day($resetDay)->setTime(...$resetTime);
-    
-    if ($nextMonthTarget->month !== ($from->month % 12) + 1) {
-      $nextMonth = ($from->month % 12) + 1;
-      $nextYear = $from->year + ($from->month === 12 ? 1 : 0);
-      $lastDayOfNextMonth = Carbon::create($nextYear, $nextMonth, 1)->endOfMonth()->day;
-      $targetDay = min($resetDay, $lastDayOfNextMonth);
-      $nextMonthTarget = Carbon::create($nextYear, $nextMonth, $targetDay)->setTime(...$resetTime);
-    }
-    
-    return $nextMonthTarget;
+    $nextMonth = $from->copy()->startOfMonth()->addMonth();
+    return $nextMonth->day(min($resetDay, $nextMonth->daysInMonth))->setTime(...$resetTime);
   }
 
   /**
@@ -201,16 +195,8 @@ class TrafficResetService
       return $currentYearTarget;
     }
     
-    $nextYearTarget = $from->copy()->startOfYear()->addYears(1)->month($resetMonth)->day($resetDay)->setTime(...$resetTime);
-    
-    if ($nextYearTarget->month !== $resetMonth) {
-      $nextYear = $from->year + 1;
-      $lastDayOfMonth = Carbon::create($nextYear, $resetMonth, 1)->endOfMonth()->day;
-      $targetDay = min($resetDay, $lastDayOfMonth);
-      $nextYearTarget = Carbon::create($nextYear, $resetMonth, $targetDay)->setTime(...$resetTime);
-    }
-    
-    return $nextYearTarget;
+    $nextYearMonth = $from->copy()->startOfYear()->addYear()->month($resetMonth);
+    return $nextYearMonth->day(min($resetDay, $nextYearMonth->daysInMonth))->setTime(...$resetTime);
   }
 
 
@@ -329,15 +315,11 @@ class TrafficResetService
           } catch (\Exception $e) {
             $error = [
               'user_id' => $user->id,
-              'email' => $user->email,
-              'error' => $e->getMessage(),
+              'exception' => $e::class,
               'batch' => $batchNumber,
               'timestamp' => now()->toDateTimeString(),
             ];
-            $batchErrors[] = $error;
             $errors[] = $error;
-
-            Log::error('User traffic reset failed', $error);
 
             $totalProcessedCount++;
             $lastProcessedId = $user->id;
@@ -358,8 +340,7 @@ class TrafficResetService
 
     } catch (\Exception $e) {
       Log::error('Batch traffic reset task failed with an exception', [
-        'error' => $e->getMessage(),
-        'trace' => $e->getTraceAsString(),
+        'exception' => $e::class,
         'total_processed' => $totalProcessedCount,
         'total_reset' => $totalResetCount,
         'last_processed_id' => $lastProcessedId,
@@ -367,7 +348,7 @@ class TrafficResetService
 
       $errors[] = [
         'type' => 'system_error',
-        'error' => $e->getMessage(),
+        'exception' => $e::class,
         'batch' => $batchNumber,
         'last_processed_id' => $lastProcessedId,
         'timestamp' => now()->toDateTimeString(),
@@ -423,7 +404,7 @@ class TrafficResetService
    */
   public function canReset(User $user): bool
   {
-    return $user->isActive() && $user->plan !== null;
+    return !$user->is_admin && !$user->is_staff && $user->isActive() && $user->plan !== null;
   }
 
   /**
@@ -431,10 +412,6 @@ class TrafficResetService
    */
   public function manualReset(User $user, array $metadata = []): bool
   {
-    if (!$this->canReset($user)) {
-      return false;
-    }
-
     return $this->performReset($user, TrafficResetLog::SOURCE_MANUAL, $metadata);
   }
 }

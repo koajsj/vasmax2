@@ -1,5 +1,5 @@
 diff --git a/app/dispatcher/default.go b/app/dispatcher/default.go
-index cae9735..85d38c5 100644
+index cae9735..0f68569 100644
 --- a/app/dispatcher/default.go
 +++ b/app/dispatcher/default.go
 @@ -22,6 +22,7 @@ import (
@@ -30,7 +30,17 @@ index cae9735..85d38c5 100644
  	d.ohm = om
  	d.router = router
  	d.policy = pm
-@@ -265,6 +272,11 @@ func (d *DefaultDispatcher) shouldOverride(ctx context.Context, result SniffResu
+@@ -139,6 +146,9 @@ func (*DefaultDispatcher) Close() error { return nil }
+ 
+ func (d *DefaultDispatcher) getLink(ctx context.Context) (*transport.Link, *transport.Link) {
+ 	opt := pipe.OptionsFromContext(ctx)
++	if d.UsesManagedFlow(ctx) && policy.BufferPolicyFromContext(ctx).PerConnection < 0 {
++		opt = append(opt, pipe.WithSizeLimit(flowcore.MaxWriteBytes))
++	}
+ 	uplinkReader, uplinkWriter := pipe.New(opt...)
+ 	downlinkReader, downlinkWriter := pipe.New(opt...)
+ 
+@@ -265,6 +275,11 @@ func (d *DefaultDispatcher) shouldOverride(ctx context.Context, result SniffResu
  
  // Dispatch implements routing.Dispatcher.
  func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destination) (*transport.Link, error) {
@@ -42,7 +52,7 @@ index cae9735..85d38c5 100644
  	if !destination.IsValid() {
  		panic("Dispatcher: Invalid destination.")
  	}
-@@ -284,10 +296,19 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
+@@ -284,10 +299,19 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
  
  	sniffingRequest := content.SniffingRequest
  	inbound, outbound := d.getLink(ctx)
@@ -63,7 +73,7 @@ index cae9735..85d38c5 100644
  			cReader := &cachedReader{
  				reader: outbound.Reader.(*pipe.Reader),
  			}
-@@ -317,7 +338,7 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
+@@ -317,7 +341,7 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
  			d.routedDispatch(ctx, outbound, destination)
  		}()
  	}
@@ -72,7 +82,7 @@ index cae9735..85d38c5 100644
  }
  
  // DispatchLink implements routing.Dispatcher.
-@@ -325,6 +346,9 @@ func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.De
+@@ -325,6 +349,9 @@ func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.De
  	if !destination.IsValid() {
  		return errors.New("Dispatcher: Invalid destination.")
  	}
@@ -82,6 +92,21 @@ index cae9735..85d38c5 100644
  	outbounds := session.OutboundsFromContext(ctx)
  	if len(outbounds) == 0 {
  		outbounds = []*session.Outbound{{}}
+@@ -504,5 +531,14 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.
+ 		log.Record(accessMessage)
+ 	}
+ 
++	if uplink, _ := ctx.Value(managedUplinkKey{}).(*managedUplink); uplink != nil && uplink.link == link {
++		if endpoint, ok := handler.(interface{ CanMeterUpload(net.Network) bool }); ok && endpoint.CanMeterUpload(destination.Network) {
++			ctx = session.ContextWithEndpointUpload(ctx, uplink.flow)
++		} else {
++			// The selected outbound doesn't expose endpoint byte counts. Meter
++			// the payload removed from the pipe, after any sniffing.
++			link.Reader = &managedUplinkReader{TimeoutReader: link.Reader.(buf.TimeoutReader), uplink: uplink}
++		}
++	}
+ 	handler.Dispatch(ctx, link)
+ }
 diff --git a/common/mux/client.go b/common/mux/client.go
 index ab729ef..033fa27 100644
 --- a/common/mux/client.go
@@ -101,7 +126,7 @@ index ab729ef..033fa27 100644
  		}
  	}
 diff --git a/common/mux/server.go b/common/mux/server.go
-index 8dd48a1..252532c 100644
+index 8dd48a1..d720a41 100644
 --- a/common/mux/server.go
 +++ b/common/mux/server.go
 @@ -2,6 +2,7 @@ package mux
@@ -168,9 +193,8 @@ index 8dd48a1..252532c 100644
 -		x := XUDPManager.Map[meta.GlobalID]
 +		x := XUDPManager.Map[key]
  		if x == nil {
--			x = &XUDP{GlobalID: meta.GlobalID}
+ 			x = &XUDP{GlobalID: meta.GlobalID}
 -			XUDPManager.Map[meta.GlobalID] = x
-+			x = &XUDP{}
 +			XUDPManager.Map[key] = x
  			XUDPManager.Unlock()
  		} else {
@@ -288,7 +312,7 @@ index 8dd48a1..252532c 100644
  		return errors.New("failed to dispatch request.").Base(err)
  	}
 diff --git a/common/mux/session.go b/common/mux/session.go
-index 53bc535..5aaed96 100644
+index 53bc535..fef14a0 100644
 --- a/common/mux/session.go
 +++ b/common/mux/session.go
 @@ -78,6 +78,10 @@ func (m *SessionManager) Add(s *Session) bool {
@@ -302,7 +326,7 @@ index 53bc535..5aaed96 100644
  	if m.closed {
  		return false
  	}
-@@ -217,11 +221,16 @@ const (
+@@ -217,6 +221,12 @@ const (
  	Expiring     = 2
  )
  
@@ -313,17 +337,9 @@ index 53bc535..5aaed96 100644
 +}
 +
  type XUDP struct {
--	GlobalID [8]byte
--	Status   uint64
--	Expire   time.Time
--	Mux      *Session
-+	Status uint64
-+	Expire time.Time
-+	Mux    *Session
- }
- 
- func (x *XUDP) Interrupt() {
-@@ -231,11 +240,11 @@ func (x *XUDP) Interrupt() {
+ 	GlobalID [8]byte
+ 	Status   uint64
+@@ -231,11 +241,11 @@ func (x *XUDP) Interrupt() {
  
  var XUDPManager struct {
  	sync.Mutex
@@ -337,7 +353,7 @@ index 53bc535..5aaed96 100644
  	go func() {
  		for {
  			time.Sleep(time.Minute)
-@@ -245,7 +254,7 @@ func init() {
+@@ -245,7 +255,7 @@ func init() {
  				if x.Status == Expiring && now.After(x.Expire) {
  					x.Interrupt()
  					delete(XUDPManager.Map, id)
@@ -347,7 +363,7 @@ index 53bc535..5aaed96 100644
  			}
  			XUDPManager.Unlock()
 diff --git a/proxy/proxy.go b/proxy/proxy.go
-index 6008437..3e7903b 100644
+index 6008437..3931346 100644
 --- a/proxy/proxy.go
 +++ b/proxy/proxy.go
 @@ -737,7 +737,7 @@ func CopyRawConnIfExist(ctx context.Context, readerConn net.Conn, writerConn net
@@ -359,15 +375,60 @@ index 6008437..3e7903b 100644
  		return readV(ctx, reader, writer, timer, readCounter)
  	}
  	tc, ok := writerConn.(*net.TCPConn)
+@@ -817,6 +817,20 @@ func readV(ctx context.Context, reader buf.Reader, writer buf.Writer, timer sign
+ 	return nil
+ }
+ 
++// SupportsNativePayloadWrites identifies TCP transports whose Write returns
++// the accepted application bytes without an additional Xray framing buffer.
++func SupportsNativePayloadWrites(conn stat.Connection) bool {
++	raw := stat.TryUnwrapStatsConn(conn)
++	switch sec := raw.(type) {
++	case *tls.Conn:
++		raw = sec.NetConn()
++	case *reality.Conn:
++		raw = sec.NetConn()
++	}
++	_, ok := raw.(*net.TCPConn)
++	return ok
++}
++
+ func IsRAWTransportWithoutSecurity(conn stat.Connection) bool {
+ 	iConn := stat.TryUnwrapStatsConn(conn)
+ 	iConn = finalmask.UnwrapTcpMask(iConn)
 diff --git a/proxy/vless/inbound/inbound.go b/proxy/vless/inbound/inbound.go
-index 5692874..59ba2b1 100644
+index 5692874..57e16dd 100644
 --- a/proxy/vless/inbound/inbound.go
 +++ b/proxy/vless/inbound/inbound.go
-@@ -614,6 +614,9 @@ func (h *Handler) Process(ctx context.Context, network net.Network, connection s
- 	bufferWriter.SetFlushNext()
+@@ -606,14 +606,28 @@ func (h *Handler) Process(ctx context.Context, network net.Network, connection s
+ 		clientReader = proxy.NewVisionReader(clientReader, trafficState, true, ctx, connection, input, rawInput, nil)
+ 	}
+ 
+-	bufferWriter := buf.NewBufferedWriter(buf.NewWriter(connection))
+-	if err := encoding.EncodeResponseHeader(bufferWriter, request, responseAddons); err != nil {
+-		return errors.New("failed to encode response header").Base(err)
++	clientWriter := buf.NewWriter(connection)
++	managed, hasManaged := dispatch.(interface{ UsesManagedFlow(context.Context) bool })
++	managedFlow := hasManaged && managed.UsesManagedFlow(ctx)
++	if managedFlow && request.Command == protocol.RequestCommandTCP && requestAddons.Flow == "" && proxy.SupportsNativePayloadWrites(connection) {
++		var header bytes.Buffer
++		if err := encoding.EncodeResponseHeader(&header, request, responseAddons); err != nil {
++			return errors.New("failed to encode response header").Base(err)
++		}
++		ctx = session.ContextWithEndpointDownload(ctx, session.EndpointDownload{Writer: connection, Header: header.Bytes()})
++	} else {
++		bufferWriter := buf.NewBufferedWriter(clientWriter)
++		if err := encoding.EncodeResponseHeader(bufferWriter, request, responseAddons); err != nil {
++			return errors.New("failed to encode response header").Base(err)
++		}
++		clientWriter = encoding.EncodeBodyAddons(bufferWriter, request, requestAddons, trafficState, false, ctx, connection, nil)
++		bufferWriter.SetFlushNext()
+ 	}
+-	clientWriter := encoding.EncodeBodyAddons(bufferWriter, request, requestAddons, trafficState, false, ctx, connection, nil)
+-	bufferWriter.SetFlushNext()
  
  	if request.Command == protocol.RequestCommandRvs {
-+		if d, ok := dispatch.(interface{ UsesManagedFlow(context.Context) bool }); ok && d.UsesManagedFlow(ctx) {
++		if managedFlow {
 +			return errors.New("VLESS reverse is unavailable with VasmaX flow control")
 +		}
  		r, err := h.GetReverse(account)
@@ -404,16 +465,17 @@ index 963ce66..3b16878 100644
  	}
 diff --git a/app/dispatcher/vasmax_flow.go b/app/dispatcher/vasmax_flow.go
 new file mode 100644
-index 0000000..cae57e7
+index 0000000..27e71a2
 --- /dev/null
 +++ b/app/dispatcher/vasmax_flow.go
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,340 @@
 +package dispatcher
 +
 +import (
 +	"context"
 +	"fmt"
 +	"sync"
++	"time"
 +
 +	"github.com/xtls/xray-core/common"
 +	"github.com/xtls/xray-core/common/buf"
@@ -516,15 +578,22 @@ index 0000000..cae57e7
 +		return nil, nil, ctx, fmt.Errorf("%w: %w", session.ErrManagedFlowAdmission, err)
 +	}
 +
-+	inbound.Writer = &managedPipeWriter{
-+		Writer: inbound.Writer, flow: flow, upload: true,
-+		udp: network == "udp", variableUDP: variableUDP, abort: abort,
++	downlinkPipe := outbound.Writer
++	if endpoint, ok := session.EndpointDownloadFromContext(ctx); ok && clientConn != nil {
++		direct := &managedDownlinkWriter{
++			pipe: downlinkPipe, flow: flow, endpoint: endpoint, abort: abort,
++		}
++		if tracked, ok := downlinkPipe.(*SizeStatWriter); ok {
++			direct.counter = tracked.Counter
++		}
++		outbound.Writer = direct
++	} else {
++		outbound.Writer = &managedPipeWriter{
++			Writer: downlinkPipe, flow: flow,
++			udp: network == "udp", abort: abort,
++		}
 +	}
-+	downlinkWriter := &managedPipeWriter{
-+		Writer: outbound.Writer, flow: flow,
-+		udp: network == "udp", abort: abort,
-+	}
-+	outbound.Writer = downlinkWriter
++	downlinkWriter := outbound.Writer
 +	stopAbort := context.AfterFunc(flow.Context(), abort)
 +	completed := make(chan struct{})
 +	finish := func() {
@@ -536,12 +605,15 @@ index 0000000..cae57e7
 +		cancelDispatch()
 +		close(completed)
 +	}
-+	return completed, finish, session.ContextWithManagedFlow(flow.Context()), nil
++	ctx = session.ContextWithManagedFlow(flow.Context())
++	ctx = context.WithValue(ctx, managedUplinkKey{}, &managedUplink{
++		link: outbound, flow: flow, udp: network == "udp", variableUDP: variableUDP,
++	})
++	return completed, finish, ctx, nil
 +}
 +
 +// Xray's synchronous inbounds normally pass their codec link directly to the
-+// outbound. Use normal Xray pipes here so accepted payload lengths are known
-+// for both directions before the codec or outbound performs its own writes.
++// outbound. Pipes keep sniffing and cancellation separate from codec writes.
 +func (d *DefaultDispatcher) dispatchManagedLink(ctx context.Context, destination net.Destination, client *transport.Link) error {
 +	ctx, cancel := context.WithCancel(ctx)
 +	defer cancel()
@@ -587,6 +659,65 @@ index 0000000..cae57e7
 +		}
 +	}
 +	return nil
++}
++
++// Bind the uplink to its exact dispatcher link, even if an outbound starts
++// another dispatch with the inherited context.
++type managedUplinkKey struct{}
++
++type managedUplink struct {
++	link        *transport.Link
++	flow        *flowcore.Flow
++	udp         bool
++	variableUDP bool
++}
++
++// A managed link always has a pipe reader or its sniffing wrapper.
++// As with the sniffing reader, there is one consumer.
++type managedUplinkReader struct {
++	buf.TimeoutReader
++	uplink     *managedUplink
++	pendingErr error
++}
++
++func (r *managedUplinkReader) ReadMultiBuffer() (buf.MultiBuffer, error) {
++	if r.pendingErr != nil {
++		return nil, r.pendingErr
++	}
++	return r.meter(r.TimeoutReader.ReadMultiBuffer())
++}
++
++func (r *managedUplinkReader) ReadMultiBufferTimeout(timeout time.Duration) (buf.MultiBuffer, error) {
++	if r.pendingErr != nil {
++		return nil, r.pendingErr
++	}
++	return r.meter(r.TimeoutReader.ReadMultiBufferTimeout(timeout))
++}
++
++func (r *managedUplinkReader) Interrupt() { common.Interrupt(r.TimeoutReader) }
++
++func (r *managedUplinkReader) meter(batch buf.MultiBuffer, readErr error) (buf.MultiBuffer, error) {
++	if len(batch) == 0 {
++		return batch, readErr
++	}
++	var accepted buf.MultiBufferContainer
++	writer := managedPipeWriter{
++		Writer: &accepted, flow: r.uplink.flow, upload: true,
++		udp: r.uplink.udp, variableUDP: r.uplink.variableUDP,
++	}
++	if err := writer.WriteMultiBuffer(batch); err != nil {
++		readErr = err
++	}
++	if err := r.uplink.flow.Context().Err(); err != nil {
++		accepted.Close()
++		return nil, err
++	}
++	if !accepted.MultiBuffer.IsEmpty() && readErr != nil {
++		// Some outbound readers discard a batch returned with an error.
++		r.pendingErr = readErr
++		readErr = nil
++	}
++	return accepted.MultiBuffer, readErr
 +}
 +
 +type managedPipeWriter struct {
@@ -638,7 +769,7 @@ index 0000000..cae57e7
 +			})
 +		}
 +		if err != nil {
-+			if w.flow.Context().Err() == nil {
++			if w.abort != nil && w.flow.Context().Err() == nil {
 +				w.abort()
 +			}
 +			return err
@@ -680,18 +811,23 @@ index 0000000..cae57e7
 +func (w *managedPipeWriter) Interrupt()   { common.Interrupt(w.Writer) }
 diff --git a/common/session/vasmax_flow.go b/common/session/vasmax_flow.go
 new file mode 100644
-index 0000000..74d8fc5
+index 0000000..dee0f6e
 --- /dev/null
 +++ b/common/session/vasmax_flow.go
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,70 @@
 +package session
 +
 +import (
 +	"context"
 +	"errors"
++	"io"
++
++	"vasmax/flowcore"
 +)
 +
 +type managedFlowKey struct{}
++type endpointUploadKey struct{}
++type endpointDownloadKey struct{}
 +type variableUDPTargetKey struct{}
 +type muxStreamKey struct{}
 +
@@ -705,6 +841,31 @@ index 0000000..74d8fc5
 +func ManagedFlowFromContext(ctx context.Context) bool {
 +	managed, _ := ctx.Value(managedFlowKey{}).(bool)
 +	return managed
++}
++
++func ContextWithEndpointUpload(ctx context.Context, flow *flowcore.Flow) context.Context {
++	return context.WithValue(ctx, endpointUploadKey{}, flow)
++}
++
++func EndpointUpload(ctx context.Context) *flowcore.Flow {
++	flow, _ := ctx.Value(endpointUploadKey{}).(*flowcore.Flow)
++	return flow
++}
++
++// EndpointDownload is an authenticated, unframed TCP response interface.
++type EndpointDownload struct {
++	Writer   io.Writer
++	Header   []byte
++	Activity func()
++}
++
++func ContextWithEndpointDownload(ctx context.Context, endpoint EndpointDownload) context.Context {
++	return context.WithValue(ctx, endpointDownloadKey{}, endpoint)
++}
++
++func EndpointDownloadFromContext(ctx context.Context) (EndpointDownload, bool) {
++	endpoint, ok := ctx.Value(endpointDownloadKey{}).(EndpointDownload)
++	return endpoint, ok
 +}
 +
 +func ContextWithMuxStream(ctx context.Context) context.Context {
@@ -724,3 +885,384 @@ index 0000000..74d8fc5
 +	variable, _ := ctx.Value(variableUDPTargetKey{}).(bool)
 +	return variable
 +}
+diff --git a/app/proxyman/outbound/handler.go b/app/proxyman/outbound/handler.go
+index 4c3b16a..7b808bb 100644
+--- a/app/proxyman/outbound/handler.go
++++ b/app/proxyman/outbound/handler.go
+@@ -25,6 +25,7 @@ import (
+ 	"github.com/xtls/xray-core/transport"
+ 	"github.com/xtls/xray-core/transport/internet"
+ 	"github.com/xtls/xray-core/transport/internet/stat"
++	"github.com/xtls/xray-core/transport/internet/tcp"
+ 	"google.golang.org/protobuf/proto"
+ )
+ 
+@@ -174,6 +175,28 @@ func (h *Handler) Tag() string {
+ 	return h.tag
+ }
+ 
++// CanMeterUpload requires a direct, unencoded target socket. A custom
++// sender can delegate or encode writes before they reach the target socket.
++func (h *Handler) CanMeterUpload(network net.Network) bool {
++	p, ok := h.proxy.(interface{ CanMeterUpload(net.Network) bool })
++	if !ok || !p.CanMeterUpload(network) || (h.mux != nil && h.mux.Enabled) ||
++		(network == net.Network_UDP && h.xudp != nil && h.xudp.Enabled) {
++		return false
++	}
++	s := h.streamSettings
++	if s == nil {
++		return true
++	}
++	if s.FinalMask != nil || (s.SocketSettings != nil && s.SocketSettings.DialerProxy != "") {
++		return false
++	}
++	if network == net.Network_UDP {
++		return true
++	}
++	tcpSettings, ok := s.ProtocolSettings.(*tcp.Config)
++	return s.ProtocolName == "tcp" && s.SecurityType == "" && ok && tcpSettings.HeaderSettings == nil
++}
++
+ // Dispatch implements proxy.Outbound.Dispatch.
+ func (h *Handler) Dispatch(ctx context.Context, link *transport.Link) {
+ 	outbounds := session.OutboundsFromContext(ctx)
+diff --git a/proxy/freedom/freedom.go b/proxy/freedom/freedom.go
+index 6215647..9f5ce88 100644
+--- a/proxy/freedom/freedom.go
++++ b/proxy/freedom/freedom.go
+@@ -267,6 +267,11 @@ func (h *Handler) blackhole(ctx context.Context, input buf.Reader, output buf.Wr
+ 	return nil
+ }
+ 
++func (h *Handler) CanMeterUpload(network net.Network) bool {
++	return !h.usesDialerProxy && ((network == net.Network_TCP && h.config.Fragment == nil) ||
++		(network == net.Network_UDP && len(h.config.Noises) == 0))
++}
++
+ func isValidAddress(addr *net.IPOrDomain) bool {
+ 	if addr == nil {
+ 		return false
+@@ -406,6 +411,8 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
+ 	}
+ 
+ 	plcy := h.policy()
++	endpointUpload := session.EndpointUpload(ctx)
++	variableUDPTarget := session.VariableUDPTargetFromContext(ctx)
+ 	ctx, cancel := context.WithCancel(ctx)
+ 	timer := signal.CancelAfterInactivity(ctx, func() {
+ 		cancel()
+@@ -419,7 +426,9 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
+ 
+ 		var writer buf.Writer
+ 		if destination.Network == net.Network_TCP {
+-			if h.config.Fragment != nil {
++			if endpointUpload != nil {
++				writer = &buf.SequentialWriter{Writer: &managedTCPWriter{ctx: ctx, writer: conn, flow: endpointUpload}}
++			} else if h.config.Fragment != nil {
+ 				errors.LogDebug(ctx, "FRAGMENT", h.config.Fragment.PacketsFrom, h.config.Fragment.PacketsTo, h.config.Fragment.LengthMin, h.config.Fragment.LengthMax,
+ 					h.config.Fragment.IntervalMin, h.config.Fragment.IntervalMax, h.config.Fragment.MaxSplitMin, h.config.Fragment.MaxSplitMax)
+ 				writer = buf.NewWriter(&FragmentWriter{
+@@ -431,7 +440,14 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
+ 			}
+ 		} else {
+ 			writer = NewPacketWriter(conn, h, defaultRule, UDPOverride, destination, outGateway)
+-			if h.config.Noises != nil {
++			if endpointUpload != nil {
++				counter := &managedUDPWriter{ctx: ctx, flow: endpointUpload, target: origTargetAddr, variable: variableUDPTarget, writer: conn}
++				if packetWriter, ok := writer.(*PacketWriter); ok {
++					packetWriter.meter = counter
++				} else {
++					writer = &buf.SequentialWriter{Writer: counter}
++				}
++			} else if h.config.Noises != nil {
+ 				errors.LogDebug(ctx, "NOISE", h.config.Noises)
+ 				writer = &NoisePacketWriter{
+ 					Writer:      writer,
+@@ -602,6 +618,7 @@ type PacketWriter struct {
+ 	// So, cache and keep the resolve result
+ 	ResolvedUDPAddr *utils.TypedSyncMap[string, net.Address]
+ 	OutGateway      net.Address
++	meter           *managedUDPWriter
+ }
+ 
+ func (w *PacketWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
+@@ -614,6 +631,7 @@ func (w *PacketWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
+ 		var n int
+ 		var err error
+ 		if b.UDP != nil {
++			target := b.UDP.Address
+ 			if w.UDPOverride.Address != nil {
+ 				b.UDP.Address = w.UDPOverride.Address
+ 			}
+@@ -661,7 +679,17 @@ func (w *PacketWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
+ 				b.Release()
+ 				continue
+ 			}
+-			n, err = w.PacketConnWrapper.WriteTo(b.Bytes(), destAddr)
++			if w.meter != nil {
++				n, err = w.meter.send(target, int(b.Len()), func() (int, error) {
++					return w.PacketConnWrapper.WriteTo(b.Bytes(), destAddr)
++				})
++			} else {
++				n, err = w.PacketConnWrapper.WriteTo(b.Bytes(), destAddr)
++			}
++		} else if w.meter != nil {
++			n, err = w.meter.send(nil, int(b.Len()), func() (int, error) {
++				return w.PacketConnWrapper.Write(b.Bytes())
++			})
+ 		} else {
+ 			n, err = w.PacketConnWrapper.Write(b.Bytes())
+ 		}
+diff --git a/proxy/freedom/vasmax_flow.go b/proxy/freedom/vasmax_flow.go
+new file mode 100644
+index 0000000..8cffafd
+--- /dev/null
++++ b/proxy/freedom/vasmax_flow.go
+@@ -0,0 +1,69 @@
++package freedom
++
++import (
++	"context"
++	"io"
++
++	"github.com/xtls/xray-core/common/net"
++	"vasmax/flowcore"
++)
++
++// managedTCPWriter limits and reserves payload just before writing to the
++// direct TCP connection. The final count is the local Write result.
++type managedTCPWriter struct {
++	ctx    context.Context
++	writer io.Writer
++	flow   *flowcore.Flow
++}
++
++func (w *managedTCPWriter) Write(payload []byte) (int, error) {
++	var written int
++	for written < len(payload) {
++		requested := min(len(payload)-written, flowcore.MaxWriteBytes)
++		n, err := w.flow.TransferEndpointStream(w.ctx, true, requested, func(allowed int) (int, error) {
++			n, err := w.writer.Write(payload[written : written+allowed])
++			if n < allowed && err == nil {
++				err = io.ErrShortWrite
++			}
++			return n, err
++		})
++		written += n
++		if err != nil {
++			return written, err
++		}
++	}
++	return written, nil
++}
++
++type managedUDPWriter struct {
++	ctx      context.Context
++	flow     *flowcore.Flow
++	target   net.Address
++	variable bool
++	writer   io.Writer
++}
++
++func (w *managedUDPWriter) Write(payload []byte) (int, error) {
++	return w.send(nil, len(payload), func() (int, error) { return w.writer.Write(payload) })
++}
++
++func (w *managedUDPWriter) send(target net.Address, size int, write func() (int, error)) (int, error) {
++	if !w.variable {
++		target = w.target
++	}
++	var domain, ip string
++	if target != nil {
++		if target.Family().IsDomain() {
++			domain = target.Domain()
++		} else if target.Family().IsIP() {
++			ip = target.IP().String()
++		}
++	}
++	return w.flow.TransferEndpointDatagram(w.ctx, size, domain, ip, func() (int, error) {
++		n, err := write()
++		if n < size && err == nil {
++			err = io.ErrShortWrite
++		}
++		return n, err
++	})
++}
+diff --git a/proxy/trojan/server.go b/proxy/trojan/server.go
+index 8fd19be..51a7bd8 100644
+--- a/proxy/trojan/server.go
++++ b/proxy/trojan/server.go
+@@ -21,6 +21,7 @@ import (
+ 	"github.com/xtls/xray-core/core"
+ 	"github.com/xtls/xray-core/features/policy"
+ 	"github.com/xtls/xray-core/features/routing"
++	"github.com/xtls/xray-core/proxy"
+ 	"github.com/xtls/xray-core/transport/internet/reality"
+ 	"github.com/xtls/xray-core/transport/internet/stat"
+ 	"github.com/xtls/xray-core/transport/internet/tls"
+@@ -241,7 +242,7 @@ func (s *Server) Process(ctx context.Context, network net.Network, conn stat.Con
+ 	})
+ 
+ 	errors.LogInfo(ctx, "received request for ", destination)
+-	return s.handleConnection(ctx, sessionPolicy, destination, clientReader, buf.NewWriter(conn), dispatcher)
++	return s.handleConnection(ctx, sessionPolicy, destination, clientReader, conn, dispatcher)
+ }
+ 
+ func (s *Server) handleUDPPayload(ctx context.Context, sessionPolicy policy.Session, clientReader *PacketReader, clientWriter *PacketWriter, dispatcher routing.Dispatcher) error {
+@@ -323,12 +324,16 @@ func (s *Server) handleUDPPayload(ctx context.Context, sessionPolicy policy.Sess
+ func (s *Server) handleConnection(ctx context.Context, sessionPolicy policy.Session,
+ 	destination net.Destination,
+ 	clientReader buf.Reader,
+-	clientWriter buf.Writer, dispatcher routing.Dispatcher,
++	conn stat.Connection, dispatcher routing.Dispatcher,
+ ) error {
+ 	ctx, cancel := context.WithCancel(ctx)
++	defer cancel()
+ 	timer := signal.CancelAfterInactivity(ctx, cancel, sessionPolicy.Timeouts.ConnectionIdle)
+ 	ctx = policy.ContextWithBufferPolicy(ctx, sessionPolicy.Buffer)
+ 
++	if proxy.SupportsNativePayloadWrites(conn) {
++		ctx = session.ContextWithEndpointDownload(ctx, session.EndpointDownload{Writer: conn, Activity: timer.Update})
++	}
+ 	link, err := dispatcher.Dispatch(ctx, destination)
+ 	if err != nil {
+ 		return errors.New("failed to dispatch request to ", destination).Base(err)
+@@ -345,7 +350,7 @@ func (s *Server) handleConnection(ctx context.Context, sessionPolicy policy.Sess
+ 	responseDone := func() error {
+ 		defer timer.SetTimeout(sessionPolicy.Timeouts.UplinkOnly)
+ 
+-		if err := buf.Copy(link.Reader, clientWriter, buf.UpdateActivity(timer)); err != nil {
++		if err := buf.Copy(link.Reader, buf.NewWriter(conn), buf.UpdateActivity(timer)); err != nil {
+ 			return errors.New("failed to write response").Base(err)
+ 		}
+ 		return nil
+diff --git a/app/dispatcher/vasmax_downlink.go b/app/dispatcher/vasmax_downlink.go
+new file mode 100644
+index 0000000..98bd1b7
+--- /dev/null
++++ b/app/dispatcher/vasmax_downlink.go
+@@ -0,0 +1,108 @@
++package dispatcher
++
++import (
++	"io"
++	"sync"
++
++	"github.com/xtls/xray-core/common"
++	"github.com/xtls/xray-core/common/buf"
++	"github.com/xtls/xray-core/common/session"
++	"github.com/xtls/xray-core/features/stats"
++	"vasmax/flowcore"
++)
++
++// managedDownlinkWriter sends payload synchronously. The unused data pipe
++// remains the EOF or error signal for the owning inbound.
++type managedDownlinkWriter struct {
++	mu       sync.Mutex
++	pipe     buf.Writer
++	flow     *flowcore.Flow
++	endpoint session.EndpointDownload
++	counter  stats.Counter
++	abort    func()
++	closed   bool
++}
++
++func (w *managedDownlinkWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	if w.closed {
++		buf.ReleaseMulti(mb)
++		return io.ErrClosedPipe
++	}
++	writer := buf.SequentialWriter{Writer: w}
++	if err := writer.WriteMultiBuffer(mb); err != nil {
++		w.Interrupt()
++		return err
++	}
++	return nil
++}
++
++// Write is called only by SequentialWriter while mu is held.
++func (w *managedDownlinkWriter) Write(payload []byte) (int, error) {
++	var total int
++	for len(payload) > 0 {
++		requested := min(len(payload), flowcore.MaxWriteBytes)
++		n, err := w.flow.TransferEndpointStream(w.flow.Context(), false, requested, func(allowed int) (int, error) {
++			return w.writePayload(payload[:allowed])
++		})
++		total += n
++		if err != nil {
++			return total, err
++		}
++		payload = payload[n:]
++	}
++	return total, nil
++}
++
++func (w *managedDownlinkWriter) writePayload(payload []byte) (int, error) {
++	headerSize := len(w.endpoint.Header)
++	frame := payload
++	if headerSize > 0 {
++		frame = make([]byte, headerSize+len(payload))
++		copy(frame, w.endpoint.Header)
++		copy(frame[headerSize:], payload)
++		w.endpoint.Header = nil
++	}
++	n, err := w.endpoint.Writer.Write(frame)
++	if err == nil && n != len(frame) {
++		err = io.ErrShortWrite
++	}
++	accepted := max(0, n-headerSize)
++	if accepted > 0 {
++		if w.counter != nil {
++			w.counter.Add(int64(accepted))
++		}
++		if w.endpoint.Activity != nil {
++			w.endpoint.Activity()
++		}
++	}
++	return accepted, err
++}
++
++func (w *managedDownlinkWriter) Close() error {
++	// An outbound can return early on cancellation while its response task
++	// still blocks in Write. Interrupt the socket before waiting for settlement.
++	if !w.mu.TryLock() {
++		w.Interrupt()
++		return io.ErrClosedPipe
++	}
++	defer w.mu.Unlock()
++	if w.closed {
++		return nil
++	}
++	w.closed = true
++	// Preserve the VLESS response header on a successful empty response.
++	if len(w.endpoint.Header) > 0 && w.flow.Context().Err() == nil {
++		if _, err := w.writePayload(nil); err != nil {
++			w.Interrupt()
++			return err
++		}
++	}
++	return common.Close(w.pipe)
++}
++
++func (w *managedDownlinkWriter) Interrupt() {
++	common.Interrupt(w.pipe)
++	w.abort()
++}
+diff --git a/proxy/blackhole/blackhole.go b/proxy/blackhole/blackhole.go
+index ee0ee7b..dbe99a1 100644
+--- a/proxy/blackhole/blackhole.go
++++ b/proxy/blackhole/blackhole.go
+@@ -69,8 +69,9 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
+ 	}
+ 	defer common.Interrupt(link.Writer)
+ 	defer common.Interrupt(link.Reader)
+-	// wait to drain all the possible incoming UDP data
+-	if ob.Target.Network == net.Network_UDP {
++	// A managed link meters the payload read by its outbound. Closing this
++	// deliberately blocked association releases its queue without charging it.
++	if ob.Target.Network == net.Network_UDP && !session.ManagedFlowFromContext(ctx) {
+ 		ctx, cancel := context.WithCancel(ctx)
+ 		timer := signal.CancelAfterInactivity(ctx, func() {
+ 			cancel()

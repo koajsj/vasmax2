@@ -58,20 +58,49 @@ func (x *XrayStatsCollector) CollectCumulative() (map[string][2]int64, error) {
 
 func parseStatsOutput(output string) (map[string][2]int64, error) {
 	result := make(map[string][2]int64)
+	seen := make(map[string]struct{})
+	record := func(name string, value int64) error {
+		user, direction, ok := statDirection(name)
+		if !ok || value < 0 {
+			return errors.New("invalid traffic counter")
+		}
+		if _, exists := seen[name]; exists {
+			return errors.New("duplicate traffic counter")
+		}
+		seen[name] = struct{}{}
+		counters := result[user]
+		counters[direction] = value
+		result[user] = counters
+		return nil
+	}
+
 	output = strings.TrimSpace(output)
 	if strings.HasPrefix(output, "{") {
 		var response struct {
 			Stat []struct {
-				Name  string      `json:"name"`
-				Value json.Number `json:"value"`
+				Name  string          `json:"name"`
+				Value json.RawMessage `json:"value"`
 			} `json:"stat"`
 		}
 		if err := json.Unmarshal([]byte(output), &response); err != nil {
 			return nil, errors.New("invalid JSON statistics response")
 		}
 		for _, stat := range response.Stat {
-			if value, err := stat.Value.Int64(); err == nil {
-				addStat(result, stat.Name, value)
+			// Xray omits the protobuf scalar when the counter is zero.
+			var value int64
+			if len(stat.Value) > 0 {
+				var number json.Number
+				if err := json.Unmarshal(stat.Value, &number); err != nil {
+					return nil, errors.New("invalid JSON traffic counter")
+				}
+				var err error
+				value, err = number.Int64()
+				if err != nil {
+					return nil, errors.New("invalid JSON traffic counter")
+				}
+			}
+			if err := record(stat.Name, value); err != nil {
+				return nil, err
 			}
 		}
 		return result, nil
@@ -80,44 +109,57 @@ func parseStatsOutput(output string) (map[string][2]int64, error) {
 		return nil, errors.New("unrecognized statistics response")
 	}
 
-	// Older binaries use multiline protobuf text output.
+	// Older binaries use multiline protobuf text and may omit zero values.
 	scanner := bufio.NewScanner(strings.NewReader(output))
 	var name string
+	var value int64
+	inside, valueSeen := false, false
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		switch {
-		case strings.HasPrefix(line, "name:"):
-			name = strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "name:")), "\"")
-		case strings.HasPrefix(line, "value:"):
-			value, err := strconv.ParseInt(strings.TrimSpace(strings.TrimPrefix(line, "value:")), 10, 64)
-			if err == nil {
-				addStat(result, name, value)
+		case line == "":
+			continue
+		case strings.HasPrefix(line, "stat:") && strings.TrimSpace(strings.TrimPrefix(line, "stat:")) == "{" && !inside:
+			inside, name, value, valueSeen = true, "", 0, false
+		case inside && strings.HasPrefix(line, "name:") && name == "":
+			var err error
+			name, err = strconv.Unquote(strings.TrimSpace(strings.TrimPrefix(line, "name:")))
+			if err != nil || name == "" {
+				return nil, errors.New("invalid text traffic counter name")
 			}
-			name = ""
+		case inside && strings.HasPrefix(line, "value:") && !valueSeen:
+			var err error
+			value, err = strconv.ParseInt(strings.TrimSpace(strings.TrimPrefix(line, "value:")), 10, 64)
+			if err != nil {
+				return nil, errors.New("invalid text traffic counter")
+			}
+			valueSeen = true
+		case inside && line == "}":
+			if err := record(name, value); err != nil {
+				return nil, err
+			}
+			inside = false
+		default:
+			return nil, errors.New("invalid text statistics response")
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, errors.New("invalid text statistics response")
+	if scanner.Err() != nil || inside {
+		return nil, errors.New("incomplete text statistics response")
 	}
 	return result, nil
 }
 
-func addStat(result map[string][2]int64, name string, value int64) {
-	if value <= 0 {
-		return
-	}
+func statDirection(name string) (string, int, bool) {
 	parts := strings.Split(name, ">>>")
 	if len(parts) != 4 || parts[0] != "user" || parts[1] == "" || parts[2] != "traffic" {
-		return
+		return "", 0, false
 	}
-	counters := result[parts[1]]
 	switch parts[3] {
 	case "uplink":
-		counters[0] += value
+		return parts[1], 0, true
 	case "downlink":
-		counters[1] += value
+		return parts[1], 1, true
 	default:
-		return
+		return "", 0, false
 	}
-	result[parts[1]] = counters
 }

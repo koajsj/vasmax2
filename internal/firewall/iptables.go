@@ -1,7 +1,9 @@
 package firewall
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -65,38 +67,68 @@ func ownedRule(rule []string) []string {
 }
 
 func addIptablesRule(table, chain, op string, rule ...string) error {
-	if iptablesRuleExists(table, chain, rule...) {
-		// Preserve a pre-existing equivalent rule owned by another administrator.
-		return nil
+	managed := ownedRule(rule)
+	exists, err := iptablesRuleExists(table, chain, managed...)
+	if err != nil {
+		return err
 	}
-	rule = ownedRule(rule)
-	if iptablesRuleExists(table, chain, rule...) {
-		return nil
+	if exists {
+		return fmt.Errorf("项目防火墙规则已存在，已保留；请核对当前配置后手动管理")
+	}
+	exists, err = iptablesRuleExists(table, chain, rule...)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return fmt.Errorf("发现同等的非 VasmaX 防火墙规则，已保留；请由管理员手动管理")
 	}
 	args := iptablesBaseArgs(table)
 	args = append(args, op, chain)
-	args = append(args, rule...)
+	args = append(args, managed...)
 	return runCmd("iptables", args...)
 }
 
 func removeIptablesRules(table, chain string, rule ...string) error {
-	rule = ownedRule(rule)
-	for iptablesRuleExists(table, chain, rule...) {
+	exists, err := iptablesRuleExists(table, chain, rule...)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return fmt.Errorf("发现同等的非 VasmaX 防火墙规则，已保留；请由管理员手动管理")
+	}
+	managed := ownedRule(rule)
+	for {
+		exists, err = iptablesRuleExists(table, chain, managed...)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return nil
+		}
 		args := iptablesBaseArgs(table)
 		args = append(args, "-D", chain)
-		args = append(args, rule...)
+		args = append(args, managed...)
 		if err := runCmd("iptables", args...); err != nil {
 			return err
 		}
 	}
-	return nil
 }
 
-func iptablesRuleExists(table, chain string, rule ...string) bool {
+func iptablesRuleExists(table, chain string, rule ...string) (bool, error) {
 	args := iptablesBaseArgs(table)
 	args = append(args, "-C", chain)
 	args = append(args, rule...)
-	return exec.Command("iptables", args...).Run() == nil
+	cmd := exec.Command("iptables", args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	output, err := cmd.CombinedOutput()
+	if err == nil {
+		return true, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.HasSuffix(strings.TrimSpace(string(output)), "Bad rule (does a matching rule exist in that chain?).") {
+		return false, nil
+	}
+	return false, fmt.Errorf("iptables 规则检查失败: %s: %w", strings.TrimSpace(string(output)), err)
 }
 
 func iptablesBaseArgs(table string) []string {

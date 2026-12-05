@@ -3,7 +3,6 @@ package core
 import (
 	"fmt"
 	"os/exec"
-	"runtime"
 	"strings"
 )
 
@@ -35,15 +34,4 @@ func (x *XrayCore) GetVersion() (string, error) {
 		return parts[1], nil
 	}
 	return strings.TrimSpace(string(output)), nil
-}
-
-// DownloadURL 获取下载地址
-func (x *XrayCore) DownloadURL() string {
-	arch := runtime.GOARCH
-	if arch == "amd64" {
-		arch = "64"
-	} else if arch == "arm64" {
-		arch = "arm64-v8a"
-	}
-	return fmt.Sprintf("https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-%s.zip", arch)
 }

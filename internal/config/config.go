@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -50,12 +51,31 @@ type Config struct {
 	apiTokenEncrypted bool
 }
 
+// Clone copies configuration for an in-memory transaction, including the
+// original credential encoding policy that is deliberately not serialized.
+func (c *Config) Clone() (*Config, error) {
+	if c == nil {
+		return nil, nil
+	}
+	data, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	var clone Config
+	if err := json.Unmarshal(data, &clone); err != nil {
+		return nil, err
+	}
+	clone.apiTokenEncrypted = c.apiTokenEncrypted
+	return &clone, nil
+}
+
 // NodeHeartbeatConfig opts a managed node into signed Xboard-Plus heartbeats.
 type NodeHeartbeatConfig struct {
 	KeyID                       string `yaml:"key_id"`
 	SecretFile                  string `yaml:"secret_file"`
 	SignedTraffic               bool   `yaml:"signed_traffic,omitempty"`
 	FlowControl                 bool   `yaml:"flow_control,omitempty"`
+	ConnectionPollSeconds       int    `yaml:"connection_poll_seconds,omitempty"`
 	SingBoxConnectionSecretFile string `yaml:"singbox_connection_secret_file,omitempty"`
 	SingBoxConnectionCAFile     string `yaml:"singbox_connection_ca_file,omitempty"`
 }

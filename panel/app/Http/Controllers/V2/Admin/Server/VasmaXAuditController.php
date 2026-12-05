@@ -98,9 +98,11 @@ final class VasmaXAuditController
         $now = now()->timestamp;
         $to = (int) ($filters['to'] ?? $now);
         $from = (int) ($filters['from'] ?? $to - self::DEFAULT_WINDOW_SECONDS);
-        abort_if($from < $now - VasmaXAccessEvent::retentionSeconds() || $to > $now + VasmaXAccessEvent::MAX_FUTURE_SECONDS
+        $retainedFrom = $now - VasmaXAccessEvent::retentionSeconds();
+        abort_if($to < $retainedFrom || $to > $now + VasmaXAccessEvent::MAX_FUTURE_SECONDS
             || $from > $to || $to - $from > self::MAX_WINDOW_SECONDS, 422,
             'Use a date window of at most seven days within the audit retention period');
+        $from = max($from, $retainedFrom);
 
         $query = VasmaXAccessEvent::query()
             ->where('server_id', (int) $filters['server_id'])

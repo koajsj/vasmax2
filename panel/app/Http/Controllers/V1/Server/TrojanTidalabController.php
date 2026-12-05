@@ -20,7 +20,6 @@ class TrojanTidalabController extends Controller
     // 后端获取用户
     public function user(Request $request)
     {
-        ini_set('memory_limit', -1);
         $server = $request->attributes->get('node_info');
         if ($server->type !== 'trojan') {
             return $this->fail([400, '节点不存在']);
@@ -36,7 +35,7 @@ class TrojanTidalabController extends Controller
             array_push($result, $user);
         }
         $eTag = sha1(json_encode($result));
-        if (strpos($request->header('If-None-Match'), $eTag) !== false) {
+        if (strpos($request->header('If-None-Match', ''), $eTag) !== false) {
             return response(null, 304);
         }
         return response([
@@ -72,7 +71,7 @@ class TrojanTidalabController extends Controller
         }
         $request->validate([
             'node_id' => 'required',
-            'local_port' => 'required'
+            'local_port' => 'required|integer|min:1|max:65535'
         ], [
             'node_id.required' => '节点ID不能为空',
             'local_port.required' => '本地端口不能为空'

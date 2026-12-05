@@ -10,12 +10,16 @@ use Illuminate\Http\Request;
 final class AdminAccess
 {
     public const ROLES = [
-        'operations' => ['overview', 'nodes', 'online', 'audit', 'traffic'],
-        'billing' => ['plans'],
-        'observer' => ['overview', 'traffic'],
+        'operations' => ['overview', 'nodes', 'online', 'audit', 'traffic', 'security'],
+        'billing' => ['plans', 'security'],
+        'observer' => ['overview', 'traffic', 'security'],
     ];
 
     private const DASHBOARD = ['GET dashboard/vasmax'];
+    private const OWN_SECURITY_CARD = [
+        'GET security-card/status', 'POST security-card/generate',
+        'POST security-card/view', 'POST security-card/disable',
+    ];
     private const ROUTES = [
         'operations' => [
             'GET vasmax/nodes', 'GET vasmax/connections', 'GET vasmax/connections/lookup',
@@ -54,6 +58,7 @@ final class AdminAccess
         }
         $route = $request->method() . ' ' . $path;
         return $route === 'GET vasmax/admin-session'
+            || in_array($route, self::OWN_SECURITY_CARD, true)
             || in_array($route, self::ROUTES[$role], true)
             || (in_array('overview', self::ROLES[$role], true) && in_array($route, self::DASHBOARD, true));
     }

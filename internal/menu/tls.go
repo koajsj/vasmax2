@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/sirupsen/logrus"
 
@@ -84,7 +85,9 @@ func (m *TLSMenu) showCertStatus() {
 		return
 	}
 
-	if info.DaysLeft <= 0 {
+	if time.Now().Before(info.NotBefore) {
+		PrintError("证书尚未生效")
+	} else if !info.IsValid {
 		PrintError("证书已过期")
 	} else if info.DaysLeft <= 7 {
 		PrintWarning(fmt.Sprintf("证书将在 %d 天后过期，建议尽快续期", info.DaysLeft))
@@ -102,11 +105,12 @@ func (m *TLSMenu) issueCert() {
 	acmePath := filepath.Join(os.Getenv("HOME"), ".acme.sh", "acme.sh")
 	if _, err := os.Stat(acmePath); os.IsNotExist(err) {
 		PrintWarning("acme.sh 未安装")
-		if Confirm("是否安装 acme.sh?") {
-			m.installAcme()
-		} else {
+		if !Confirm("是否安装 acme.sh?") || !m.installAcme() {
 			return
 		}
+	} else if err != nil {
+		PrintError(fmt.Sprintf("无法读取 acme.sh: %v", err))
+		return
 	}
 
 	// 输入域名
@@ -149,6 +153,7 @@ func (m *TLSMenu) issueCert() {
 	mode := ReadChoice("选择验证方式", []string{"1", "2", "3", "4", "5"})
 
 	var args []string
+	var dnsEnv []string
 	switch mode {
 	case "1":
 		args = []string{"--issue", "-d", domain, "--standalone", "--server", caServer}
@@ -165,7 +170,7 @@ func (m *TLSMenu) issueCert() {
 			PrintError("CF_Token 不能为空")
 			return
 		}
-		os.Setenv("CF_Token", token)
+		dnsEnv = []string{"CF_Token=" + token}
 		args = []string{"--issue", "-d", domain, "--dns", "dns_cf", "--server", caServer}
 	case "4":
 		aliKey := ReadInput("请输入 Ali_Key")
@@ -174,8 +179,7 @@ func (m *TLSMenu) issueCert() {
 			PrintError("Ali_Key 和 Ali_Secret 不能为空")
 			return
 		}
-		os.Setenv("Ali_Key", aliKey)
-		os.Setenv("Ali_Secret", aliSecret)
+		dnsEnv = []string{"Ali_Key=" + aliKey, "Ali_Secret=" + aliSecret}
 		args = []string{"--issue", "-d", domain, "--dns", "dns_ali", "--server", caServer}
 	case "5":
 		token := ReadInput("请输入 CF_Token")
@@ -183,7 +187,7 @@ func (m *TLSMenu) issueCert() {
 			PrintError("CF_Token 不能为空")
 			return
 		}
-		os.Setenv("CF_Token", token)
+		dnsEnv = []string{"CF_Token=" + token}
 		args = []string{"--issue", "-d", domain, "-d", "*." + domain, "--dns", "dns_cf", "--server", caServer}
 	case "0":
 		return
@@ -191,6 +195,9 @@ func (m *TLSMenu) issueCert() {
 
 	PrintInfo("正在申请证书...")
 	cmd := exec.Command(acmePath, args...)
+	if len(dnsEnv) > 0 {
+		cmd.Env = append(os.Environ(), dnsEnv...)
+	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -222,7 +229,8 @@ func (m *TLSMenu) issueCert() {
 	// 设置私钥权限
 	keyPath := filepath.Join(tlsDir, domain+".key")
 	if err := config.EnsureKeyPermissions(keyPath); err != nil {
-		PrintWarning(fmt.Sprintf("设置私钥权限失败: %v", err))
+		PrintError(fmt.Sprintf("设置私钥权限失败，未更新 VasmaX 配置: %v", err))
+		return
 	}
 
 	// 更新配置
@@ -416,24 +424,24 @@ func (m *TLSMenu) detectPanelCert() {
 	PrintWarning("未检测到任何面板或默认路径的证书")
 }
 
-func (m *TLSMenu) installAcme() {
+func (m *TLSMenu) installAcme() bool {
 	PrintInfo("正在安装 acme.sh...")
 	PrintSuccess("  直接回车跳过")
 	email := ReadInput("请输入邮箱（用于证书到期提醒）")
-	var installCmd string
+	args := []string{"--no-email"}
 	if email != "" {
-		installCmd = fmt.Sprintf("curl -fsSL https://get.acme.sh | sh -s email=%s", email)
-	} else {
-		installCmd = "curl -fsSL https://get.acme.sh | sh -s -- --no-email"
+		args = []string{"email=" + email}
 	}
-	cmd := exec.Command("bash", "-c", installCmd)
+	cmdArgs := append([]string{"-o", "pipefail", "-c", `curl -fsSL https://get.acme.sh | sh -s -- "$@"`, "acme-installer"}, args...)
+	cmd := exec.Command("bash", cmdArgs...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		PrintError(fmt.Sprintf("acme.sh 安装失败: %v", err))
-		return
+		return false
 	}
 	PrintSuccess("acme.sh 安装成功")
+	return true
 }
 
 func (m *TLSMenu) providerName() string {

@@ -9,7 +9,7 @@ use App\Services\ServerService;
 
 final class NodeDesiredState
 {
-    public function snapshot(int $serverId, bool $managedFlow, int $now, bool $confirm = false): array
+    public function snapshot(int $serverId, bool $managedFlow, int $now, bool $confirm = false, bool $includeNodeConfig = false): array
     {
         $server = Server::query()->lockForUpdate()->findOrFail($serverId);
         if (config('vasmax.require_flow_core')) {
@@ -31,7 +31,7 @@ final class NodeDesiredState
             if (isset($exhausted[$row->id])) {
                 continue;
             }
-            $users[] = ['id' => (int) $row->id, 'uuid' => $row->uuid,
+            $users[] = ['id' => (int) $row->id, 'uuid' => $account->uuid,
                 'speed_limit' => $row->speed_limit, 'device_limit' => $row->device_limit];
         }
         $allowed = AccountPolicy::supportsDevice(AccountPolicy::protocol($server)) ? array_column($users, 'id') : [];
@@ -44,6 +44,13 @@ final class NodeDesiredState
             }
         }
         $contents = ['users' => $users, 'devices' => $devices];
+        if ($includeNodeConfig) {
+            $config = ServerService::buildPollingNodeConfig($server);
+            $contents['server_id'] = (int) $server->id;
+            $contents['node_config'] = array_intersect_key($config, array_flip([
+                'server_port', 'server_name', 'padding_scheme', 'routes', 'base_config',
+            ]));
+        }
         $revision = $server->vasmax_maintenance_operation;
         $versioned = $revision === null ? $contents : $contents + ['maintenance_operation' => $revision];
         $contents['version'] = hash('sha256', json_encode($versioned, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));

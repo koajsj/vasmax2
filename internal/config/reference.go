@@ -29,6 +29,7 @@ node_type: vless
 # node_heartbeat:
 #   key_id: 00000000-0000-4000-8000-000000000000
 #   # flow_control: true  # 需要已安装受控核心和独立节点签名密钥
+#   # connection_poll_seconds: 10  # FlowCore 连接快照和断连命令，允许 5-20 秒
 #   # signed_traffic: true  # 需先清空旧流量缓存及面板旧队列，再启用签名幂等上报
 #   secret_file: /etc/vasmax/node-heartbeat.key
 #   # 需要 sing-box 1.14+ 的本机 TLS API 和含 127.0.0.1 IP SAN 的证书。

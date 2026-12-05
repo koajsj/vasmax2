@@ -19,7 +19,7 @@ class SecurityResponseHeaders
                 $response->headers->set('Content-Security-Policy', "frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
             }
         }
-        if ($request->isSecure() && app()->environment('production')) {
+        if ($request->isSecure() && app()->environment('production') && config('app.web_hsts')) {
             $response->headers->set('Strict-Transport-Security', 'max-age=31536000');
         }
         return $response;

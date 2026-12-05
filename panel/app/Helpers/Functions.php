@@ -12,6 +12,10 @@ if (!function_exists('admin_setting')) {
      */
     function admin_setting($key = null, $default = null)
     {
+        if ($key === 'app_url' && config('app.web_domain')) {
+            return config('app.url');
+        }
+
         $setting = app(Setting::class);
 
         if ($key === null) {

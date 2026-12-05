@@ -13,6 +13,7 @@ class Setting
 
     private Repository $cache;
     private ?array $loadedSettings = null; // 请求内缓存
+    private bool $loadFailed = false;
 
     public function __construct()
     {
@@ -96,6 +97,12 @@ class Setting
         return $this->loadedSettings;
     }
 
+    public function requireAvailable(): void
+    {
+        $this->load();
+        abort_if($this->loadFailed, 503, '安全配置暂不可用，请稍后重试。');
+    }
+
     /**
      * 加载配置到请求内缓存
      */
@@ -129,6 +136,8 @@ class Setting
         } catch (\Illuminate\Contracts\Encryption\DecryptException $error) {
             throw $error;
         } catch (\Throwable) {
+            // Installation may read defaults before the settings table exists.
+            $this->loadFailed = true;
             $this->loadedSettings = [];
         }
     }
@@ -140,5 +149,6 @@ class Setting
     {
         $this->cache->forget(self::CACHE_KEY);
         $this->loadedSettings = null;
+        $this->loadFailed = false;
     }
 }

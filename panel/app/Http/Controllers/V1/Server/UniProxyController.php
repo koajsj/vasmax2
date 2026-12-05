@@ -30,7 +30,6 @@ class UniProxyController extends Controller
     // 后端获取用户
     public function user(Request $request)
     {
-        ini_set('memory_limit', -1);
         $node = $this->getNodeInfo($request);
         $nodeType = $node->type;
         $nodeId = $node->id;
@@ -73,12 +72,7 @@ class UniProxyController extends Controller
     public function config(Request $request)
     {
         $node = $this->getNodeInfo($request);
-        $response = ServerService::buildNodeConfig($node);
-
-        $response['base_config'] = [
-            'push_interval' => (int) admin_setting('server_push_interval', 60),
-            'pull_interval' => (int) admin_setting('server_pull_interval', 60)
-        ];
+        $response = ServerService::buildPollingNodeConfig($node);
 
         $eTag = sha1(json_encode($response));
         if (strpos($request->header('If-None-Match', ''), $eTag) !== false) {
@@ -101,8 +95,8 @@ class UniProxyController extends Controller
     public function alive(Request $request): JsonResponse
     {
         $node = $this->getNodeInfo($request);
-        $data = json_decode(request()->getContent(), true);
-        if ($data === null) {
+        $data = json_decode($request->getContent(), true);
+        if (!is_array($data)) {
             return response()->json([
                 'error' => 'Invalid online data'
             ], 400);

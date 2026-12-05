@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ServerSave;
 use App\Models\Server;
 use App\Models\ServerGroup;
+use App\Models\VasmaXNodeCredential;
 use App\Services\ServerService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -106,12 +107,16 @@ class ManageController extends Controller
      */
     public function drop(Request $request)
     {
-        $request->validate([
-            'id' => 'required|integer',
-        ]);
-        if (Server::where('id', $request->id)->delete() === false) {
-            return $this->fail([500, '删除失败']);
-        }
+        $data = $request->validate(['id' => ['required', 'integer', 'min:1']]);
+        DB::transaction(function () use ($data): void {
+            $id = (int) $data['id'];
+            // Keep the credential-then-node order shared by signed ingestion and rotation.
+            $credential = VasmaXNodeCredential::query()->lockForUpdate()->find($id);
+            $node = Server::query()->lockForUpdate()->findOrFail($id);
+            abort_if($credential !== null || VasmaXNodeCredential::query()->whereKey($id)->exists(),
+                409, '已签发节点凭证的节点须通过维护停用保留身份，以便完成流量确认并查询历史。');
+            abort_unless($node->delete(), 500, '删除失败');
+        }, 3);
         return $this->success(true);
     }
 

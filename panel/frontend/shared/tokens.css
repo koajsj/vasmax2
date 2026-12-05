@@ -1,0 +1,14 @@
+:root {
+    --panel-font: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    --panel-bg: #f5f7f7;
+    --panel-surface: #fff;
+    --panel-ink: #1f2933;
+    --panel-muted: #52635d;
+    --panel-brand: #17685e;
+    --panel-brand-hover: #13544b;
+    --panel-brand-soft: #e5efeb;
+    --panel-border: #dbe3e1;
+    --panel-danger: #9d2a37;
+    --panel-danger-soft: #fff1f2;
+    --panel-radius: 9px;
+}

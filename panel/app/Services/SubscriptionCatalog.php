@@ -139,7 +139,7 @@ class SubscriptionCatalog
             ];
         }
 
-        $servers = $this->serversFor($user, $request);
+        $servers = $this->serversFor($user, $request, forDevice: $device !== null);
         if ($device) {
             $servers = $this->forDeviceServers($user, $device, $servers);
             if ($servers === []) {
@@ -157,32 +157,26 @@ class SubscriptionCatalog
         return $metadata + ['status' => $status, 'device_id' => $device?->id] + $summary;
     }
 
-    public function serversFor(User $user, Request $request): array
+    public function serversFor(User $user, Request $request, bool $forDevice = false): array
     {
         $servers = ServerService::getAvailableServers($user);
-        $socks = array_column(array_filter($servers, fn (array $server): bool => $server['type'] === Server::TYPE_SOCKS), 'id');
-        if ($socks !== []) {
-            $managed = config('vasmax.require_flow_core') ? array_fill_keys($socks, true)
-                : $this->signedSocksNodes($user, $socks);
+        if (!$forDevice && $servers !== []) {
+            $signed = VasmaXNodeCredential::query()->whereIntegerInRaw('server_id', array_column($servers, 'id'))
+                ->whereNull('revoked_at')->pluck('last_seen_at', 'server_id');
+            $now = time();
+            $recent = $signed->filter(fn ($seen) => $seen !== null && $seen >= $now - 180 && $seen <= $now);
+            $applied = DB::table('v2_vasmax_node_account_apply')->whereIntegerInRaw('server_id', $recent->keys()->all())
+                ->where('user_id', $user->id)->where('desired_enabled', true)->where('status', 'applied')
+                ->where('credential_hash', hash('sha256', $user->uuid))->pluck('server_id', 'server_id');
             foreach ($servers as $index => $server) {
-                if (isset($managed[$server['id']]) && $server['type'] === Server::TYPE_SOCKS) {
+                if ($signed->has($server['id']) && !$applied->has($server['id'])) {
+                    unset($servers[$index]);
+                } elseif ($applied->has($server['id']) && $server['type'] === Server::TYPE_SOCKS) {
                     $servers[$index]['auth_username'] = 'user_' . $user->id;
                 }
             }
         }
-        return HookManager::filter('client.subscribe.servers', $servers, $user, $request);
-    }
-
-    private function signedSocksNodes(User $user, array $serverIds): array
-    {
-        $now = time();
-        return DB::table('v2_vasmax_node_account_apply as applied')
-            ->join('v2_vasmax_node_credentials as credentials', 'credentials.server_id', '=', 'applied.server_id')
-            ->whereIntegerInRaw('applied.server_id', $serverIds)
-            ->where('applied.user_id', $user->id)->where('applied.desired_enabled', true)
-            ->where('applied.status', 'applied')->whereNull('credentials.revoked_at')
-            ->whereBetween('credentials.last_seen_at', [$now - 180, $now])
-            ->pluck('applied.server_id', 'applied.server_id')->all();
+        return HookManager::filter('client.subscribe.servers', array_values($servers), $user, $request);
     }
 
     public function summarize(User $user, array $servers, string $subscribeUrl): array

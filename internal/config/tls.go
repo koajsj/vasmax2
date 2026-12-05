@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -18,12 +19,13 @@ const (
 
 // CertInfo holds information about a TLS certificate.
 type CertInfo struct {
-	CertFile string
-	KeyFile  string
-	Domain   string
-	NotAfter time.Time
-	DaysLeft int
-	IsValid  bool
+	CertFile  string
+	KeyFile   string
+	Domain    string
+	NotBefore time.Time
+	NotAfter  time.Time
+	DaysLeft  int
+	IsValid   bool
 }
 
 // CheckCertificate reads and validates a TLS certificate file.
@@ -43,14 +45,16 @@ func CheckCertificate(certFile string) (*CertInfo, error) {
 		return nil, fmt.Errorf("failed to parse certificate: %w", err)
 	}
 
-	daysLeft := int(time.Until(cert.NotAfter).Hours() / 24)
+	now := time.Now()
+	daysLeft := int(math.Ceil(cert.NotAfter.Sub(now).Hours() / 24))
 
 	info := &CertInfo{
-		CertFile: certFile,
-		Domain:   cert.Subject.CommonName,
-		NotAfter: cert.NotAfter,
-		DaysLeft: daysLeft,
-		IsValid:  daysLeft > 0,
+		CertFile:  certFile,
+		Domain:    cert.Subject.CommonName,
+		NotBefore: cert.NotBefore,
+		NotAfter:  cert.NotAfter,
+		DaysLeft:  daysLeft,
+		IsValid:   !now.Before(cert.NotBefore) && now.Before(cert.NotAfter),
 	}
 
 	return info, nil

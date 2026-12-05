@@ -1,11 +1,11 @@
 <?php
 
+use App\Http\Controllers\Portal\DashboardController;
+use App\Http\Controllers\Portal\DeviceController;
+use App\Http\Controllers\Portal\SessionController;
+use App\Http\Controllers\Portal\SubscriptionController;
 use App\Http\Controllers\VasmaXWebController;
-use App\Services\ThemeService;
-use App\Services\UpdateService;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Facades\Log;
 
 /*
 |--------------------------------------------------------------------------
@@ -21,56 +21,38 @@ use Illuminate\Support\Facades\Log;
 
 Route::match(['get', 'post'], '/register', [\App\Http\Controllers\V1\Passport\AuthController::class, 'register']);
 
-Route::get('/account', [VasmaXWebController::class, 'account'])->name('vasmax.account');
+Route::middleware('portal')->group(function (): void {
+    Route::get('/', [DashboardController::class, 'show'])->name('portal.home');
+    Route::get('/account', [DashboardController::class, 'show'])->name('portal.account');
+
+    Route::prefix('account')->name('portal.')->group(function (): void {
+        Route::post('login', [SessionController::class, 'login'])->middleware('throttle:15,1,passport-login')->name('login');
+        Route::post('exchange', [SessionController::class, 'exchange'])->middleware('throttle:15,1,passport-exchange')->name('exchange');
+        Route::post('logout', [SessionController::class, 'logout'])->middleware('throttle:60,1,passport-logout')->name('logout');
+        Route::post('password', [SessionController::class, 'password'])->middleware('throttle:8,1,password-change')->name('password');
+        Route::post('subscription/link', [SubscriptionController::class, 'link'])
+            ->middleware('throttle:30,1,subscription-share')->name('subscription.link');
+        Route::post('subscription/reset', [SubscriptionController::class, 'reset'])
+            ->middleware('throttle:5,1,subscription-reset')->name('subscription.reset');
+
+        Route::prefix('devices')->name('devices.')->middleware('throttle:60,1,device-registry')->group(function (): void {
+            Route::post('/', [DeviceController::class, 'store'])->name('store');
+            Route::patch('{deviceId}', [DeviceController::class, 'rename'])->where('deviceId', '[0-9a-f]{32}')->name('rename');
+            Route::put('{deviceId}/state', [DeviceController::class, 'state'])->where('deviceId', '[0-9a-f]{32}')->name('state');
+            Route::post('{deviceId}/rotate', [DeviceController::class, 'rotate'])->where('deviceId', '[0-9a-f]{32}')->name('rotate');
+            Route::delete('{deviceId}', [DeviceController::class, 'destroy'])->where('deviceId', '[0-9a-f]{32}')->name('destroy');
+        });
+    });
+});
+Route::get('/admin/', [VasmaXWebController::class, 'admin'])->name('vasmax.admin');
 
 $adminPath = VasmaXWebController::adminPath();
-Route::get('/' . $adminPath . '/vasmax', [VasmaXWebController::class, 'admin'])->name('vasmax.admin');
-
-Route::get('/', function (Request $request) {
-    if (admin_setting('app_url') && admin_setting('safe_mode_enable', 0)) {
-        if ($request->server('HTTP_HOST') !== parse_url(admin_setting('app_url'))['host']) {
-            abort(403);
-        }
-    }
-
-    $theme = admin_setting('frontend_theme', 'Xboard');
-    $themeService = new ThemeService();
-
-    try {
-        if (!$themeService->exists($theme)) {
-            if ($theme !== 'Xboard') {
-                Log::warning('Theme not found, switching to default theme', ['theme' => $theme]);
-                $theme = 'Xboard';
-                admin_setting(['frontend_theme' => $theme]);
-            }
-            $themeService->switch($theme);
-        }
-
-        if (!$themeService->getThemeViewPath($theme)) {
-            throw new Exception('主题视图文件不存在');
-        }
-
-        $themeService->ensurePublishedAssets($theme);
-
-        $renderParams = [
-            'title' => admin_setting('app_name', 'Xboard'),
-            'theme' => $theme,
-            'version' => app(UpdateService::class)->getCurrentVersion(),
-            'description' => admin_setting('app_description', 'Xboard is best'),
-            'logo' => admin_setting('logo'),
-            'theme_config' => $themeService->getConfig($theme)
-        ];
-        return view('theme::' . $theme . '.dashboard', $renderParams);
-    } catch (Exception $e) {
-        Log::error('Theme rendering failed', [
-            'theme' => $theme,
-            'error' => $e->getMessage()
-        ]);
-        abort(500, '主题加载失败');
-    }
-});
-
-Route::get('/' . $adminPath, [VasmaXWebController::class, 'legacyAdmin']);
+Route::get('/' . $adminPath . '/vasmax', [VasmaXWebController::class, 'admin']);
+if ($adminPath !== 'admin') {
+    Route::get('/' . $adminPath, static fn () => new \Illuminate\Http\RedirectResponse(
+        '/admin/', 302, ['Cache-Control' => 'no-store']
+    ));
+}
 
 $subscribePath = '/' . trim((string) admin_setting('subscribe_path', 's'), '/');
 Route::get($subscribePath . '/device/{device}/{token}', [\App\Http\Controllers\V1\Client\ClientController::class, 'subscribe'])

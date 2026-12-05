@@ -10,7 +10,6 @@ use App\Utils\CacheKey;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\JsonResponse;
-use Log;
 
 class ServerController extends Controller
 {
@@ -21,7 +20,7 @@ class ServerController extends Controller
     {
         $websocket = ['enabled' => false];
 
-        if ((bool) admin_setting('server_ws_enable', 1)) {
+        if ((bool) admin_setting('server_ws_enable', false)) {
             $customUrl = trim((string) admin_setting('server_ws_url', ''));
 
             if ($customUrl !== '') {
@@ -48,16 +47,33 @@ class ServerController extends Controller
      */
     public function report(Request $request): JsonResponse
     {
+        $request->validate([
+            'traffic' => 'nullable|array',
+            'alive' => 'nullable|array',
+            'online' => 'nullable|array',
+            'online.*' => 'required|integer|min:0',
+            'status' => 'nullable|array',
+            'status.cpu' => 'nullable|numeric|min:0|max:100',
+            'status.mem' => 'nullable|array',
+            'status.mem.total' => 'nullable|integer|min:0',
+            'status.mem.used' => 'nullable|integer|min:0',
+            'status.swap' => 'nullable|array',
+            'status.swap.total' => 'nullable|integer|min:0',
+            'status.swap.used' => 'nullable|integer|min:0',
+            'status.disk' => 'nullable|array',
+            'status.disk.total' => 'nullable|integer|min:0',
+            'status.disk.used' => 'nullable|integer|min:0',
+            'metrics' => 'nullable|array',
+        ]);
         $node = $request->attributes->get('node_info');
         $nodeType = $node->type;
         $nodeId = $node->id;
 
         Cache::put(CacheKey::get('SERVER_' . strtoupper($nodeType) . '_LAST_CHECK_AT', $nodeId), time(), 3600);
 
-        // hanle traffic data
+        // Handle traffic data.
         $traffic = $request->input('traffic');
         if ($traffic !== null) {
-            abort_unless(is_array($traffic), 422, 'Invalid traffic data');
             $accepted = app(UserService::class)->trafficFetch($node, $nodeType, $traffic);
             Cache::put(CacheKey::get('SERVER_' . strtoupper($nodeType) . '_ONLINE_USER', $nodeId), $accepted, 3600);
             Cache::put(CacheKey::get('SERVER_' . strtoupper($nodeType) . '_LAST_PUSH_AT', $nodeId), time(), 3600);

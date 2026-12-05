@@ -1,3 +1,5 @@
+> Historical upstream figures; these results have not been reproduced or verified for VasmaX2 and must not be used as current performance claims.
+
 # Performance Comparison Report
 
 ## Test Environment

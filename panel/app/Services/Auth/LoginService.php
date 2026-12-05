@@ -47,7 +47,7 @@ class LoginService
         }
 
         if (!$user || !WebCredentials::verifies($password, $user)) {
-            return [false, [400, __('Incorrect email or password')]];
+            return [false, [400, __('Incorrect account or password')]];
         }
         if (!$user->allowsWebLogin()) {
             $message = match (true) {
@@ -89,7 +89,8 @@ class LoginService
                 return [false, [429, __('Reset failed, Please try again later')]];
             }
             $code = Cache::get($codeKey);
-            if ($code === null || !hash_equals((string) $code, $emailCode)) {
+            if (!is_array($code) || $code['user_id'] !== $user->id
+                || $code['session_version'] !== $user->web_session_version || !hash_equals($code['code'], $emailCode)) {
                 RateLimiter::hit($limitKey, 300);
                 return [false, [400, __('Incorrect email verification code')]];
             }

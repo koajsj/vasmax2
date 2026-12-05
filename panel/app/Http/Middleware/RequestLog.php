@@ -38,7 +38,8 @@ class RequestLog
                 $data = array_intersect_key($request->all(), array_flip(['id', 'code', 'show', 'enable']));
                 $data = array_filter($data, fn ($value) => is_scalar($value) && strlen((string) $value) <= 80);
             }
-            if (str_ends_with($path, '/server/manage/parse-share-link')) {
+            if (str_ends_with($path, '/server/manage/parse-share-link')
+                || str_contains($path, '/vasmax/initial-setup/')) {
                 $data = [];
             }
             if (str_ends_with($path, '/server/manage/save')) {

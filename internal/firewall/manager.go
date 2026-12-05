@@ -2,6 +2,7 @@
 package firewall
 
 import (
+	"fmt"
 	"os/exec"
 
 	"github.com/sirupsen/logrus"
@@ -16,6 +17,14 @@ type FirewallBackend interface {
 	AddPortForward(srcStart, srcEnd, dstPort int, protocol string) error
 	RemovePortForward(srcStart, srcEnd, dstPort int, protocol string) error
 	IsActive() bool
+}
+
+func unmanagedFirewallError(backend string) error {
+	return fmt.Errorf("%s 规则无法安全确认归属；已保留现有规则，请由管理员手动配置并核对防火墙", backend)
+}
+
+func missingFirewallError() error {
+	return fmt.Errorf("未检测到可用防火墙；请由管理员手动配置并核对防火墙")
 }
 
 // Manager manages firewall rules using the detected backend.
@@ -65,49 +74,34 @@ func (m *Manager) Backend() FirewallBackend {
 	return m.backend
 }
 
-// AddPort adds a port rule. Skips if no backend detected.
+// AddPort adds a port rule when a supported backend is available.
 func (m *Manager) AddPort(port int, protocol string) error {
-	if m == nil {
-		return nil
-	}
-	if m.backend == nil {
-		if m.logger != nil {
-			m.logger.Warn("no firewall backend, skipping AddPort")
-		}
-		return nil
+	if m == nil || m.backend == nil {
+		return missingFirewallError()
 	}
 	return m.backend.AddPort(port, protocol)
 }
 
 // RemovePort removes a port rule.
 func (m *Manager) RemovePort(port int, protocol string) error {
-	if m == nil {
-		return nil
-	}
-	if m.backend == nil {
-		return nil
+	if m == nil || m.backend == nil {
+		return missingFirewallError()
 	}
 	return m.backend.RemovePort(port, protocol)
 }
 
 // AddPortRange adds a port range rule.
 func (m *Manager) AddPortRange(start, end int, protocol string) error {
-	if m == nil {
-		return nil
-	}
-	if m.backend == nil {
-		return nil
+	if m == nil || m.backend == nil {
+		return missingFirewallError()
 	}
 	return m.backend.AddPortRange(start, end, protocol)
 }
 
 // RemovePortRange removes a port range rule.
 func (m *Manager) RemovePortRange(start, end int, protocol string) error {
-	if m == nil {
-		return nil
-	}
-	if m.backend == nil {
-		return nil
+	if m == nil || m.backend == nil {
+		return missingFirewallError()
 	}
 	return m.backend.RemovePortRange(start, end, protocol)
 }

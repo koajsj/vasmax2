@@ -2,7 +2,6 @@
 
 namespace App\Console\Commands;
 
-use App\Models\Ticket;
 use App\Models\User;
 use Illuminate\Console\Command;
 
@@ -20,7 +19,7 @@ class ClearUser extends Command
      *
      * @var string
      */
-    protected $description = '清理用户';
+    protected $description = '查看旧版空账号候选并保留用户历史';
 
     /**
      * Create a new command instance.
@@ -39,13 +38,15 @@ class ClearUser extends Command
      */
     public function handle()
     {
-        $builder = User::where('plan_id', NULL)
+        $builder = User::whereNull('plan_id')
+            ->whereNull('username')
+            ->where('is_admin', false)
+            ->where(fn ($query) => $query->whereNull('is_staff')->orWhere('is_staff', false))
             ->where('transfer_enable', 0)
             ->where('expired_at', 0)
-            ->where('last_login_at', NULL);
+            ->whereNull('last_login_at');
         $count = $builder->count();
-        if ($builder->delete()) {
-            $this->info("已删除{$count}位没有任何数据的用户");
-        }
+        $this->info("符合旧清理条件的账号有 {$count} 个。用户记录保留，可以在管理后台停用。");
+        return self::SUCCESS;
     }
 }

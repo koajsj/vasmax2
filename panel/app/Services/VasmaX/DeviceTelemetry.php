@@ -23,7 +23,8 @@ final class DeviceTelemetry
         $serverIds = $active ? Server::inGroup((int) $user->group_id)->whereNull('vasmax_drained_at')
             ->get(['id', 'type', 'protocol_settings'])->filter(fn (Server $node): bool =>
                 AccountPolicy::permits($user, $node) && AccountPolicy::supportsDevice(AccountPolicy::protocol($node)))
-            ->pluck('id')->all() : [];
+            ->pluck('id')->map(fn ($id): int => (int) $id)->all() : [];
+        $permittedServers = array_fill_keys($serverIds, true);
         $ids = array_map(fn (VasmaXDevice $device) => $device->id, $devices);
         $receipts = DB::table('v2_vasmax_node_device_apply')->whereIn('device_id', $ids)->get()->groupBy('device_id');
         $related = array_unique(array_merge($serverIds, $receipts->flatten(1)->pluck('server_id')->all()));
@@ -41,7 +42,7 @@ final class DeviceTelemetry
             ->where('observed_at', '>', time() - 86400)->whereIn('device_id', $ids)
             ->pluck('peer_ip', 'device_id') : collect();
         $freshSince = time() - 180;
-        return array_map(function (VasmaXDevice $device) use ($serverIds, $receipts, $nodes, $traffic, $flow, $peers, $freshSince, $includeNodes): array {
+        return array_map(function (VasmaXDevice $device) use ($serverIds, $permittedServers, $receipts, $nodes, $traffic, $flow, $peers, $freshSince, $includeNodes): array {
             $appliedRows = $receipts->get($device->id, collect())->keyBy('server_id');
             $allowed = $device->deleted_at === null && $device->revoked_at === null;
             $targets = array_unique(array_merge($allowed ? $serverIds : [], $appliedRows->keys()->all()));
@@ -49,7 +50,7 @@ final class DeviceTelemetry
             foreach ($targets as $serverId) {
                 $node = $nodes->get($serverId);
                 $receipt = $appliedRows->get($serverId);
-                $enabled = $allowed && in_array((int) $serverId, array_map('intval', $serverIds), true);
+                $enabled = $allowed && isset($permittedServers[$serverId]);
                 $matches = $receipt && (bool) $receipt->desired_enabled === $enabled
                     && (!$enabled || (int) $receipt->credential_version === $device->credential_version);
                 $status = match (true) {

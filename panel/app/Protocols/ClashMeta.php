@@ -33,7 +33,6 @@ class ClashMeta extends AbstractProtocol
                 'tcp' => '0.0.0',
                 'ws' => '0.0.0',
                 'grpc' => '0.0.0',
-                'http' => '0.0.0',
                 'h2' => '0.0.0',
                 'httpupgrade' => '0.0.0',
             ],
@@ -60,6 +59,18 @@ class ClashMeta extends AbstractProtocol
         ],
     ];
 
+    protected function canExportServer(array $server): bool
+    {
+        return match ($server['type']) {
+            Server::TYPE_VMESS, Server::TYPE_VLESS, Server::TYPE_TROJAN => in_array(
+                data_get($server, 'protocol_settings.network', 'tcp'),
+                ['tcp', 'ws', 'grpc', 'h2', 'httpupgrade'],
+                true
+            ),
+            default => true,
+        };
+    }
+
     public function handle()
     {
         $servers = $this->servers;
@@ -68,7 +79,7 @@ class ClashMeta extends AbstractProtocol
 
         $template = subscribe_template('clashmeta');
 
-        $config = Yaml::parse($template);
+        $config = self::expandTemplateName(Yaml::parse($template), $appName);
         $proxy = [];
         $proxies = [];
 
@@ -144,7 +155,6 @@ class ClashMeta extends AbstractProtocol
         $config = $this->buildRules($config);
 
         $yaml = Yaml::dump($config, 2, 4, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE);
-        $yaml = str_replace('$app_name', admin_setting('app_name', 'XBoard'), $yaml);
         return response($yaml)
             ->header('content-type', 'text/yaml')
             ->header('subscription-userinfo', "upload={$user['u']}; download={$user['d']}; total={$user['transfer_enable']}; expire={$user['expired_at']}")
@@ -158,7 +168,7 @@ class ClashMeta extends AbstractProtocol
     public function buildRules($config)
     {
         // Force the current subscription domain to be a direct rule
-        $subsDomain = request()->header('Host');
+        $subsDomain = request()->getHost();
         if ($subsDomain) {
             array_unshift($config['rules'], "DOMAIN,{$subsDomain},DIRECT");
         }
@@ -271,8 +281,9 @@ class ClashMeta extends AbstractProtocol
 
         switch (data_get($protocol_settings, 'network')) {
             case 'tcp':
-                $array['network'] = data_get($protocol_settings, 'network_settings.header.type', 'tcp');
-                if (data_get($protocol_settings, 'network_settings.header.type', 'none') !== 'none') {
+                $headerType = data_get($protocol_settings, 'network_settings.header.type', 'none');
+                $array['network'] = $headerType === 'http' ? 'http' : 'tcp';
+                if ($headerType === 'http') {
                     if (
                         $httpOpts = array_filter([
                             'headers' => data_get($protocol_settings, 'network_settings.header.request.headers'),

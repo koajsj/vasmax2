@@ -3,10 +3,12 @@ package rollback
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"vasmax/internal/security"
 
@@ -15,6 +17,8 @@ import (
 
 // Snapshot 安装前状态快照
 type Snapshot struct {
+	directory     string
+	lock          *os.File
 	Timestamp     time.Time         `json:"timestamp"`
 	CoreVersions  map[string]string `json:"core_versions"`            // {"xray": "1.8.x", "singbox": "1.x.x"}
 	CoreBackups   []CoreBackup      `json:"core_backups,omitempty"`   // 新版核心二进制快照
@@ -98,7 +102,6 @@ var (
 
 // NewManager 创建回滚管理器
 func NewManager(snapshotDir string, logger *logrus.Logger) *Manager {
-	os.MkdirAll(snapshotDir, 0755)
 	return &Manager{
 		snapshotDir: snapshotDir,
 		logger:      logger,
@@ -107,7 +110,34 @@ func NewManager(snapshotDir string, logger *logrus.Logger) *Manager {
 
 // CreateSnapshot 记录安装前状态。extraPaths 用于调用方加入自定义 Nginx 配置目录等路径。
 func (m *Manager) CreateSnapshot(extraPaths ...string) (*Snapshot, error) {
+	if err := privateDirectory(m.snapshotDir); err != nil {
+		return nil, err
+	}
+	lock, err := lockSnapshots(m.snapshotDir)
+	if err != nil {
+		return nil, err
+	}
+	complete := false
+	var directory string
+	defer func() {
+		if !complete {
+			if directory != "" {
+				if err := os.RemoveAll(directory); err != nil {
+					m.logErrorf(err, "无法清理未完成的安装快照")
+				}
+			}
+			lock.Close()
+		}
+	}()
+
+	directory, err = os.MkdirTemp(m.snapshotDir, "install-")
+	if err != nil {
+		return nil, fmt.Errorf("创建独立快照目录: %w", err)
+	}
+
 	snap := &Snapshot{
+		directory:     directory,
+		lock:          lock,
 		Timestamp:     time.Now(),
 		CoreVersions:  make(map[string]string),
 		CoreBackups:   make([]CoreBackup, 0, len(coreSnapshotTargets)),
@@ -118,7 +148,7 @@ func (m *Manager) CreateSnapshot(extraPaths ...string) (*Snapshot, error) {
 	}
 
 	for _, target := range coreSnapshotTargets {
-		item, err := m.snapshotCore(target)
+		item, err := snapshotCore(directory, target)
 		if err != nil {
 			return nil, err
 		}
@@ -132,8 +162,8 @@ func (m *Manager) CreateSnapshot(extraPaths ...string) (*Snapshot, error) {
 		}
 	}
 
-	for _, item := range m.snapshotItems(extraPaths...) {
-		info, err := os.Stat(item.Path)
+	for _, item := range snapshotItems(directory, extraPaths...) {
+		info, err := os.Lstat(item.Path)
 		if err != nil {
 			if os.IsNotExist(err) {
 				snap.ConfigBackups = append(snap.ConfigBackups, item)
@@ -144,9 +174,6 @@ func (m *Manager) CreateSnapshot(extraPaths ...string) (*Snapshot, error) {
 		}
 		item.IsDir = info.IsDir()
 		item.Existed = true
-		if err := os.RemoveAll(item.BackupPath); err != nil {
-			return nil, fmt.Errorf("清理旧备份失败 %s: %w", item.BackupPath, err)
-		}
 		if err := copyPath(item.Path, item.BackupPath); err != nil {
 			return nil, fmt.Errorf("备份 %s 失败: %w", item.Path, err)
 		}
@@ -156,7 +183,7 @@ func (m *Manager) CreateSnapshot(extraPaths ...string) (*Snapshot, error) {
 
 	// 记录需要恢复的服务
 	for _, target := range serviceSnapshotTargets {
-		state, err := m.snapshotService(target)
+		state, err := snapshotService(directory, target)
 		if err != nil {
 			return nil, err
 		}
@@ -165,21 +192,41 @@ func (m *Manager) CreateSnapshot(extraPaths ...string) (*Snapshot, error) {
 			snap.Services = append(snap.Services, state.Name)
 		}
 	}
-	snapFile := filepath.Join(m.snapshotDir, "snapshot.json")
-	if err := security.AtomicWriteJSON(snapFile, snap, 0644); err != nil {
+	snapFile := filepath.Join(directory, "snapshot.json")
+	if err := security.AtomicWriteJSON(snapFile, snap, 0600); err != nil {
 		return nil, fmt.Errorf("保存快照元数据失败: %w", err)
 	}
 
+	if err := syncDirectory(directory); err != nil {
+		return nil, err
+	}
+	if err := syncDirectory(m.snapshotDir); err != nil {
+		return nil, err
+	}
+	if err := syncDirectory(filepath.Dir(m.snapshotDir)); err != nil {
+		return nil, err
+	}
+	complete = true
 	m.logInfo("安装快照已创建")
 	return snap, nil
 }
 
 // Rollback 恢复备份配置、核心二进制、重启服务
 func (m *Manager) Rollback(snap *Snapshot) error {
+	defer snap.lock.Close()
 	var errs []error
+	services := snap.Services
+	if len(snap.ServiceStates) > 0 {
+		services = make([]string, 0, len(snap.ServiceStates))
+		for _, state := range snap.ServiceStates {
+			services = append(services, state.Name)
+		}
+	}
+	if err := stopRollbackServices(services); err != nil {
+		return fmt.Errorf("回滚前无法停止核心服务，配置文件未恢复: %w", err)
+	}
 
-	// 阶段 A：恢复配置文件、核心二进制、服务文件和 enabled 状态。
-	// 只有阶段 A 完整成功后，才允许阶段 B 恢复 active 服务状态。
+	// Restore all files and unit enablement before starting any service.
 	for _, item := range snap.ConfigBackups {
 		if err := restoreBackupItem(item); err != nil {
 			m.logErrorf(err, "恢复 %s 失败", item.Path)
@@ -214,21 +261,28 @@ func (m *Manager) Rollback(snap *Snapshot) error {
 		}
 	}
 
-	allowServiceStart := len(errs) == 0
-
-	// 恢复服务文件和 systemd 状态
 	if len(snap.ServiceStates) > 0 {
 		for _, state := range snap.ServiceStates {
-			if err := restoreServiceState(state, allowServiceStart); err != nil {
-				m.logErrorf(err, "恢复 %s 服务状态失败", state.Name)
-				errs = append(errs, err)
+			if err := restoreServiceUnit(state); err != nil {
+				errs = append(errs, fmt.Errorf("恢复 %s 服务文件: %w", state.Name, err))
 			}
 		}
-	} else {
-		for _, svc := range snap.Services {
-			if err := rollbackCommandRun("systemctl", "restart", svc); err != nil {
-				m.logErrorf(err, "重启 %s 失败", svc)
-				errs = append(errs, err)
+		if err := rollbackCommandRun("systemctl", "daemon-reload"); err != nil {
+			errs = append(errs, fmt.Errorf("daemon-reload: %w", err))
+		}
+		if len(errs) == 0 {
+			for _, state := range snap.ServiceStates {
+				var action string
+				if state.Enabled {
+					action = "enable"
+				} else if state.Existed {
+					action = "disable"
+				}
+				if action != "" {
+					if err := rollbackCommandRun("systemctl", action, state.Name); err != nil {
+						errs = append(errs, fmt.Errorf("%s %s: %w", action, state.Name, err))
+					}
+				}
 			}
 		}
 	}
@@ -238,37 +292,84 @@ func (m *Manager) Rollback(snap *Snapshot) error {
 		return fmt.Errorf("回滚部分失败: %w", err)
 	}
 
+	if len(snap.Services) > 0 {
+		args := append([]string{"start"}, snap.Services...)
+		if err := rollbackCommandRun("systemctl", args...); err != nil {
+			return errors.Join(fmt.Errorf("恢复核心服务运行状态失败: %w", err), stopRollbackServices(snap.Services))
+		}
+	}
 	m.logInfo("回滚完成")
 	return nil
 }
 
 // CleanSnapshot 安装成功后清理快照
 func (m *Manager) CleanSnapshot(snap *Snapshot) error {
-	for _, item := range snap.ConfigBackups {
-		os.RemoveAll(item.BackupPath)
+	defer snap.lock.Close()
+	if err := os.RemoveAll(snap.directory); err != nil {
+		return err
 	}
-	for _, item := range snap.CoreBackups {
-		if item.BackupPath != "" {
-			os.RemoveAll(item.BackupPath)
-		}
+	if err := syncDirectory(m.snapshotDir); err != nil {
+		return err
 	}
-	for _, state := range snap.ServiceStates {
-		if state.BackupPath != "" {
-			os.RemoveAll(state.BackupPath)
-		}
-	}
-	os.Remove(filepath.Join(m.snapshotDir, "snapshot.json"))
 	m.logInfo("快照已清理")
 	return nil
 }
 
-func (m *Manager) snapshotCore(target coreSnapshotTarget) (CoreBackup, error) {
+func lockSnapshots(dir string) (*os.File, error) {
+	file, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = errors.New("快照锁必须是普通文件")
+	}
+	if err == nil {
+		err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	}
+	if err != nil {
+		file.Close()
+		return nil, fmt.Errorf("获取快照锁: %w", err)
+	}
+	return file, nil
+}
+
+func privateDirectory(path string) error {
+	if err := os.MkdirAll(path, 0700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0022 != 0 {
+		return fmt.Errorf("快照或锁目录的归属或权限不安全: %s", path)
+	}
+	if info.Mode().Perm() != 0700 {
+		return os.Chmod(path, 0700)
+	}
+	return nil
+}
+
+func syncDirectory(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := dir.Sync(); err != nil {
+		return fmt.Errorf("同步目录 %s: %w", path, err)
+	}
+	return nil
+}
+
+func snapshotCore(directory string, target coreSnapshotTarget) (CoreBackup, error) {
 	item := CoreBackup{
 		Name:       target.name,
 		BinaryPath: target.binaryPath,
-		BackupPath: filepath.Join(m.snapshotDir, fmt.Sprintf("core_%s.bak", target.name)),
+		BackupPath: filepath.Join(directory, fmt.Sprintf("core_%s.bak", target.name)),
 	}
-	if _, err := os.Stat(target.binaryPath); err != nil {
+	if _, err := os.Lstat(target.binaryPath); err != nil {
 		if os.IsNotExist(err) {
 			item.BackupPath = ""
 			return item, nil
@@ -276,24 +377,21 @@ func (m *Manager) snapshotCore(target coreSnapshotTarget) (CoreBackup, error) {
 		return item, fmt.Errorf("检查核心 %s 失败: %w", target.name, err)
 	}
 	item.Existed = true
-	if err := os.RemoveAll(item.BackupPath); err != nil {
-		return item, fmt.Errorf("清理核心备份 %s 失败: %w", item.BackupPath, err)
-	}
 	if err := copyPath(target.binaryPath, item.BackupPath); err != nil {
 		return item, fmt.Errorf("备份核心 %s 失败: %w", target.name, err)
 	}
 	return item, nil
 }
 
-func (m *Manager) snapshotService(target serviceSnapshotTarget) (ServiceState, error) {
+func snapshotService(directory string, target serviceSnapshotTarget) (ServiceState, error) {
 	state := ServiceState{
 		Name:        target.name,
 		ServicePath: target.servicePath,
-		BackupPath:  filepath.Join(m.snapshotDir, fmt.Sprintf("service_%s.bak", safeBackupName(target.name))),
+		BackupPath:  filepath.Join(directory, fmt.Sprintf("service_%s.bak", safeBackupName(target.name))),
 		Enabled:     rollbackCommandRun("systemctl", "is-enabled", "--quiet", target.name) == nil,
 		Active:      rollbackCommandRun("systemctl", "is-active", "--quiet", target.name) == nil,
 	}
-	if _, err := os.Stat(target.servicePath); err != nil {
+	if _, err := os.Lstat(target.servicePath); err != nil {
 		if os.IsNotExist(err) {
 			state.BackupPath = ""
 			return state, nil
@@ -301,16 +399,13 @@ func (m *Manager) snapshotService(target serviceSnapshotTarget) (ServiceState, e
 		return state, fmt.Errorf("检查服务文件 %s 失败: %w", target.servicePath, err)
 	}
 	state.Existed = true
-	if err := os.RemoveAll(state.BackupPath); err != nil {
-		return state, fmt.Errorf("清理服务备份 %s 失败: %w", state.BackupPath, err)
-	}
 	if err := copyPath(target.servicePath, state.BackupPath); err != nil {
 		return state, fmt.Errorf("备份服务 %s 失败: %w", target.name, err)
 	}
 	return state, nil
 }
 
-func (m *Manager) snapshotItems(extraPaths ...string) []BackupItem {
+func snapshotItems(directory string, extraPaths ...string) []BackupItem {
 	paths := make([]configSnapshotTarget, 0, len(configSnapshotTargets)+len(extraPaths))
 	paths = append(paths, configSnapshotTargets...)
 	for i, path := range extraPaths {
@@ -330,12 +425,12 @@ func (m *Manager) snapshotItems(extraPaths ...string) []BackupItem {
 		}
 		seen[clean] = true
 		var mode uint32
-		if info, err := os.Stat(clean); err == nil {
+		if info, err := os.Lstat(clean); err == nil {
 			mode = uint32(info.Mode())
 		}
 		items = append(items, BackupItem{
 			Path:       clean,
-			BackupPath: filepath.Join(m.snapshotDir, p.name+".bak"),
+			BackupPath: filepath.Join(directory, p.name+".bak"),
 			Mode:       mode,
 		})
 	}
@@ -357,14 +452,24 @@ func copyPath(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	if info.IsDir() {
+	switch {
+	case info.IsDir():
 		return copyDir(src, dst, info.Mode())
+	case info.Mode().IsRegular():
+		return copyFile(src, dst, info.Mode())
+	case info.Mode()&os.ModeSymlink != 0:
+		link, err := os.Readlink(src)
+		if err != nil {
+			return err
+		}
+		return os.Symlink(link, dst)
+	default:
+		return fmt.Errorf("无法备份特殊文件 %s", src)
 	}
-	return copyFile(src, dst, info.Mode())
 }
 
 func copyDir(src, dst string, mode os.FileMode) error {
-	if err := os.MkdirAll(dst, mode); err != nil {
+	if err := os.Mkdir(dst, 0700); err != nil {
 		return err
 	}
 	entries, err := os.ReadDir(src)
@@ -378,33 +483,63 @@ func copyDir(src, dst string, mode os.FileMode) error {
 			return err
 		}
 	}
-	return os.Chmod(dst, mode)
+	if err := os.Chmod(dst, mode); err != nil {
+		return err
+	}
+	return syncDirectory(dst)
 }
 
 func copyFile(src, dst string, mode os.FileMode) error {
-	data, err := os.ReadFile(src)
+	source, err := os.Open(src)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+	defer source.Close()
+
+	file, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
 		return err
 	}
-	return security.AtomicWrite(dst, data, mode)
+	if _, err = io.Copy(file, source); err == nil {
+		err = file.Chmod(mode)
+	}
+	if err == nil {
+		err = file.Sync()
+	}
+	return errors.Join(err, file.Close())
 }
 
 func restorePath(backupPath, targetPath string) error {
-	if _, err := os.Stat(backupPath); err != nil {
+	parent := filepath.Dir(targetPath)
+	if err := os.MkdirAll(parent, 0755); err != nil {
 		return err
 	}
-	if _, err := os.Stat(targetPath); err == nil {
-		failedPath := fmt.Sprintf("%s.failed.%d", targetPath, time.Now().UnixNano())
+	staging, err := os.MkdirTemp(parent, ".vasmax-restore-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging)
+	replacement := filepath.Join(staging, "replacement")
+	if err := copyPath(backupPath, replacement); err != nil {
+		return err
+	}
+
+	var failedPath string
+	if _, err := os.Lstat(targetPath); err == nil {
+		failedPath = fmt.Sprintf("%s.failed.%d", targetPath, time.Now().UnixNano())
 		if err := os.Rename(targetPath, failedPath); err != nil {
 			return fmt.Errorf("move current target aside: %w", err)
 		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	return copyPath(backupPath, targetPath)
+	if err := os.Rename(replacement, targetPath); err != nil {
+		if failedPath != "" {
+			return errors.Join(err, os.Rename(failedPath, targetPath))
+		}
+		return err
+	}
+	return syncDirectory(parent)
 }
 
 func restoreBackupItem(item BackupItem) error {
@@ -423,7 +558,7 @@ func pathExists(path string) bool {
 	if strings.TrimSpace(path) == "" {
 		return false
 	}
-	_, err := os.Stat(path)
+	_, err := os.Lstat(path)
 	return err == nil
 }
 
@@ -441,38 +576,37 @@ func restoreCoreBackup(item CoreBackup) error {
 	return errors.Join(errs...)
 }
 
-func restoreServiceState(state ServiceState, allowStart bool) error {
-	var errs []error
-	_ = rollbackCommandRun("systemctl", "stop", state.Name)
+func restoreServiceUnit(state ServiceState) error {
 	if state.Existed {
-		if err := restorePath(state.BackupPath, state.ServicePath); err != nil {
-			errs = append(errs, err)
-		}
-	} else if err := os.Remove(state.ServicePath); err != nil && !os.IsNotExist(err) {
-		errs = append(errs, err)
+		return restorePath(state.BackupPath, state.ServicePath)
 	}
-
-	if err := rollbackCommandRun("systemctl", "daemon-reload"); err != nil {
-		errs = append(errs, fmt.Errorf("daemon-reload: %w", err))
+	if _, err := os.Lstat(state.ServicePath); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
 	}
-
-	if state.Enabled {
-		if err := rollbackCommandRun("systemctl", "enable", state.Name); err != nil {
-			errs = append(errs, fmt.Errorf("enable %s: %w", state.Name, err))
-		}
-	} else {
-		_ = rollbackCommandRun("systemctl", "disable", state.Name)
+	if err := rollbackCommandRun("systemctl", "disable", state.Name); err != nil {
+		return fmt.Errorf("disable %s: %w", state.Name, err)
 	}
+	return os.Remove(state.ServicePath)
+}
 
-	canStart := allowStart && len(errs) == 0
-	if state.Active && canStart {
-		if err := rollbackCommandRun("systemctl", "restart", state.Name); err != nil {
-			errs = append(errs, fmt.Errorf("restart %s: %w", state.Name, err))
+// A fresh install can abort before creating either unit.
+func stopRollbackServices(services []string) error {
+	var errs []error
+	for _, name := range services {
+		state, err := rollbackCommandOutput("systemctl", "show", "--property=ActiveState", "--value", name)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("读取 %s 状态: %w", name, err))
+			continue
 		}
-	} else if state.Active {
-		errs = append(errs, fmt.Errorf("%s was active before rollback but was left stopped because file restore had critical errors", state.Name))
-	} else {
-		_ = rollbackCommandRun("systemctl", "stop", state.Name)
+		switch strings.TrimSpace(string(state)) {
+		case "inactive", "failed":
+			continue
+		}
+		if err := rollbackCommandRun("systemctl", "stop", name); err != nil {
+			errs = append(errs, fmt.Errorf("stop %s: %w", name, err))
+		}
 	}
 	return errors.Join(errs...)
 }

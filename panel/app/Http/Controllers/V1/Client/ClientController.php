@@ -8,7 +8,6 @@ use App\Protocols\General;
 use App\Services\Plugin\HookManager;
 use App\Services\SubscriptionCatalog;
 use App\Services\UserService;
-use App\Utils\Helper;
 use Illuminate\Http\Request;
 
 class ClientController extends Controller
@@ -54,7 +53,7 @@ class ClientController extends Controller
         $deviceUrl = null;
         $device = $request->attributes->get('subscription.device');
         if ($device !== null) {
-            $deviceServers = $catalog->forDeviceServers($user, $device, $catalog->serversFor($user, $request));
+            $deviceServers = $catalog->forDeviceServers($user, $device, $catalog->serversFor($user, $request, forDevice: true));
             abort_if($deviceServers === [], 503, 'Device credentials are awaiting node confirmation');
             $deviceUrl = $catalog->deviceUrl($user, $device);
             abort_if($deviceUrl === null, 503, 'Subscription URL is not configured safely');
@@ -108,7 +107,6 @@ class ClientController extends Controller
             filterKeywords: $filterKeywords
         );
 
-        $this->setSubscribeInfoToServers($serversFiltered, $user, count($servers) - count($serversFiltered));
         $serversFiltered = $this->addPrefixToServerName($serversFiltered);
 
         // Instantiate the protocol class with filtered servers and client info
@@ -118,6 +116,9 @@ class ClientController extends Controller
             'clientName' => $clientInfo['name'] ?? null,
             'clientVersion' => $clientInfo['version'] ?? null
         ]);
+
+        // Apply the same exportability rules as explicitly selected formats.
+        $protocolInstance->restrictExportableServers(static fn (array $server): bool => true);
 
         return $protocolInstance->handle();
     }
@@ -227,36 +228,6 @@ class ClientController extends Controller
             'name' => $clientName,
             'version' => $clientVersion
         ];
-    }
-
-    private function setSubscribeInfoToServers(&$servers, $user, $rejectServerCount = 0)
-    {
-        if (!isset($servers[0]))
-            return;
-        if ($rejectServerCount > 0) {
-            array_unshift($servers, array_merge($servers[0], [
-                'name' => "过滤掉{$rejectServerCount}条线路",
-            ]));
-        }
-        if (!(int) admin_setting('show_info_to_server_enable', 0))
-            return;
-        $useTraffic = $user['u'] + $user['d'];
-        $totalTraffic = $user['transfer_enable'];
-        $remainingTraffic = Helper::trafficConvert($totalTraffic - $useTraffic);
-        $expiredDate = $user['expired_at'] ? date('Y-m-d', $user['expired_at']) : __('长期有效');
-        $userService = new UserService();
-        $resetDay = $userService->getResetDay($user);
-        array_unshift($servers, array_merge($servers[0], [
-            'name' => "套餐到期：{$expiredDate}",
-        ]));
-        if ($resetDay) {
-            array_unshift($servers, array_merge($servers[0], [
-                'name' => "距离下次重置剩余：{$resetDay} 天",
-            ]));
-        }
-        array_unshift($servers, array_merge($servers[0], [
-            'name' => "剩余流量：{$remainingTraffic}",
-        ]));
     }
 
     private function addPrefixToServerName(array $servers): array

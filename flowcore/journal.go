@@ -33,6 +33,7 @@ type journalEntry struct {
 	Domain        string `json:"domain,omitempty"`
 	DestinationIP string `json:"destination_ip,omitempty"`
 	Direction     string `json:"direction,omitempty"`
+	EndpointWrite bool   `json:"endpoint_write,omitempty"`
 	Bytes         int64  `json:"bytes"`
 	GrantID       string `json:"grant_id,omitempty"`
 }

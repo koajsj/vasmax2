@@ -10,12 +10,12 @@ use App\Jobs\SendEmailJob;
 use App\Models\Plan;
 use App\Models\User;
 use App\Services\Auth\WebCredentials;
+use App\Services\SubscriptionCatalog;
 use App\Services\UserService;
 use App\Traits\QueryOperators;
 use App\Utils\Helper;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
-use Illuminate\Http\JsonResponse;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -28,20 +28,26 @@ class UserController extends Controller
     private const USER_QUERY_FIELDS = [
         'id', 'username', 'email', 'banned', 'suspended_at', 'closed_at', 'u', 'd', 'total_used',
         'transfer_enable', 'expired_at', 'created_at', 'updated_at', 'last_login_at',
-        'plan_id', 'group_id', 'group_ids', 'invite_user_id', 'remarks', 'balance', 'commission_balance',
-        'commission_rate', 'device_limit', 'speed_limit', 'is_admin', 'is_staff', 'reset_count',
+        'plan_id', 'group_id', 'group_ids', 'remarks',
+        'device_limit', 'speed_limit', 'is_admin', 'is_staff', 'reset_count',
     ];
 
-    private const USER_FILTER_RELATIONS = ['plan.name', 'group.name', 'invite_user.email'];
+    private const USER_FILTER_RELATIONS = ['plan.name', 'group.name'];
 
     public function resetSecret(Request $request)
     {
-        $user = User::find($request->input('id'));
-        if (!$user)
-            return $this->fail([400202, '用户不存在']);
-        $user->token = Helper::guid();
-        $user->uuid = Helper::guid(true);
-        return $this->success($user->save());
+        $data = $request->validate(['id' => ['required', 'integer', 'min:1']]);
+        DB::transaction(function () use ($data, $request): void {
+            $user = User::lockForUpdate()->findOrFail($data['id']);
+            abort_if($user->is_admin || $user->is_staff || $user->closed_at !== null, 403);
+            $user->token = bin2hex(random_bytes(16));
+            $user->uuid = Helper::guid(true);
+            $user->subscription_updated_at = time();
+            $user->saveOrFail();
+            WebCredentials::record($user, $request->user()->id, 'proxy_credentials_rotated_by_admin', $request->ip());
+        });
+
+        return $this->success(true)->header('Cache-Control', 'no-store');
     }
 
     /**
@@ -190,7 +196,7 @@ class UserController extends Controller
         $current = (int) ($page['current'] ?? 1);
         $pageSize = (int) ($page['pageSize'] ?? 10);
 
-        $userModel = User::with(['plan:id,name', 'invite_user:id,email', 'group:id,name'])
+        $userModel = User::with(['plan:id,name', 'group:id,name'])
             ->select(DB::raw('*, (u+d) as total_used'));
 
         $this->applyFiltersAndSorts($request, $userModel);
@@ -213,11 +219,7 @@ class UserController extends Controller
      */
     public static function transformUserData(User $user): array
     {
-        $user = $user->toArray();
-        $user['balance'] = $user['balance'] / 100;
-        $user['commission_balance'] = $user['commission_balance'] / 100;
-        $user['subscribe_url'] = Helper::getSubscribeUrl($user['token']);
-        return $user;
+        return $user->toArray() + ['subscribe_url' => app(SubscriptionCatalog::class)->baseUrl($user)];
     }
 
     public function getUserInfoById(Request $request)
@@ -227,7 +229,7 @@ class UserController extends Controller
         ], [
             'id.required' => '用户ID不能为空'
         ]);
-        $user = User::with('invite_user:id,email,username')->findOrFail($request->input('id'));
+        $user = User::findOrFail($request->input('id'));
         return $this->success($user)->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
     }
 
@@ -240,8 +242,12 @@ class UserController extends Controller
 
         try {
             DB::transaction(function () use ($id, $params, $password, $credentials, $request): void {
+                $plan = isset($params['plan_id'])
+                    ? Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($params['plan_id'])
+                    : null;
                 $user = User::lockForUpdate()->findOrFail($id);
                 abort_if($user->closed_at !== null, 409);
+                abort_if(($user->is_admin || $user->is_staff) && !$user->is($request->user()), 403);
 
                 if (array_key_exists('banned', $params) && $params['banned'] && ($user->is_admin || $user->is_staff)) {
                     abort(403);
@@ -256,12 +262,15 @@ class UserController extends Controller
                 if (isset($params['username'])) {
                     $params['username'] = strtolower($params['username']);
                 }
-                if (isset($params['plan_id'])) {
-                    $params['group_id'] = Plan::findOrFail($params['plan_id'])->group_id;
-                }
                 $user->fill($params);
+                if ($user->isDirty('plan_id')) {
+                    $user->group_id = $plan?->group_id;
+                    if ($plan !== null) {
+                        $user->fill(array_diff_key($plan->accountLimits(), $params));
+                    }
+                }
                 if ($password !== null) {
-                    $credentials->replace($user, $password, false);
+                    $credentials->replace($user, $password, !$user->is_admin && !$user->is_staff);
                     WebCredentials::record($user, $request->user()->id, 'password_reset_by_admin', $request->ip());
                 } elseif ($user->isDirty(['banned', 'email', 'username', 'is_admin', 'is_staff', 'expired_at'])) {
                     $credentials->revoke($user);
@@ -276,57 +285,21 @@ class UserController extends Controller
         return $this->success(true);
     }
 
-    public function setInviteUser(Request $request): JsonResponse
-    {
-        $data = $request->validate([
-            'id' => 'required|integer|min:1',
-            'invite_user_id' => 'sometimes|nullable|integer|min:1',
-            'invite_user_email' => 'sometimes|nullable|email|max:254',
-        ]);
-        $byId = array_key_exists('invite_user_id', $data);
-        abort_if($byId === array_key_exists('invite_user_email', $data), 422, '请提供一个邀请人字段');
-        $inviterId = $data['invite_user_id'] ?? null;
-        $email = $data['invite_user_email'] ?? null;
-        if ($email !== null) {
-            $inviterId = User::where('email', $email)->value('id');
-            abort_if($inviterId === null, 404, '邀请人不存在');
-        }
-
-        $userId = (int) $data['id'];
-        abort_if($inviterId !== null && (int) $inviterId === $userId, 422, '账号不能邀请自己');
-        DB::transaction(function () use ($userId, $inviterId, $email): void {
-            $ids = $inviterId === null ? [$userId] : [$userId, $inviterId];
-            $users = User::query()->whereIntegerInRaw('id', $ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
-            $user = $users->get($userId);
-            abort_unless($user && $user->closed_at === null, 404, '账号不存在');
-            if ($inviterId !== null) {
-                $inviter = $users->get($inviterId);
-                abort_unless($inviter && $inviter->closed_at === null
-                    && ($email === null || strcasecmp((string) $inviter->email, $email) === 0), 404, '邀请人不存在');
-                abort_if((int) $inviter->invite_user_id === $userId, 422, '两个账号不能互相邀请');
-            }
-            $user->invite_user_id = $inviterId;
-            $user->saveOrFail();
-        }, 3);
-        return $this->success(true);
-    }
-
     /**
      * 导出用户数据为CSV格式
      *
      * @param Request $request
      * @return \Symfony\Component\HttpFoundation\StreamedResponse
      */
-    public function dumpCSV(Request $request)
+    public function dumpCSV(Request $request, SubscriptionCatalog $catalog)
     {
 
         // 优化查询：使用with预加载plan关系，避免N+1问题
         $query = User::with('plan:id,name')
             ->orderBy('id', 'asc')
             ->select([
+                'id',
                 'email',
-                'balance',
-                'commission_balance',
                 'transfer_enable',
                 'u',
                 'd',
@@ -339,7 +312,7 @@ class UserController extends Controller
 
         $filename = 'users_' . date('Y-m-d_His') . '.csv';
 
-        return response()->streamDownload(function () use ($query) {
+        return response()->streamDownload(function () use ($query, $catalog) {
             // 打开输出流
             $output = fopen('php://output', 'w');
 
@@ -349,8 +322,6 @@ class UserController extends Controller
             // 写入CSV头部
             fputcsv($output, [
                 '邮箱',
-                '余额',
-                '推广佣金',
                 '总流量',
                 '剩余流量',
                 '套餐到期时间',
@@ -359,24 +330,22 @@ class UserController extends Controller
             ]);
 
             // 分批处理数据以减少内存使用
-            $query->chunk(500, function ($users) use ($output) {
+            $query->chunkById(500, function ($users) use ($output, $catalog) {
                 foreach ($users as $user) {
                     try {
                         $row = [
                             self::csvCell($user->email),
-                            number_format($user->balance / 100, 2),
-                            number_format($user->commission_balance / 100, 2),
                             Helper::trafficConvert($user->transfer_enable),
                             Helper::trafficConvert($user->transfer_enable - ($user->u + $user->d)),
                             $user->expired_at ? date('Y-m-d H:i:s', $user->expired_at) : '长期有效',
                             $user->plan ? self::csvCell($user->plan->name) : '无订阅',
-                            Helper::getSubscribeUrl($user->token)
+                            $catalog->baseUrl($user)
                         ];
                         fputcsv($output, $row);
                     } catch (\Exception $e) {
-                        Log::error('CSV导出错误: ' . $e->getMessage(), [
+                        Log::error('用户 CSV 行导出失败', [
                             'user_id' => $user->id,
-                            'email' => $user->email
+                            'exception' => $e::class,
                         ]);
                         continue; // 继续处理下一条记录
                     }

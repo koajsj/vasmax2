@@ -1,6 +1,6 @@
 # Xboard-Plus Deployment Guide for aaPanel Environment
 
-> Historical Xboard-Plus instructions. Use the [VasmaX2 deployment and recovery guide](../../../../deploy/VPS.md) for this repository.
+> Historical Xboard-Plus instructions. The examples include certificate-verification bypass and destructive checkout commands from the old setup. For VasmaX2, use the [VPS deployment and recovery guide](../../../../deploy/VPS.md).
 
 ## Table of Contents
 1. [Requirements](#requirements)

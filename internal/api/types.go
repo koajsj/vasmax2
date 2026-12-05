@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+
+	"vasmax/internal/security"
 )
 
 // NodeConfig 从 xboard API 获取的节点配置
@@ -16,6 +18,25 @@ type NodeConfig struct {
 		PushInterval int `json:"push_interval"`
 		PullInterval int `json:"pull_interval"`
 	} `json:"base_config"`
+}
+
+// Validate checks fields that affect local listeners and polling timers.
+func (c NodeConfig) Validate() error {
+	if c.ServerPort != 0 {
+		if err := security.ValidatePort(c.ServerPort); err != nil {
+			return err
+		}
+	}
+	if c.ServerName != "" {
+		if err := security.ValidateDomain(c.ServerName); err != nil {
+			return fmt.Errorf("server_name: %w", err)
+		}
+	}
+	pull, push := c.BaseConfig.PullInterval, c.BaseConfig.PushInterval
+	if pull < 0 || pull > 86400 || push < 0 || push > 86400 {
+		return fmt.Errorf("poll intervals must be between 0 and 86400 seconds")
+	}
+	return nil
 }
 
 // RouteRule is the structured route format returned by Xboard UniProxy.

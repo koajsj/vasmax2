@@ -18,13 +18,12 @@ class PassportRoute
             $router->post('/auth/register', [AuthController::class, 'register']);
             $router->post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:15,1,passport-login');
             $router->post('/auth/logout', [AuthController::class, 'logout'])->middleware('throttle:60,1,passport-logout');
-            $router->get ('/auth/token2Login', [AuthController::class, 'token2Login']);
+            $router->get('/auth/token2Login', [AuthController::class, 'token2Login'])->middleware('throttle:15,1,passport-exchange');
             $router->post('/auth/forget', [AuthController::class, 'forget'])->middleware('throttle:5,1,passport-recovery');
             $router->post('/auth/getQuickLoginUrl', [AuthController::class, 'getQuickLoginUrl']);
             $router->post('/auth/loginWithMailLink', [AuthController::class, 'loginWithMailLink'])->middleware('throttle:5,1,passport-recovery');
             // Comm
             $router->post('/comm/sendEmailVerify', [CommController::class, 'sendEmailVerify'])->middleware('throttle:5,1,passport-recovery');
-            $router->post('/comm/pv', [CommController::class, 'pv']);
         });
 
         // 本地验证码（公开接口，无需认证，限速防刷）

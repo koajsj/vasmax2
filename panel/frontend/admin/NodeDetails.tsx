@@ -15,15 +15,20 @@ type Node = {
     route_ids: (string | number)[] | null;
     required_core: string | null;
     managed: boolean;
+    flow_accounting: boolean;
     maintenance_available: boolean;
     drained: boolean;
     operation_id: string | null;
     maintenance_applied_at: number | null;
     maintenance_error: string | null;
-    upload_bytes: string | null;
-    download_bytes: string | null;
+    signed_upload_bytes: string | number | null;
+    signed_download_bytes: string | number | null;
     managed_upload_bytes: string | null;
     managed_download_bytes: string | null;
+    managed_uncertain_bytes: string | number | null;
+    managed_xray_pipe_bytes: string | number | null;
+    managed_xray_endpoint_upload_bytes: string | number | null;
+    managed_xray_endpoint_download_bytes: string | number | null;
 };
 
 const integerIds = (value: string) => value.split(",").map((id) => id.trim()).filter(Boolean).map(Number);
@@ -117,8 +122,21 @@ export function NodeDetails({ id, request, editable, onChanged, onClose }: {
             <dl>
                 <dt>协议与地址</dt><dd>{node.protocol} · {node.host} · {node.port} · 监听端口 {node.server_port}</dd>
                 <dt>核心与身份</dt><dd>{node.required_core ?? "无托管核心"} · {node.managed ? "已配置节点签名" : "未配置节点签名"}</dd>
-                <dt>今日核心计量（UTC，上行 / 下行）</dt><dd>{node.managed_upload_bytes ?? "未知"} / {node.managed_download_bytes ?? "未知"} B</dd>
-                <dt>今日旧节点统计（UTC，单列显示）</dt><dd>{node.upload_bytes ?? "未知"} / {node.download_bytes ?? "未知"} B</dd>
+                <dt>今日适配器计量（UTC，上行 / 下行）</dt><dd>{node.managed_upload_bytes ?? "未知"} / {node.managed_download_bytes ?? "未知"} B</dd>
+                {Number(node.managed_uncertain_bytes) > 0 && <>
+                    <dt>未确认写入上界</dt><dd>{node.managed_uncertain_bytes} B</dd>
+                </>}
+                {Number(node.managed_xray_endpoint_upload_bytes) > 0 && <>
+                    <dt>其中 Xray 上行端点写入</dt><dd>{node.managed_xray_endpoint_upload_bytes} B</dd>
+                </>}
+                {Number(node.managed_xray_endpoint_download_bytes) > 0 && <>
+                    <dt>其中 Xray 下行端点写入</dt><dd>{node.managed_xray_endpoint_download_bytes} B</dd>
+                </>}
+                {Number(node.managed_xray_pipe_bytes) > 0 && <>
+                    <dt>其中 Xray 管道计量</dt><dd>{node.managed_xray_pipe_bytes} B，可能包含未写至目标端点的字节。</dd>
+                </>}
+                <dt>今日签名流量（UTC，上行 / 下行）</dt><dd>{node.signed_upload_bytes ?? "未知"} / {node.signed_download_bytes ?? "未知"} B</dd>
+                <dt>历史节点流量</dt><dd>历史 ID 归属未确认，保留在历史统计中。</dd>
                 <dt>维护状态</dt><dd>{node.drained ? "面板已设置停用" : "面板允许使用"} · {status(node)}{node.operation_id && <small> {node.operation_id}</small>}</dd>
             </dl>
             {editable && form && <>
@@ -126,12 +144,15 @@ export function NodeDetails({ id, request, editable, onChanged, onClose }: {
                     event.preventDefault();
                     if (!window.confirm("保存节点配置？变更会在节点后续同步时应用。")) return;
                     void update("", "PATCH", {
-                        name: form.name, rate: Number(form.rate), show: form.show,
+                        name: form.name, show: form.show,
+                        ...(!node.flow_accounting && { rate: Number(form.rate) }),
                         group_ids: integerIds(form.groups), route_ids: integerIds(form.routes),
                     }, "面板已保存。节点应用请看回执。");
                 }}>
                     <label>名称 <input required disabled={busy} maxLength={100} value={form.name} onChange={(e) => changeForm({ name: e.target.value })} /></label>
-                    <label>流量倍率 <input required disabled={busy} type="number" min="0" max="1000" step="0.001" value={form.rate} onChange={(e) => changeForm({ rate: e.target.value })} /></label>
+                    {node.flow_accounting
+                        ? <p className="subtle">托管核心按自身计量口径扣减额度。</p>
+                        : <label>旧节点流量倍率 <input required disabled={busy} type="number" min="0" max="1000" step="0.001" value={form.rate} onChange={(e) => changeForm({ rate: e.target.value })} /></label>}
                     <label>分组 ID（逗号分隔） <input disabled={busy} value={form.groups} pattern="[0-9, ]*" onChange={(e) => changeForm({ groups: e.target.value })} /></label>
                     <label>路由 ID（逗号分隔） <input disabled={busy} value={form.routes} pattern="[0-9, ]*" onChange={(e) => changeForm({ routes: e.target.value })} /></label>
                     <label className="check"><input disabled={busy} type="checkbox" checked={form.show} onChange={(e) => changeForm({ show: e.target.checked })} />在订阅中显示</label>

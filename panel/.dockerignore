@@ -1,5 +1,8 @@
 /node_modules
 /config/v2board.php
+/config/googleCloudStorageKey.json
+/docs
+/README.md
 /public/hot
 /public/storage
 /public/env.example.js
@@ -23,5 +26,10 @@ docker-compose.yml
 /docker
 /public/build
 /.git
-/.env.*
+**/.env
+**/.env.*
 !/.env.example
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx

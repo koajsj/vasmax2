@@ -1,10 +1,20 @@
 <?php
 
 use Illuminate\Support\Str;
-use Linfo\Linfo;
 
-// $lInfo = new Linfo();
-// $parser = $lInfo->getParser();
+$profile = env('VASMAX_RESOURCE_PROFILE') ?: 'legacy';
+if (!in_array($profile, ['legacy', 'low', 'standard', 'custom'], true)) {
+    throw new InvalidArgumentException('VASMAX_RESOURCE_PROFILE must be legacy, low, standard, or custom.');
+}
+$compact = in_array($profile, ['low', 'custom'], true);
+$compactWorkers = $profile === 'custom' ? filter_var(
+    env('VASMAX_QUEUE_WORKERS', 2),
+    FILTER_VALIDATE_INT,
+    ['options' => ['min_range' => 1, 'max_range' => 8]],
+) : 1;
+if ($compactWorkers === false) {
+    throw new InvalidArgumentException('VASMAX_QUEUE_WORKERS must be an integer between 1 and 8.');
+}
 
 return [
 
@@ -169,24 +179,36 @@ return [
     */
 
     'environments' => [
-        'production' => [
+        'production' => $compact ? [
+            'private-use' => [
+                'connection' => 'redis',
+                'queue' => ['node_sync', 'traffic_fetch', 'stat', 'user_alive_sync', 'default', 'send_email', 'send_telegram', 'send_email_mass'],
+                'balance' => false,
+                'minProcesses' => $compactWorkers,
+                'maxProcesses' => $compactWorkers,
+                'maxJobs' => 500,
+                'tries' => 3,
+                'timeout' => 60,
+                'backoff' => [3, 10, 30],
+            ],
+        ] : [
             'data-pipeline' => [
                 'connection' => 'redis',
                 'queue' => ['traffic_fetch', 'stat', 'user_alive_sync'],
                 'balance' => 'auto',
                 'autoScalingStrategy' => 'time',
                 'minProcesses' => 1,
-                'maxProcesses' => 8,
+                'maxProcesses' => $profile === 'standard' ? 3 : 8,
                 'balanceCooldown' => 1,
                 'tries' => 3,
                 'timeout' => 30,
             ],
-            'business' => [
+            'general' => [
                 'connection' => 'redis',
                 'queue' => ['default'],
                 'balance' => 'simple',
                 'minProcesses' => 1,
-                'maxProcesses' => 3,
+                'maxProcesses' => $profile === 'standard' ? 1 : 3,
                 'tries' => 3,
                 'timeout' => 30,
             ],
@@ -196,7 +218,7 @@ return [
                 'balance' => 'auto',
                 'autoScalingStrategy' => 'size',
                 'minProcesses' => 1,
-                'maxProcesses' => 3,
+                'maxProcesses' => $profile === 'standard' ? 1 : 3,
                 'tries' => 3,
                 'timeout' => 60,
                 'backoff' => [3, 10, 30],

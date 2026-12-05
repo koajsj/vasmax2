@@ -35,7 +35,7 @@ class TelegramService
             'chat_id' => $chatId,
             'text' => $text,
             'parse_mode' => $parseMode ?: null,
-        ]);
+        ], true);
     }
 
     public function approveChatJoinRequest(int $chatId, int $userId): void

@@ -1,5 +1,7 @@
 # 上游与导入记录
 
+2026-12-05 对照锁定上游快照复核 Xray 的 pipe、Freedom、首次响应和 Mux 写入。功能补丁覆盖 Freedom 直连上行与使用原生 TCP 写入的 Trojan 和部分 VLESS 下行。两套核心的上游提交和依赖补丁保持原版本。 [源代码证据](FULL_PROJECT_REVIEW.md#xray-端点计量) · [补丁摘要](CAPABILITIES.md#核心一致性清单)
+
 | 组件 | 源仓库 | 本地基线 |
 | --- | --- | --- |
 | VasmaX | [koajsj/vasmax](https://github.com/koajsj/vasmax) | `165a78596b8dca6af31b857d6af837b55aca5561` |
@@ -8,7 +10,7 @@
 
 导入基线是上述 HEAD 对应的两个本地现有工作区。第一、二轮未提交的源码、文档、权限加固以及被有意移除的测试都属于这个基线。为避免将已删除测试、历史运行数据或历史凭证带入同一仓库，导入使用当前源码快照。历史查阅沿用原仓库。
 
-源码部署使用选定 Git 提交、产品版本、两套核心版本锁和本地 SHA256 清单。内核标签和提交不匹配或补丁无法应用时停止。仓库锁覆盖项目依赖；Docker 基础镜像和 MySQL、Redis 运行镜像标签在部署时另行核对摘要及安全更新。
+源码部署使用选定 Git 提交、产品版本、两套核心版本锁和本地 SHA256 清单。核心标签和提交不匹配或补丁无法应用时停止。托管构建与首次安装使用固定 OCI 索引摘要的 Node、Swoole、PHP 扩展安装工具、MySQL 和 Redis。本次核对索引原文摘要和 Linux 双架构。系统包、扩展及自管样例的镜像需要另行核对。 [镜像配方](../panel/Dockerfile) · [托管 Compose](../deploy/panel.compose.yaml)
 
 ## 旧管理端恢复记录
 
@@ -16,7 +18,7 @@
 
 同日期构建 `cbad22a3cd4ae247866a264dcd72aa93c0de1e62` 由上游面板实际引用，标注源码短提交 `cb9f68c5`。主 JS 的 SHA256 是 `e98cf0d5d490c6e14094a5b32f5501b5b4023c3b59e9cff079b460901801f39e`。静态核对确认其调用用户、节点、订单、支付、配置及插件 V2 API，并包含英语、简体中文和俄语资源。它缺少 Xboard-Plus 专有密保卡与节点分享解析界面。公开 `main` 的 `ef5f43da335092cbff8fdf0ad7ff9b4d92d7d0d7` 标注源码短提交 `a260c84d`，主 JS 的 SHA256 是 `f04f09a95bfdb04fa5132e336bf87c364d4e360cb95774872ff18eb69e9bcd77`。两份构建都含有 DOMPurify 3.2.7，发布树无许可证，公开面板源码仓库也未找到这两个前端源码提交。 [同日期构建](https://github.com/cedar2025/xboard-admin-dist/commit/cbad22a3cd4ae247866a264dcd72aa93c0de1e62) · [公开 main 构建](https://github.com/cedar2025/xboard-admin-dist/commit/ef5f43da335092cbff8fdf0ad7ff9b4d92d7d0d7) · [DOMPurify 安全公告](https://github.com/advisories/GHSA-v2wj-7wpq-c8vv)
 
-原面板历史中仍有改为子模块前的发布文件。该快照早于后续的插件、登录和密保卡变更，且包含同版本 DOMPurify。当前交付树没有替代发布包或子模块。旧管理 API 和可选入口继续保留，React 管理中心自带独立登录和密保卡、节点分享解析页面。套餐、订单、支付、插件和主要系统设置以现有 React 源码替代。历史管理发布包接入仍需要独立授权和版本核验。DOMPurify 公告影响 3.1.3–3.3.1 及 2.5.3–2.5.8，分别由 3.3.2 和 2.5.9 修复。 [旧资源接入方式](../deploy/README.md#历史资源接入)
+原面板历史中仍有改为子模块前的发布文件，包含同版本 DOMPurify。当前面板默认路由进入 React 管理端或 Blade 用户中心，历史管理产物退出产品页面入口。旧 v2board 用户主题的应用包、绑定样式和语言模块也已退出，主题图标及以往构建出处仍保留。历史构建及其公告用于上游溯源。 [非商业化架构](NON_COMMERCIAL_ARCHITECTURE.md)
 
 Go、PHP、JavaScript 依赖分别由 `go.sum`、`panel/composer.lock` 和 `panel/package-lock.json` 记录。节点最低工具链为 Go 1.26.11。专用核心脚本和手动工作流从同一版本锁读取并核对精确补丁版本，制品记录实际工具链。升级时核对标准库安全公告和两种架构的包依赖图。PHP 锁文件以 PHP 8.2 为最低兼容平台。[Go 维护版本](https://go.dev/doc/devel/release)
 
@@ -24,4 +26,10 @@ Go、PHP、JavaScript 依赖分别由 `go.sum`、`panel/composer.lock` 和 `pane
 
 本次用保留的锁定上游源码核对 SOCKS 空列表认证、Xray 缺省监听地址和 sing-box 传输及 DNS 解析契约。两套功能补丁和依赖补丁通过适用性检查。本轮版本、依赖范围和静态安全查询数量见 [覆盖报告](AUDIT_COVERAGE.md)。
 
-GitHub Actions 将外部步骤固定到原有主版本标签当前指向的官方提交。面板审阅构建分别使用原生 amd64、arm64 runner。OCI 基础镜像及其包仍随实际部署核验。 [工作流](../.github/workflows/manual-panel-build.yml)
+Xray XUDP 关闭路径保留 `GlobalID`，以匹配锁定上游的会话关闭引用。本地补丁摘要已更新，任何此前构建的工件仍属于其原修订。两份依赖补丁核对了变更的模块声明与校验行。Go 公告按当前 Linux 发布入口的包图与更宽的已查询依赖范围分别记录。 [补丁摘要](CAPABILITIES.md#核心一致性清单)
+
+GitHub Actions 将外部步骤固定到官方提交。面板审阅构建分别使用原生 amd64、arm64 runner。OCI 已固定索引，镜像内包、打包结果与实际运行架构仍需核验。 [工作流](../.github/workflows/manual-panel-build.yml)
+
+本次在 Xray 固定上游的 Blackhole 中停止读取受托管的 UDP 丢弃载荷。更新后的功能补丁与既有依赖补丁分别校验。仅凭核心版本号无法区分同一个上游提交上的不同 VasmaX2 构建，应核对制品的补丁摘要。 [核心一致性](CAPABILITIES.md#核心一致性清单)
+
+候选版移除了 Stripe SDK 和已无使用方的 PHP Curl 包，其余 Composer 锁定版本不变。本轮复查锁文件及四份核心补丁的适用性。Alpine CSP 使用 `@vue/reactivity` 作为响应式实现，产品依赖没有 Vue 页面运行时。

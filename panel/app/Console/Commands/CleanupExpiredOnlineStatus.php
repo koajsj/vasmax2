@@ -29,23 +29,22 @@ class CleanupExpiredOnlineStatus extends Command
     {
         try {
             $affected = 0;
-            User::query()
+            $cutoff = now()->subMinutes(5);
+            User::query()->select('id')
                 ->where('online_count', '>', 0)
-                ->where('last_online_at', '<', now()->subMinutes(5))
-                ->chunkById(1000, function ($users) use (&$affected) {
-                    if ($users->isEmpty()) {
-                        return;
-                    }
-                    $count = User::whereIn('id', $users->pluck('id'))
+                ->where('last_online_at', '<', $cutoff)
+                ->chunkById(1000, function ($users) use (&$affected, $cutoff) {
+                    $affected += User::whereIn('id', $users->pluck('id'))
+                        ->where('online_count', '>', 0)
+                        ->where('last_online_at', '<', $cutoff)
                         ->update(['online_count' => 0]);
-                    $affected += $count;
                 }, 'id');
 
             $this->info("Expired online status cleaned. Affected: {$affected}");
             return self::SUCCESS;
         } catch (\Throwable $e) {
-            Log::error('CleanupExpiredOnlineStatus failed', ['error' => $e->getMessage()]);
-            $this->error('Cleanup failed: ' . $e->getMessage());
+            Log::error('CleanupExpiredOnlineStatus failed', ['exception' => $e::class]);
+            $this->error('Cleanup failed. See the application log.');
             return self::FAILURE;
         }
     }

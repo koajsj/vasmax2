@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/sirupsen/logrus"
@@ -162,8 +163,10 @@ func (m *ProtocolMenus) hysteria2PortHop() {
 			if err := config.SaveConfig(config.DefaultConfigPath, m.config); err != nil {
 				m.config.Hysteria2.HopStart = oldStart
 				m.config.Hysteria2.HopEnd = oldEnd
-				_ = m.firewallMgr.RemovePortHopping(cfg)
-				PrintError(fmt.Sprintf("保存配置失败，已回滚端口跳跃规则: %v", err))
+				if rollbackErr := m.firewallMgr.RemovePortHopping(cfg); rollbackErr != nil {
+					PrintWarning(fmt.Sprintf("端口跳跃规则回滚失败，请手动核对: %v", rollbackErr))
+				}
+				PrintError(fmt.Sprintf("保存配置失败: %v", err))
 				return
 			}
 			PrintSuccess(fmt.Sprintf("端口跳跃已启用: %d-%d -> %d", start, end, targetPort))
@@ -187,8 +190,10 @@ func (m *ProtocolMenus) hysteria2PortHop() {
 			if err := config.SaveConfig(config.DefaultConfigPath, m.config); err != nil {
 				m.config.Hysteria2.HopStart = oldStart
 				m.config.Hysteria2.HopEnd = oldEnd
-				_ = m.firewallMgr.SetupPortHopping(cfg)
-				PrintError(fmt.Sprintf("保存配置失败，已尝试恢复端口跳跃规则: %v", err))
+				if rollbackErr := m.firewallMgr.SetupPortHopping(cfg); rollbackErr != nil {
+					PrintWarning(fmt.Sprintf("端口跳跃规则恢复失败，请手动核对: %v", rollbackErr))
+				}
+				PrintError(fmt.Sprintf("保存配置失败: %v", err))
 				return
 			}
 			PrintSuccess("端口跳跃已禁用")
@@ -203,20 +208,29 @@ func (m *ProtocolMenus) hysteria2Speed() {
 	PrintSuccess("  直接回车不修改")
 	downStr := ReadInput("下行速度 (Mbps)")
 	upStr := ReadInput("上行速度 (Mbps)")
+	if downStr == "" && upStr == "" {
+		return
+	}
 
 	oldDown, oldUp := m.config.Hysteria2.DownMbps, m.config.Hysteria2.UpMbps
+	down, up := oldDown, oldUp
 	if downStr != "" {
-		var v int
-		if _, err := fmt.Sscanf(downStr, "%d", &v); err == nil && v > 0 {
-			m.config.Hysteria2.DownMbps = v
+		v, err := strconv.Atoi(downStr)
+		if err != nil || v <= 0 {
+			PrintError("下行速度必须是正整数")
+			return
 		}
+		down = v
 	}
 	if upStr != "" {
-		var v int
-		if _, err := fmt.Sscanf(upStr, "%d", &v); err == nil && v > 0 {
-			m.config.Hysteria2.UpMbps = v
+		v, err := strconv.Atoi(upStr)
+		if err != nil || v <= 0 {
+			PrintError("上行速度必须是正整数")
+			return
 		}
+		up = v
 	}
+	m.config.Hysteria2.DownMbps, m.config.Hysteria2.UpMbps = down, up
 
 	if err := config.SaveConfig(config.DefaultConfigPath, m.config); err != nil {
 		m.config.Hysteria2.DownMbps = oldDown
@@ -231,7 +245,7 @@ func (m *ProtocolMenus) hysteria2Speed() {
 			} else if rollbackErr := m.applySingleProtocolRuntime("hysteria2"); rollbackErr != nil {
 				PrintWarning(fmt.Sprintf("旧 Hysteria2 运行配置恢复失败，请手动重启或重新安装协议: %v", rollbackErr))
 			}
-			PrintError(fmt.Sprintf("速度配置应用失败，已恢复旧配置: %v", err))
+			PrintError(fmt.Sprintf("速度配置应用失败: %v", err))
 			return
 		}
 		m.regenerateSubscriptionsOrWarn()
@@ -255,7 +269,7 @@ func (m *ProtocolMenus) ShowReality() {
 		}
 		PrintSeparator()
 		PrintOption(1, "切换为单伪装目标（会关闭 5 目标池；只填域名或 域名:端口，不要带 http://）")
-		PrintOption(2, "查看密钥和连接信息")
+		PrintOption(2, "查看公钥和连接信息")
 		PrintOption(3, "重新生成密钥对")
 		if hasVision {
 			PrintOption(4, "查看 Reality Vision 目标池")
@@ -285,7 +299,6 @@ func (m *ProtocolMenus) ShowReality() {
 			}
 		case "2":
 			PrintInfo(fmt.Sprintf("PublicKey:   %s", m.config.Reality.PublicKey))
-			PrintInfo(fmt.Sprintf("PrivateKey:  %s", m.config.Reality.PrivateKey))
 			PrintInfo(fmt.Sprintf("ShortID:     %s", m.config.Reality.ShortID))
 			PrintInfo(fmt.Sprintf("ServerName:  %s", m.config.Reality.ServerName))
 			PrintInfo(fmt.Sprintf("Dest:        %s", m.config.Reality.Dest))
@@ -397,7 +410,7 @@ func (m *ProtocolMenus) ShowTuic() {
 				} else if rollbackErr := m.applySingleProtocolRuntime("tuic"); rollbackErr != nil {
 					PrintWarning(fmt.Sprintf("旧 TUIC 运行配置恢复失败，请手动重启或重新安装协议: %v", rollbackErr))
 				}
-				PrintError(fmt.Sprintf("拥塞控制算法应用失败，已恢复旧配置: %v", err))
+				PrintError(fmt.Sprintf("拥塞控制算法应用失败: %v", err))
 				continue
 			}
 			m.regenerateSubscriptionsOrWarn()
@@ -431,8 +444,9 @@ func (m *ProtocolMenus) applySingleProtocolRuntime(protoName string) error {
 		return nil
 	}
 
-	apiUsers := make([]*api.User, 0, len(m.userMgr.GetAllUsers()))
-	for _, u := range m.userMgr.GetAllUsers() {
+	users := m.userMgr.GetAllUsers()
+	apiUsers := make([]*api.User, 0, len(users))
+	for _, u := range users {
 		apiUsers = append(apiUsers, u.ToAPIUser())
 	}
 
@@ -447,7 +461,10 @@ func (m *ProtocolMenus) applySingleProtocolRuntime(protoName string) error {
 	if err := m.writeRuntimeInbound(p, protoName, inbounds); err != nil {
 		return err
 	}
-	return m.coreMgr.RestartAll()
+	if p.CoreType() == "singbox" {
+		return m.coreMgr.RestartSingBox()
+	}
+	return m.coreMgr.RestartXray()
 }
 
 func (m *ProtocolMenus) runtimeParamsForProtocol(p protocol.Protocol, protoName string, users []*api.User) (*protocol.InboundParams, error) {

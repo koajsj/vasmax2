@@ -1,3 +1,5 @@
+> Historical upstream guide. Examples, hooks and commands may not apply to VasmaX2; public registration and commercial payment workflows are disabled, and plugin code is installed by deployment operators. Check the current plugin manager and deployed manifests before use.
+
 # Xboard-Plus Plugin Development Guide
 
 ## 📦 Plugin Structure
@@ -25,12 +27,12 @@ plugins/
 ```json
 {
     "name": "My Plugin",
-    "code": "my_plugin", // Corresponds to plugin directory (lowercase + underscore)
+    "code": "my_plugin",
     "version": "1.0.0",
     "description": "Plugin functionality description",
     "author": "Author Name",
     "require": {
-        "xboard": ">=1.0.0" // Version not fully implemented yet
+        "xboard": ">=1.0.0"
     },
     "config": {
         "api_key": {
@@ -68,7 +70,6 @@ class Plugin extends AbstractPlugin
         // Register frontend configuration hook
         $this->filter('guest_comm_config', function ($config) {
             $config['my_plugin_enable'] = true;
-            $config['my_plugin_setting'] = $this->getConfig('api_key', '');
             return $config;
         });
     }
@@ -111,7 +112,8 @@ use Illuminate\Support\Facades\Route;
 use Plugin\YourPlugin\Controllers\YourController;
 
 Route::group([
-    'prefix' => 'api/v1/your-plugin'
+    'prefix' => 'api/v1/your-plugin',
+    'middleware' => ['user', 'throttle:30,1'],
 ], function () {
     Route::post('/handle', [YourController::class, 'handle']);
 });
@@ -442,8 +444,7 @@ public function handle(Request $request)
 ### 1. Logging
 
 ```php
-\Log::info('Plugin operation', ['data' => $data]);
-\Log::error('Plugin error', ['error' => $e->getMessage()]);
+\Log::info('Plugin operation finished', ['plugin' => 'your_plugin']);
 ```
 
 ### 2. Configuration Checking
@@ -642,8 +643,7 @@ php artisan your-plugin:command --debug
 // Log in commands
 Log::info('Plugin command executed', [
     'command' => $this->signature,
-    'arguments' => $this->arguments(),
-    'options' => $this->options()
+    'plugin' => 'your_plugin',
 ]);
 ```
 

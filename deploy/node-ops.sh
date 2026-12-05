@@ -60,19 +60,127 @@ node_preflight() {
     done
     if [[ -e "$CONFIG_FILE" || -L "$CONFIG_FILE" ]]; then
         secret_file "$CONFIG_FILE" || die '现有节点配置需要 root 所有且限制读取。'
-        [[ -z "$node_config" ]] || die '已有节点配置，请通过原 vasmax 菜单单独修改。'
+        if [[ -n "$node_config" ]]; then
+            [[ "$node_config" == /* ]] && secret_file "$node_config" || die '节点配置必须是 root 私有的绝对路径。'
+            cmp -s -- "$node_config" "$CONFIG_FILE" || die '已有节点配置，请通过原 vasmax 菜单单独修改。'
+        fi
     elif [[ -n "$node_config" ]]; then
         [[ "$node_config" == /* ]] && secret_file "$node_config" || die '节点配置必须是 root 私有的绝对路径。'
         node_config_input="$node_config"
-    elif [[ "$mode" == all ]]; then
-        message '同机节点将以无协议监听的独立默认配置启动。面板完成初始化后，再登记节点并导入签名配置。'
     fi
 }
 
+node_bootstrap_preflight() {
+    local explicit="${node_bootstrap_protocol}${node_bootstrap_port}${node_bootstrap_name}" transport listeners
+    if ((!has_node || !init_panel)) || [[ "$panel_web_mode" != nginx || -n "$node_config" || -e "$CONFIG_FILE" || -e "$SERVICE_FILE" ]]; then
+        [[ -z "$explicit" ]] || die '自动登记仅适用于托管 HTTPS 的全新同机安装。'
+        return
+    fi
+    if ((skip_node_bootstrap)); then
+        [[ -z "$explicit" ]] || die '选择跳过初始化时不能指定 VPN 协议、端口或名称。'
+        message '本机按独立空配置启动，可在面板登记节点后接入。'
+        return
+    fi
+    if [[ -t 0 && -z "$node_bootstrap_protocol" ]]; then
+        printf 'VPN 协议 [hysteria2/anytls，默认 hysteria2，输入 skip 跳过]：' >&2
+        IFS= read -r node_bootstrap_protocol || return 1
+        if [[ "$node_bootstrap_protocol" == skip ]]; then
+            [[ -z "$explicit" ]] || die '已指定 VPN 端口或名称，请选择协议或去掉这些参数。'
+            node_bootstrap_protocol=
+            return
+        fi
+    fi
+    node_bootstrap_protocol="${node_bootstrap_protocol:-hysteria2}"
+    case "$node_bootstrap_protocol" in
+        hysteria2) transport=udp ;;
+        anytls) transport=tcp ;;
+        *) die '请选择 hysteria2 或 anytls。'; return 1 ;;
+    esac
+    node_bootstrap_port="${node_bootstrap_port:-8443}"
+    node_bootstrap_name="${node_bootstrap_name:-本机 VPN}"
+    [[ "$node_bootstrap_port" =~ ^[1-9][0-9]{3,4}$ ]] &&
+        ((node_bootstrap_port >= 1024 && node_bootstrap_port <= 65535)) &&
+        [[ "$node_bootstrap_port" != 3306 && "$node_bootstrap_port" != 6379 && "$node_bootstrap_port" != "$panel_port" ]] ||
+        { die 'VPN 端口需为 1024–65535 且不能占用数据库、Redis 和面板端口。'; return 1; }
+    if [[ "$node_bootstrap_name" =~ [[:cntrl:]] ]] ||
+        ! python3 -c 'import sys; sys.exit(len(sys.argv[1]) > 64)' "$node_bootstrap_name"; then
+        die '节点名称过长或包含控制字符。'
+        return 1
+    fi
+    if [[ "$transport" == udp ]]; then
+        listeners="$(ss -H -lun "sport = :$node_bootstrap_port")" || return 1
+    else
+        listeners="$(ss -H -ltn "sport = :$node_bootstrap_port")" || return 1
+    fi
+    [[ -z "$listeners" ]] || { die "已有服务使用 $node_bootstrap_port/$transport。"; return 1; }
+    message "网站需要 80/tcp、443/tcp，VPN 需要 $node_bootstrap_port/$transport。请在当前防火墙与云安全组按需放行。"
+}
+
+node_save_bootstrap() {
+    [[ -n "$node_bootstrap_protocol" ]] || return 0
+    local key_id secret
+    IFS= read -r key_id </proc/sys/kernel/random/uuid || return 1
+    secret="$(openssl rand -hex 32)" || return 1
+    printf '%s\n' "$key_id" "$node_bootstrap_protocol" "$node_bootstrap_port" "$node_bootstrap_name" "$secret" >"$pending/node-bootstrap.new" &&
+        atomic_file "$pending/node-bootstrap.new" "$pending/node-bootstrap" 0600 &&
+        rm -f -- "$pending/node-bootstrap.new"
+}
+
+node_provision_local() {
+    [[ -e "$pending/node-bootstrap" ]] || return 0
+    local -a settings=()
+    local cert key config="$pending/node-config.yaml" secret="$CONFIG_DIR/panel-node.key"
+    secret_file "$pending/node-bootstrap" && mapfile -t settings <"$pending/node-bootstrap" &&
+        ((${#settings[@]} == 5)) || return 1
+
+    panel_web_load || return 1
+    cert="${panel_cert_file:-$panel_web_root/letsencrypt/live/vasmax2-panel/fullchain.pem}"
+    key="${panel_key_file:-$panel_web_root/letsencrypt/live/vasmax2-panel/privkey.pem}"
+    [[ -r "$cert" && -r "$key" ]] || { die '节点等待同机网站的有效证书。'; return 1; }
+    if ! printf '%s\n' "${settings[4]}" |
+        panel_compose exec -T panel php -d zend.exception_ignore_args=On /www/artisan \
+            vasmax:provision-local-node --no-interaction --no-ansi -- \
+            "${settings[@]:0:4}" "$cert" "$key" >"$config" 2>/dev/null; then
+        die '本机节点登记失败。事务保留，请检查托管面板及对应凭证状态。'
+        return 1
+    fi
+    "$candidate/node-artifacts/VasmaX_linux_$ARCH" --validate-config -c "$config" >/dev/null 2>&1 ||
+        { die '生成的本机节点配置未通过校验。'; return 1; }
+    private_directory "$CONFIG_DIR" || return 1
+    printf '%s\n' "${settings[4]}" >"$pending/node-secret" || return 1
+    if [[ -e "$secret" || -L "$secret" ]]; then
+        secret_file "$secret" && cmp -s -- "$pending/node-secret" "$secret" ||
+            { die '本机签名密钥已经存在且与该事务不符。'; return 1; }
+    else
+        atomic_file "$pending/node-secret" "$secret" 0600 || return 1
+    fi
+
+    # When a previous attempt started the node, its normal config writer may
+    # already have changed serialization. Preserve that installed configuration.
+    if [[ -e "$pending/node-bootstrap-configured" ]]; then
+        secret_file "$CONFIG_FILE" || return 1
+    else
+        if [[ -e "$CONFIG_FILE" || -L "$CONFIG_FILE" ]]; then
+            secret_file "$CONFIG_FILE" && cmp -s -- "$config" "$CONFIG_FILE" ||
+                { die '部署期间出现新的节点配置，保留并停止。'; return 1; }
+        else
+            atomic_file "$config" "$CONFIG_FILE" 0600 || return 1
+        fi
+        atomic_file "$backup_dir/mode" "$pending/node-bootstrap-configured" 0600 || return 1
+    fi
+    message "已登记本机 ${settings[1]} 节点，签名确认和订阅可用性以面板实际回执为准。"
+}
+
 node_go() {
-    local version="$1" bootstrap goroot
+    local version="$1" bootstrap goroot bootstrap_version
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
     bootstrap="$(command -v go)" || { die '请预先安装支持 GOTOOLCHAIN 的 Go 引导工具链。'; return 1; }
+    bootstrap_version="$(env -u GOROOT GOENV=off GOTOOLCHAIN=local "$bootstrap" env GOVERSION)" || return 1
+    if [[ ! "$bootstrap_version" =~ ^go([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]] ||
+        ((10#${BASH_REMATCH[1]} < 1 || (10#${BASH_REMATCH[1]} == 1 && 10#${BASH_REMATCH[2]} < 21))); then
+        die "Go 引导工具链需要 1.21 以上的正式版，当前为 $bootstrap_version。请使用官方发行版或受信任的软件源。"
+        return 1
+    fi
     goroot="$(env -u GOROOT -u GOFLAGS -u GOWORK -u GOPRIVATE -u GONOSUMDB -u GONOPROXY \
         GOTOOLCHAIN="go$version" GOENV=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org "$bootstrap" env GOROOT)" || return 1
     [[ "$goroot" == /* && "$(env -u GOROOT GOENV=off GOTOOLCHAIN=local "$goroot/bin/go" env GOVERSION)" == "go$version" ]] || return 1
@@ -91,42 +199,49 @@ node_artifacts_verify() {
     [[ "$(cat -- "$dir/revision")" == "$revision" ]]
 }
 
+node_installed_artifact_verify() {
+    local index="$1" binary expected actual
+    case "$index" in
+        0) binary="VasmaX_linux_$ARCH" ;;
+        1) binary="VasmaX2_flow_xray_linux_$ARCH" ;;
+        2) binary="VasmaX2_flow_sbox_linux_$ARCH" ;;
+    esac
+    expected="$(awk 'NR == 1 {print $1}' "$candidate/node-artifacts/$binary.sha256")" || return 1
+    [[ "$expected" =~ ^[0-9a-f]{64}$ ]] && owned_file "${node_binaries[index]}" || return 1
+    actual="$(sha256sum -- "${node_binaries[index]}" | awk '{print $1}')" || return 1
+    [[ "$actual" == "$expected" ]] || return 1
+    if ((index > 0)); then
+        secret_file "${node_stamps[index-1]}" && [[ "$(cat "${node_stamps[index-1]}")" == "$expected" ]] || return 1
+    fi
+    message "$binary SHA256 $actual"
+}
+
 node_installed_verify() {
-    local dir="$candidate/node-artifacts" arch="$ARCH" index kind binary expected actual
+    local index
     for index in 0 1 2; do
-        case "$index" in
-            0) binary="VasmaX_linux_$arch" ;;
-            1|2)
-                kind=xray
-                ((index == 1)) || kind=sbox
-                binary="VasmaX2_flow_${kind}_linux_$arch"
-                ;;
-        esac
-        expected="$(awk 'NR == 1 {print $1}' "$dir/$binary.sha256")" || return 1
-        [[ "$expected" =~ ^[0-9a-f]{64}$ ]] && owned_file "${node_binaries[index]}" || return 1
-        actual="$(sha256sum -- "${node_binaries[index]}" | awk '{print $1}')" || return 1
-        [[ "$actual" == "$expected" ]] || { die "已安装程序摘要不符：$binary"; return 1; }
-        if ((index > 0)); then
-            secret_file "${node_stamps[index-1]}" && [[ "$(cat "${node_stamps[index-1]}")" == "$expected" ]] || return 1
-        fi
-        message "$binary SHA256 $actual"
+        node_installed_artifact_verify "$index" || { die "无法校验已安装程序：${node_binaries[index]}"; return 1; }
     done
 }
 
 node_prepare() {
-    local dir="$candidate/node-artifacts" output tool toolchain type version
+    local dir="$candidate/node-artifacts" output tool toolchain type version build_jobs memory_kib go_package=golang
     if [[ ! -e "$dir" && ! -L "$dir" ]]; then
         [[ "$operation" != rollback ]] || die '历史提交缺少已安装的节点工件。'
+        if [[ "$OS_TYPE" == debian || "$OS_TYPE" == ubuntu ]]; then go_package=golang-go; fi
+        install_prerequisites go "$go_package"
         output="$(mktemp -d "$stage/.node-artifacts.XXXXXXXX")"
         toolchain="$(awk '$1=="go" {print $2}' "$candidate/go.mod")"
         tool="$(node_go "$toolchain")" || die "无法取得 Go $toolchain。"
         version="$(cat -- "$candidate/VERSION")"
+        memory_kib="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo)" || return 1
+        build_jobs=2
+        if [[ "$resource_profile" == low ]] || ((memory_kib < 3145728 || $(nproc) < 2)); then build_jobs=1; fi
         message "准备 Go 节点 $version。"
         (
             cd -- "$candidate"
             env -u GOROOT -u GOFLAGS -u GOWORK -u GOPRIVATE -u GONOSUMDB -u GONOPROXY \
                 GOENV=off GOTOOLCHAIN=local GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
-                CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" "$tool" build -mod=readonly -trimpath -buildvcs=false \
+                GOMAXPROCS="$build_jobs" CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" "$tool" build -mod=readonly -trimpath -buildvcs=false \
                 -ldflags "-X main.version=$version+${revision:0:12}" -o "$output/VasmaX_linux_$ARCH" ./cmd/vasmax
         ) > "$stage/node-build.log" 2>&1 || die 'Go 节点准备失败。'
         (cd -- "$output" && sha256sum -- "VasmaX_linux_$ARCH" > "VasmaX_linux_$ARCH.sha256")
@@ -135,7 +250,7 @@ node_prepare() {
             tool="$(node_go "$toolchain")" || die "无法取得 $type 所需的 Go $toolchain。"
             message "准备锁定版本的 $type 核心。"
             env -u GOROOT -u GOFLAGS -u GOWORK -u GOPRIVATE -u GONOSUMDB -u GONOPROXY \
-                PATH="${tool%/*}:$PATH" GOENV=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
+                PATH="${tool%/*}:$PATH" GOMAXPROCS="$build_jobs" GOENV=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
                 bash "$candidate/scripts/build-flow-core.sh" "$type" "$ARCH" "$output" \
                 > "$stage/$type-build.log" 2>&1 || die "$type 核心准备失败。"
         done
@@ -281,7 +396,13 @@ node_activate() {
     check_install_paths || return 1
     ((node_service == 0)) || action=update
     if [[ -n "$node_config_input" ]]; then
-        private_directory "$CONFIG_DIR" && atomic_file "$node_config_input" "$CONFIG_FILE" 0600 || return 1
+        private_directory "$CONFIG_DIR" || return 1
+        if [[ -e "$CONFIG_FILE" || -L "$CONFIG_FILE" ]]; then
+            secret_file "$CONFIG_FILE" && cmp -s -- "$node_config_input" "$CONFIG_FILE" ||
+                { die '节点配置在部署期间出现，已保留现有配置。'; return 1; }
+        else
+            secret_file "$node_config_input" && atomic_file "$node_config_input" "$CONFIG_FILE" 0600 || return 1
+        fi
     fi
     hash="$(awk 'NR == 1 {print $1}' "$dir/VasmaX_linux_$ARCH.sha256")"
     VASMAX_DEFER_NODE_START=1 VASMAX_NODE_ARTIFACT_DIR="$dir" VASMAX_NODE_SHA256="$hash" install_node_binary "$action" || return 1
@@ -339,9 +460,20 @@ node_service_action() {
             ;;
         logs) node_unit_owned 0 && journalctl -u VasmaX.service -n 200 --no-pager ;;
         uninstall)
-            node_stop || return 1
+            node_artifacts_verify "$candidate/node-artifacts" || { die '无法验证活动版本的节点工件，保留已安装程序。'; return 1; }
             check_install_paths || return 1
-            local unit_path
+            local unit_path binary
+            # Check the entire set before stopping or deleting any services.
+            for index in 0 1 2; do
+                status=0
+                node_unit_owned "$index" || status=$?
+                ((status < 2)) || { die "无法确认服务归属：${node_units[index]}"; return 1; }
+                binary="${node_binaries[index]}"
+                if [[ -e "$binary" || -L "$binary" ]]; then
+                    node_installed_artifact_verify "$index" || { die "无法确认程序归属，已保留：$binary"; return 1; }
+                fi
+            done
+            node_stop || return 1
             for index in 0 1 2; do
                 status=0
                 node_unit_owned "$index" || status=$?
@@ -352,7 +484,7 @@ node_service_action() {
                     rm -f -- "$unit_path" || return 1
                 fi
                 if [[ -e "${node_binaries[index]}" || -L "${node_binaries[index]}" ]]; then
-                    owned_file "${node_binaries[index]}" && rm -f -- "${node_binaries[index]}" || return 1
+                    node_installed_artifact_verify "$index" && rm -f -- "${node_binaries[index]}" || return 1
                 fi
             done
             systemctl daemon-reload || return 1

@@ -39,11 +39,10 @@ class ResetTraffic extends Command
       return $result['error_count'] > 0 ? self::FAILURE : self::SUCCESS;
 
     } catch (\Exception $e) {
-      $this->error("❌ 任务执行失败: {$e->getMessage()}");
+      $this->error('流量重置任务执行失败，详细信息请查看日志。');
 
       Log::error('流量重置命令执行失败', [
-        'error' => $e->getMessage(),
-        'trace' => $e->getTraceAsString(),
+        'exception' => $e::class,
       ]);
 
       return self::FAILURE;
@@ -52,7 +51,11 @@ class ResetTraffic extends Command
 
   private function displayResults(array $result, bool $isSpecialMode): void
   {
-    $this->info("✅ 任务完成！\n");
+    if ($result['error_count'] > 0) {
+      $this->warn('流量重置任务存在失败项。');
+    } else {
+      $this->info('流量重置任务完成。');
+    }
 
     if ($isSpecialMode) {
       $this->displayFixResults($result);
@@ -107,42 +110,22 @@ class ResetTraffic extends Command
   {
     $startTime = microtime(true);
     $totalResetCount = 0;
-    $errors = [];
+    $totalProcessedCount = 0;
+    $errorCount = 0;
 
-    $users = $this->getResetQuery()->get();
-
-    if ($users->isEmpty()) {
-      $this->info("😴 当前没有需要重置的用户");
-      return [
-        'total_processed' => 0,
-        'total_reset' => 0,
-        'error_count' => 0,
-        'duration' => round(microtime(true) - $startTime, 2),
-      ];
-    }
-
-    $this->info("找到 {$users->count()} 个需要重置的用户");
-
-    foreach ($users as $user) {
+    foreach ($this->getResetQuery()->lazyById() as $user) {
+      $totalProcessedCount++;
       try {
         $totalResetCount += (int) $this->trafficResetService->checkAndReset($user, TrafficResetLog::SOURCE_CRON);
-      } catch (\Exception $e) {
-        $errors[] = [
-          'user_id' => $user->id,
-          'email' => $user->email,
-          'error' => $e->getMessage(),
-        ];
-        Log::error('用户流量重置失败', [
-          'user_id' => $user->id,
-          'error' => $e->getMessage(),
-        ]);
+      } catch (\Exception) {
+        $errorCount++;
       }
     }
 
     return [
-      'total_processed' => $users->count(),
+      'total_processed' => $totalProcessedCount,
       'total_reset' => $totalResetCount,
-      'error_count' => count($errors),
+      'error_count' => $errorCount,
       'duration' => round(microtime(true) - $startTime, 2),
     ];
   }

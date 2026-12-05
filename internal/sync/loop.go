@@ -99,29 +99,18 @@ func (l *Loop) MarkConfigDirty(reason string) {
 	l.configDirtyWhy = reason
 }
 
-func (l *Loop) syncNodeConfig(ctx context.Context, pullInterval, pushInterval time.Duration) (time.Duration, time.Duration, error) {
-	if l.apiClient == nil {
-		return pullInterval, pushInterval, nil
-	}
+func (l *Loop) refreshLegacyNodeConfig(ctx context.Context) error {
 	nodeCfg, err := l.apiClient.FetchConfig(ctx)
 	if err != nil {
-		return pullInterval, pushInterval, err
+		return err
 	}
-	if nodeCfg == nil {
-		return pullInterval, pushInterval, nil
+	if nodeCfg != nil {
+		l.adoptNodeConfig(nodeCfg)
 	}
+	return nil
+}
 
-	nextPull := pullInterval
-	nextPush := pushInterval
-	if nodeCfg.BaseConfig.PullInterval > 0 {
-		nextPull = time.Duration(nodeCfg.BaseConfig.PullInterval) * time.Second
-	}
-	if nodeCfg.BaseConfig.PushInterval > 0 {
-		nextPush = time.Duration(nodeCfg.BaseConfig.PushInterval) * time.Second
-	}
-	nextPull = clampManagedInterval("pull_interval", nextPull, l.config.Sync.MinPullIntervalSeconds, l.logger)
-	nextPush = clampManagedInterval("push_interval", nextPush, l.config.Sync.MinPushIntervalSeconds, l.logger)
-
+func (l *Loop) adoptNodeConfig(nodeCfg *api.NodeConfig) {
 	oldNodeCfg := l.nodeConfig
 	runtimeChanged := l.applyManagedNodeConfig(nodeCfg)
 	if oldNodeCfg == nil ||
@@ -133,7 +122,6 @@ func (l *Loop) syncNodeConfig(ctx context.Context, pullInterval, pushInterval ti
 	if runtimeChanged {
 		l.MarkConfigDirty("xboard node config changed")
 	}
-	return nextPull, nextPush, nil
 }
 
 func (l *Loop) applyManagedNodeConfig(nodeCfg *api.NodeConfig) bool {
@@ -240,27 +228,44 @@ func (l *Loop) Start(ctx context.Context, pullInterval, pushInterval time.Durati
 
 	l.loadCachedUsersIntoManager()
 
-	var err error
-	initialPull := pullInterval
-	initialPush := pushInterval
-	pullInterval, pushInterval, err = l.syncNodeConfig(ctx, pullInterval, pushInterval)
-	if err != nil {
-		l.logger.WithError(err).Warn("初始同步节点配置失败")
-	}
-	if pullInterval != initialPull {
-		pullTicker.Reset(pullInterval)
-	}
-	if pushInterval != initialPush {
-		pushTicker.Reset(pushInterval)
+	refresh := func() {
+		if l.config.NodeHeartbeat == nil {
+			if err := l.refreshLegacyNodeConfig(ctx); err != nil {
+				l.logger.WithError(err).Warn("同步节点配置失败")
+			}
+		}
+		if err := l.pullUsers(ctx); err != nil {
+			l.logger.WithError(err).Error("拉取用户失败")
+			if l.config.NodeHeartbeat != nil {
+				return
+			}
+		}
+		if l.nodeConfig == nil {
+			return
+		}
+		if seconds := l.nodeConfig.BaseConfig.PullInterval; seconds > 0 {
+			next := clampManagedInterval("pull_interval", time.Duration(seconds)*time.Second, l.config.Sync.MinPullIntervalSeconds, l.logger)
+			if next != pullInterval {
+				pullInterval = next
+				pullTicker.Reset(pullInterval)
+				l.logger.WithField("pull_interval", next).Info("已更新用户拉取间隔")
+			}
+		}
+		if seconds := l.nodeConfig.BaseConfig.PushInterval; seconds > 0 {
+			next := clampManagedInterval("push_interval", time.Duration(seconds)*time.Second, l.config.Sync.MinPushIntervalSeconds, l.logger)
+			if next != pushInterval {
+				pushInterval = next
+				pushTicker.Reset(pushInterval)
+				l.logger.WithField("push_interval", next).Info("已更新数据上报间隔")
+			}
+		}
 	}
 
 	// 启动时立即执行一次同步，不等待第一个 tick
 	if ctx.Err() != nil {
 		return
 	}
-	if err := l.pullUsers(ctx); err != nil {
-		l.logger.WithError(err).Error("初始拉取用户失败")
-	}
+	refresh()
 	if err := l.pushData(ctx); err != nil {
 		l.logger.WithError(err).Error("初始上报数据失败")
 	}
@@ -271,23 +276,7 @@ func (l *Loop) Start(ctx context.Context, pullInterval, pushInterval time.Durati
 			l.logger.Info("同步循环已停止")
 			return
 		case <-pullTicker.C:
-			nextPull, nextPush, err := l.syncNodeConfig(ctx, pullInterval, pushInterval)
-			if err != nil {
-				l.logger.WithError(err).Warn("同步节点配置失败")
-			}
-			if nextPull != pullInterval {
-				pullInterval = nextPull
-				pullTicker.Reset(pullInterval)
-				l.logger.WithField("pull_interval", pullInterval).Info("已更新用户拉取间隔")
-			}
-			if nextPush != pushInterval {
-				pushInterval = nextPush
-				pushTicker.Reset(pushInterval)
-				l.logger.WithField("push_interval", pushInterval).Info("已更新数据上报间隔")
-			}
-			if err := l.pullUsers(ctx); err != nil {
-				l.logger.WithError(err).Error("拉取用户失败")
-			}
+			refresh()
 		case <-pushTicker.C:
 			if err := l.pushData(ctx); err != nil {
 				l.logger.WithError(err).Error("上报数据失败")
@@ -499,6 +488,13 @@ func (l *Loop) generateConfigWrites(users []api.User) ([]configWrite, error) {
 				CertFile: certFile,
 				KeyFile:  keyFile,
 			})
+			tls := l.config.TLS
+			if p.CoreType() == "singbox" && p.Name() != "socks5" &&
+				l.config.NodeHeartbeat != nil && l.config.NodeHeartbeat.FlowControl &&
+				tls.CertFile != "" && tls.KeyFile != "" && (certFile != tls.CertFile || keyFile != tls.KeyFile) {
+				errs = append(errs, fmt.Errorf("%s: configured TLS certificate or key is unavailable", protoName))
+				continue
+			}
 		}
 		if p.CoreType() == "singbox" && p.Name() != "socks5" && (certFile == "" || keyFile == "") {
 			certPaths, err := security.EnsureSelfSignedCert("/etc/vasmax/tls")

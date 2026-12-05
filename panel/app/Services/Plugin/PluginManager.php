@@ -275,7 +275,7 @@ class PluginManager
     /**
      * 安装插件
      */
-    public function install(string $pluginCode): bool
+    public function install(string $pluginCode, bool $enable = false): bool
     {
         $config = $this->validatedPackage($pluginCode);
         if ($this->loadPlugin($pluginCode) === null) {
@@ -316,6 +316,9 @@ class PluginManager
 
             // 发布插件资源
             $this->publishAssets($pluginCode);
+            if ($enable) {
+                $this->enable($pluginCode);
+            }
 
             DB::commit();
             return true;
@@ -621,29 +624,6 @@ class PluginManager
     }
 
     /**
-     * Get enabled plugins by type
-     */
-    public function getEnabledPluginsByType(string $type): array
-    {
-        $this->initializeEnabledPlugins();
-
-        $enabledPluginCodes = Plugin::where('is_enabled', true)
-            ->byType($type)
-            ->pluck('code')
-            ->all();
-
-        return array_intersect_key($this->activePlugins, array_flip($enabledPluginCodes));
-    }
-
-    /**
-     * Get enabled payment plugins
-     */
-    public function getEnabledPaymentPlugins(): array
-    {
-        return $this->getEnabledPluginsByType('payment');
-    }
-
-    /**
      * install default plugins
      */
     public static function installDefaultPlugins(): void
@@ -651,8 +631,7 @@ class PluginManager
         foreach (Plugin::PROTECTED_PLUGINS as $pluginCode) {
             if (!Plugin::where('code', $pluginCode)->exists()) {
                 $pluginManager = app(self::class);
-                $pluginManager->install($pluginCode);
-                $pluginManager->enable($pluginCode);
+                $pluginManager->install($pluginCode, enable: true);
                 Log::info("Installed and enabled default plugin: {$pluginCode}");
             }
         }

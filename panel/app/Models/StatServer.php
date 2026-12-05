@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -26,8 +27,17 @@ class StatServer extends Model
         'updated_at' => 'timestamp'
     ];
 
-    public function server()
+    public const ATTRIBUTION = 'legacy_unverified';
+
+    /**
+     * Stored protocol and ID identify a legacy counter key, which can span
+     * different nodes if the key was reused during historical consolidation.
+     */
+    public static function dailyByOriginalKey(int $start, int $end): Builder
     {
-        return $this->belongsTo(Server::class, 'server_id');
+        return self::query()->where('record_type', 'd')
+            ->where('record_at', '>=', $start)
+            ->where('record_at', '<', $end)
+            ->groupBy('server_type', 'server_id');
     }
 }

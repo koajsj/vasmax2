@@ -25,7 +25,7 @@ final class FlowJournalController
                 'core' => ['required', 'string', 'in:xray,sing-box'],
                 'journal_id' => ['required', 'string', self::UUID],
                 'events' => ['required', 'list', 'min:1', 'max:200'],
-                'events.*' => ['required', 'array:sequence,kind,recorded_at,connection_id,user_id,device_id,network,domain,destination_ip,direction,bytes,grant_id'],
+                'events.*' => ['required', 'array:sequence,kind,recorded_at,connection_id,user_id,device_id,network,domain,destination_ip,direction,bytes,grant_id,endpoint_write'],
                 'events.*.sequence' => ['required', 'integer', 'min:1', 'max:9007199254740991'],
                 'events.*.kind' => ['required', 'string', 'in:opened,transfer,uncertain,closed,lost,grant_sealed'],
                 'events.*.recorded_at' => ['required', 'integer', 'min:1', 'max:' . ($now + 300)],
@@ -36,6 +36,7 @@ final class FlowJournalController
                 'events.*.domain' => ['nullable', 'string', 'max:253', self::DOMAIN],
                 'events.*.destination_ip' => ['nullable', 'ip'],
                 'events.*.direction' => ['nullable', 'string', 'in:upload,download'],
+                'events.*.endpoint_write' => ['sometimes', 'required', 'boolean'],
                 'events.*.bytes' => ['required', 'integer', 'between:0,65536'],
                 'events.*.grant_id' => ['nullable', 'string', self::HEX_ID],
             ])->validate();
@@ -50,6 +51,11 @@ final class FlowJournalController
                 foreach (['device_id', 'domain', 'destination_ip', 'direction', 'grant_id'] as $field) {
                     $event[$field] = ($event[$field] ?? '') === '' ? null : $event[$field];
                 }
+                $metered = in_array($event['kind'], ['transfer', 'uncertain'], true);
+                if (array_key_exists('endpoint_write', $event)) {
+                    abort_unless($event['endpoint_write'] === true && $metered && $data['core'] === 'xray'
+                        && ($event['direction'] === 'upload' || ($event['direction'] === 'download' && $event['network'] === 'tcp')), 422, 'Invalid endpoint write measurement');
+                }
                 if ($event['kind'] === 'grant_sealed') {
                     abort_unless($event['connection_id'] === '00000000-0000-0000-0000-000000000000'
                         && $event['network'] === 'tcp' && $event['bytes'] === 0 && $event['grant_id'] !== null
@@ -58,7 +64,6 @@ final class FlowJournalController
                     ksort($event);
                     continue;
                 }
-                $metered = in_array($event['kind'], ['transfer', 'uncertain'], true);
                 abort_unless($metered ? $event['direction'] !== null
                     : ($event['direction'] === null && $event['grant_id'] === null && $event['bytes'] === 0), 422, 'Invalid flow event measurement');
                 abort_if($event['domain'] !== null && filter_var($event['domain'], FILTER_VALIDATE_IP), 422, 'IP must be separate from domain');

@@ -10,7 +10,7 @@ class VerifyCsrfToken extends Middleware
      * 是否在响应中设置XSRF-TOKEN cookie
      * @var bool
      */
-    protected $addHttpCookie = true;
+    protected $addHttpCookie = false;
 
     /**
      * 不需要CSRF验证的URI列表

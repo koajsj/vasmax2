@@ -24,6 +24,8 @@ use Illuminate\Support\Str;
 
 class XboardInstall extends Command
 {
+    private const USERNAME = '/\A[A-Za-z0-9][A-Za-z0-9_.-]{2,63}\z/';
+
     /**
      * The name and signature of the console command.
      *
@@ -132,16 +134,18 @@ class XboardInstall extends Command
                 }
             }
 
-            $email = !empty($adminAccount) ? $adminAccount : text(
-                label: '请输入管理员邮箱',
+            $account = is_string($adminAccount) && $adminAccount !== '' ? trim($adminAccount) : trim(text(
+                label: '请输入管理员用户名',
                 required: true,
-                validate: fn(string $email): ?string => filter_var($email, FILTER_VALIDATE_EMAIL)
-                    ? null : '请输入有效的邮箱地址。'
-            );
-            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                $this->error('管理员邮箱无效。');
+                validate: fn (string $value): ?string => preg_match(self::USERNAME, trim($value))
+                    ? null : '用户名须为 3–64 个字母、数字、点、下划线或连字符，以字母或数字开头。'
+            ));
+            $email = filter_var($account, FILTER_VALIDATE_EMAIL) ? $account : null;
+            if ($email === null && !preg_match(self::USERNAME, $account)) {
+                $this->error('管理员用户名无效。');
                 return self::FAILURE;
             }
+            $username = $email === null ? strtolower($account) : null;
             $password = password(
                 label: '设置初始管理员密码',
                 required: true,
@@ -174,7 +178,7 @@ class XboardInstall extends Command
             }
             $this->info('数据库导入完成');
             $this->info('开始注册管理员账号');
-            if (!self::registerAdmin($email, $password)) {
+            if (!self::registerAdmin($email, $password, $username)) {
                 abort(500, '管理员账号注册失败，请重试');
             }
             self::restoreProtectedPlugins($this);
@@ -183,10 +187,9 @@ class XboardInstall extends Command
             $this->info('默认插件安装完成');
 
             $this->info('🎉：一切就绪');
-            $this->info("管理员邮箱：{$email}");
+            $this->info("管理员登录名：{$account}");
 
-            $defaultSecurePath = hash('crc32b', config('app.key'));
-            $this->info("访问 http(s)://你的站点/{$defaultSecurePath} 进入管理面板，你可以在用户中心修改你的密码。");
+            $this->info('部署网站后，从 /admin/ 登录管理中心。');
             $this->saveToEnv(['INSTALLED' => true]);
             return self::SUCCESS;
         } catch (Throwable) {
@@ -261,7 +264,7 @@ class XboardInstall extends Command
 
     private function getEnvValue(string $key): mixed
     {
-        Dotenv::createImmutable(base_path())->safeLoad();
+        Dotenv::createImmutable(app()->environmentPath(), app()->environmentFile())->safeLoad();
         return Env::get($key);
     }
 

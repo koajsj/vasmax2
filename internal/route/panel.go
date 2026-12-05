@@ -2,6 +2,8 @@ package route
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 
 	"vasmax/internal/api"
@@ -28,8 +30,12 @@ func BuildXrayPanelRouting(routes []api.RouteRule) ([]byte, error) {
 // partial. It is merged with the base route config by the sing-box manager.
 func BuildSingBoxPanelRoute(routes []api.RouteRule) ([]byte, error) {
 	rules := make([]map[string]interface{}, 0, len(routes))
-	for _, rule := range routes {
-		rules = append(rules, compileSingBoxPanelRoute(rule)...)
+	for index, rule := range routes {
+		compiled, err := compileSingBoxPanelRoute(rule)
+		if err != nil {
+			return nil, fmt.Errorf("panel route %d: %w", index+1, err)
+		}
+		rules = append(rules, compiled...)
 	}
 	wrapper := map[string]interface{}{
 		"route": map[string]interface{}{
@@ -79,22 +85,20 @@ func compileXrayPanelRoute(rule api.RouteRule) []map[string]interface{} {
 	return compiled
 }
 
-func compileSingBoxPanelRoute(rule api.RouteRule) []map[string]interface{} {
+func compileSingBoxPanelRoute(rule api.RouteRule) ([]map[string]interface{}, error) {
 	if len(rule.Match) == 0 {
-		return nil
+		return nil, nil
 	}
 
-	var domains, cidrs, geosites, geoips []string
+	var domains, cidrs []string
 	for _, item := range rule.Match {
 		item = strings.TrimSpace(item)
 		if item == "" {
 			continue
 		}
 		switch {
-		case strings.HasPrefix(item, "geosite:"):
-			geosites = append(geosites, strings.TrimPrefix(item, "geosite:"))
-		case strings.HasPrefix(item, "geoip:"):
-			geoips = append(geoips, strings.TrimPrefix(item, "geoip:"))
+		case strings.HasPrefix(item, "geosite:"), strings.HasPrefix(item, "geoip:"):
+			return nil, errors.New("sing-box 不接受旧 geosite/geoip 规则，请为该节点使用域名或 CIDR 规则")
 		case strings.Contains(item, "/"):
 			cidrs = append(cidrs, item)
 		default:
@@ -116,19 +120,7 @@ func compileSingBoxPanelRoute(rule api.RouteRule) []map[string]interface{} {
 			"outbound": outbound,
 		})
 	}
-	if len(geosites) > 0 {
-		compiled = append(compiled, map[string]interface{}{
-			"geosite":  geosites,
-			"outbound": outbound,
-		})
-	}
-	if len(geoips) > 0 {
-		compiled = append(compiled, map[string]interface{}{
-			"geoip":    geoips,
-			"outbound": outbound,
-		})
-	}
-	return compiled
+	return compiled, nil
 }
 
 func xrayPanelOutbound(rule api.RouteRule) string {

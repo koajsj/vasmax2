@@ -60,7 +60,7 @@
     "Email already exists": "郵箱已在系統中存在",
     "Invalid invitation code": "邀請碼無效",
     "Register failed": "註冊失敗",
-    "Incorrect email or password": "郵箱或密碼錯誤",
+    "Incorrect account or password": "帳號或密碼錯誤",
     "Your account has been suspended": "該賬戶已被停止使用",
     "Token error": "令牌有誤",
     "This email is not registered in the system": "該郵箱不存在系統中",

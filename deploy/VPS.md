@@ -5,8 +5,8 @@ VasmaX2 从指定的 Git 提交准备 VasmaX 节点、两个受控核心和 Lara
 ## 初次准备
 
 - 使用带 systemd 的 Debian、Ubuntu、CentOS、RHEL、Fedora、Rocky Linux 或 AlmaLinux。节点支持 amd64 和 arm64。
-- 节点需要支持 `GOTOOLCHAIN` 的 Go 引导工具链。面板需要本机 Docker Engine 28.3.3 或更新的受维护正式版，以及支持 `up --wait-timeout` 的 Docker Compose 插件。按发行版官方说明预安装这些组件。`--install-deps` 安装缺失的 Git、curl、OpenSSL 和 CA 包。源码准备会下载锁定的 Go 工具链、依赖和容器镜像。 [Docker Engine 网络修复](https://docs.docker.com/engine/release-notes/28/)
-- 私有仓库建议为 VPS 配置单仓库、只读的 GitHub Deploy Key。把私钥留在 root 的 SSH 目录或用已有 SSH Agent，为 GitHub 主机密钥使用独立可信渠道校验。HTTPS 用 `--github-https` 和已有 Git 凭据助手。不要把 Token 写进 URL 或命令。 [GitHub Deploy Key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys)
+- 准备新节点工件需要 Go 1.21 或更新的正式版引导工具链。面板需要本机 Docker Engine 28.3.3 或更新的受维护正式版，以及支持 `up --wait-timeout` 的 Docker Compose 插件。`--install-deps` 可从系统软件源安装缺失的 Go、Git、curl、OpenSSL、CA 包及所选网站工具。交互式向导在安装前询问。发行版的 Go 若低于最低版本，安装会在准备工件前停止。Docker 与 Compose 由部署者维护。源码准备下载精确锁定、经 Go 校验和数据库验证的工具链以及项目依赖。 [Go 工具链](https://go.dev/doc/toolchain) · [Docker Engine 网络修复](https://docs.docker.com/engine/release-notes/28/)
+- 私有仓库可运行 `sudo bash ./install.sh vps github-auth`，隐藏输入仅授予此仓库 **Contents → Read-only** 的 fine-grained PAT。验证成功后保存到 root 私有的 `/etc/vasmax2/github-read-token`，仅用于项目的 HTTPS 仓库地址。再次运行可更换，`github-auth-remove` 移除服务器副本，GitHub 端应单独撤销。使用 SSH 则配置单仓库只读 Deploy Key，并从独立可信来源核对主机公钥。已有受控 HTTPS 凭据助手可用 `--github-https`。 [凭据创建步骤](../docs/PERSONAL_VPN_SETUP.md#2-给-vps-开通私有仓库的只读访问)
 - 从只读仓库取一份审阅过的启动脚本所在源码。首次执行可在该目录使用以下命令。部署版本目录属于 root，取源码的 SSH 或 Git 凭据留在宿主机。
 
 ```sh
@@ -15,49 +15,67 @@ sudo bash ./install.sh vps preflight --mode all
 
 预检报告硬件、文件系统、相关程序、服务、目录和监听端口。源码准备默认待检查空间为节点 8 GiB、面板 6 GiB、同机 12 GiB，另外检查 Docker 数据目录所在文件系统。备份和大型账本可能需要更多空间。
 
+首次托管网站向导识别到独立运行的 UFW 时，可在确认后通过专用应用档案开放 80/tcp、443/tcp 和自动登记节点所需的 VPN 端口。也可用 `--manage-ufw` 进入交互确认。主机其他规则及云安全组由现有管理方维护。用 `install.sh vps firewall-status` 查看项目规则，`firewall-remove` 经确认后移除。卸载保留该规则，可按需显式移除。若自动添加中断，恢复流程使用同一档案。firewalld、nftables 和无法确认规则所有权的主机由管理员处理。原节点菜单在 UFW 或 firewalld 生效时保留既有规则。使用 iptables 时仅管理带 `vasmax-managed` 标记的规则，发现同等的未标记规则会止步并提示人工处理。
+
 ## 安装和 HTTPS
+
+从已审阅的检出目录运行 `sudo bash ./install.sh vps` 进入向导。无稳定标签时可确认当前检出的完整 SHA，或用 `--commit` 指定。 [简明步骤](../docs/PERSONAL_VPN_SETUP.md)
 
 ```sh
 # 单独安装节点。管理节点用 root 私有的现有配置文件。
 sudo bash ./install.sh vps install --mode node --node-config /root/vasmax-node.yaml
 
 # 面板与节点同机。首次输入管理员用户名和高强度密码。
-sudo bash ./install.sh vps install --mode all --panel-domain panel.example.com --allow-panel-migrations
+sudo bash ./install.sh vps install --mode all --panel-domain panel.example.com \
+  --allow-panel-migrations
 
 # 面板单独部署时使用 --mode panel。
 # 无终端安装时追加 --admin-account 与 --admin-password-file。
 ```
 
-省略 `--node-config` 时，新节点使用独立模式配置，初始协议列表为空。首次同机安装完成后，从面板登记逻辑节点、配置协议，使用原 `vasmax` 菜单导入根用户持有的节点签名配置。启用了严格设备模式的节点需要有效 HTTPS、签名配置回执和活动租约，设备订阅中心才会显示可用节点。已有节点保留 `/etc/vasmax/config.yaml`。`--admin-password-file` 应由 root 所有且仅 root 可读，内容为单行密码。首个管理员和普通账号都可以只用用户名，也保留已有邮箱账号的登录方式。
+新的同机安装使用托管 Nginx、无既有节点配置时，HTTPS 启用后自动登记本机签名节点，生成「个人 VPN」访问策略并写入 root 私有配置。默认 Hysteria2 8443/udp，可通过 `--vpn-protocol anytls --vpn-port 8443` 使用 AnyTLS TCP，可选 `--node-name`。纯节点模式可通过 `--node-config` 提供已有配置，否则启用空协议的独立模式。同机模式可使用 `--no-init-node` 跳过登记，外部反代和已有节点需沿现有配置接入。启用了严格设备模式的节点需要有效 HTTPS、签名配置回执和活动租约，设备订阅中心才会显示可用节点。已有节点保留 `/etc/vasmax/config.yaml`。`--admin-password-file` 应由 root 所有且仅 root 可读，内容为单行密码。首个管理员和普通账号都可以只用用户名，也保留已有邮箱账号的登录方式。
 
-首次安装创建 `/etc/vasmax2/panel/nginx.conf.example`。按主机现有运维方式安装可信证书，替换其中的证书路径，检查同域名站点、IPv4／IPv6 和 80／443 端口，审阅并安装到 Nginx 使用的目录。经 `nginx -t` 确认后由部署者重载 Nginx。Compose 只发布 `127.0.0.1:7001`，数据库和 Redis 没有宿主机端口。面板首次只信任两个专用网桥的宿主机 IPv4 网关。网桥重建或更换反代时，核对 `TRUSTED_PROXY_CIDRS`，只允许实际入口地址。公开 HTTPS 校验只请求 `/account` 并要求 HTTP 200。管理员入口由 `admin-url` 在当前终端显示。WebSocket 默认关闭，既有部署自行按需配置和限流。
+默认面板安装从 A、AAAA 和本机地址推断公网 IP，然后由宿主机 Nginx 接入 HTTP-01、HTTPS 和续期。NAT 环境显式提供公网地址，证书联系人是可选项。用户中心为 `https://面板域名/`，管理后台为 `https://面板域名/admin/`。仅节点模式不使用网站组件。同机节点需预留网站 TCP 80 和 443。Compose 仅发布回环端口，数据库和 Redis 没有宿主机端口。 [双栈、子域名、自备证书与外部反代](../docs/WEB_ACCESS_SETUP.md)
 
 ```sh
 sudo bash /var/lib/vasmax2/current/install.sh vps verify-https
 sudo bash /var/lib/vasmax2/current/install.sh vps verify-https --ipv6
 sudo bash /var/lib/vasmax2/current/install.sh vps admin-url
+sudo bash /var/lib/vasmax2/current/install.sh vps setup-code
 ```
 
-面板使用本地 Docker，从该版本的 `panel/` 构建 Web、队列和调度镜像。自装插件 PHP 源码和授权的旧管理资源需要单独配置挂载、备份与版本核对。Docker 和系统镜像由部署者审核可信来源及摘要。
+新装同机自动登记后，完整权限管理员登录，在「首次设置」输入终端代码。向导等待节点确认，复用普通建号表单和个人中心的设备订阅。已完成或未启用同机自动登记的部署无法重新开启向导。
 
-GitHub 的手动审阅工作流按架构使用原生 Linux runner。VPS 仍使用本机架构构建，审阅工作流的结果不切换已安装版本。
+面板使用本地 Docker，从该版本的 `panel/` 构建 Web、队列和调度镜像。Blade 在 PHP 容器内渲染页面。安装或更新时从对应面板镜像发布哈希资产，新生成的托管 Nginx 配置从 `/var/lib/vasmax2-web/static/build/assets` 读取，旧资产保留以支持历史页面和回滚。已有 Nginx 自定义站点仍可由 Octane 返回静态资源，是否启用直供由运维者按当前模板审阅。 [前端架构](../docs/FRONTEND_ARCHITECTURE.md)
+
+自装插件 PHP 源码和授权的旧管理资源需要单独配置挂载、备份与版本核对。托管构建的基础镜像及首次部署的数据库与 Redis 镜像使用固定索引摘要。已有数据库和 Redis 容器的镜像升级仍需专门维护。 [镜像来源](../docs/UPSTREAMS.md)
+
+手动面板工作流按架构输出归档和 SHA256。维护者从可信来源核对归档摘要并导入本机 Docker 后，可把完整镜像 ID 传给 `--panel-image-id`。安装器核对 SHA-256、Linux 架构和候选提交标签。未提供预导入镜像时可在 VPS 构建。首次安装可用 `--resource-profile low` 下调面板常驻开销。 [低配 VPS 配置](../docs/LOW_RESOURCE_VPS.md)
 
 ## 更新及日常操作
 
 ```sh
 sudo bash /var/lib/vasmax2/current/install.sh vps status
 sudo bash /var/lib/vasmax2/current/install.sh vps logs
+sudo bash /var/lib/vasmax2/current/install.sh vps versions
 sudo bash /var/lib/vasmax2/current/install.sh vps backup
+sudo bash /var/lib/vasmax2/current/install.sh vps backup-list
 sudo bash /var/lib/vasmax2/current/install.sh vps update --tag v1.2.3 --allow-panel-migrations
 ```
 
 版本默认选择最近的稳定 `vX.Y.Z`，可用 `--tag`、`--commit`（完整 SHA）或显式 `--main`。上例的版本号是格式示例。已有独立面板继续使用自身的 Compose 和数据库维护流程。升级单独既有节点到源码管理时，从审阅过的 checkout 运行 `install.sh vps update --mode node`。安装器拒绝接管路径和实际启动命令不符的服务。普通 `vasmax` 菜单和旧安装命令仍可用于原有运维，源码管理的程序及核心统一通过 `install.sh vps update` 升级，避免版本指针与已安装程序不一致。
 
-更新、备份、卸载和独立核心维护共用 `/run/vasmax-installer/lock` 的非阻塞内核锁。锁冲突立即退出，进程退出后由内核释放。中断留下的部署事务须经 `recover` 处理。源码部署启用后，旧入口拒绝替换受管理的节点或核心。`status` 会核对节点当前安装的三件二进制和两个核心的摘要。构建失败时在 root 私有运维目录保留有大小上限的构建诊断。Git 失败时检查预先配置的只读凭据和主机密钥。
+更新、备份、卸载和独立核心维护共用 `/run/vasmax-installer/lock`。中断留下的事务须经 `recover` 处理。源码部署启用后，旧入口拒绝替换受管理的节点或核心。`status` 会核对节点工件摘要，维护面板只读运维摘要。构建失败时在 root 私有目录保留有大小上限的诊断。Git 失败时检查只读凭据有效期、授权仓库和主机公钥。
 
 升级前从隔离目录准备源码、核心补丁和工件。面板更新先停止 Web、队列和调度写入，节点停止经核对的自有服务，随后对数据做备份。所有面板版本升级要求 `--allow-panel-migrations`。发现新增、修改或移除的 Laravel 迁移时，另需 `--allow-changed-migrations`。先审阅每个变更的升级动作、批量数据修改和兼容方向，再显式开启。检查通过后才切换 `/var/lib/vasmax2/current`。节点健康检查确认 systemd 服务状态，节点是否完成策略下发及代理端到端工作需在面板核对。面板还检查本机账户页面和 Supervisor 子进程。
 
-`start`、`stop` 和 `restart` 按部署范围操作。卸载后保留配置、账本、卷、已停机的 MySQL／Redis 容器、历史镜像及版本目录。要重新启用，保留审阅过的入口版本并执行 `install`。普通 Laravel 更新复用数据库和 Redis 的既有容器，数据库引擎升级单独安排。运维步骤日志在 `/var/lib/vasmax2/logs/`，备份和错误上下文仅限 root。诊断日志以及备份包含部署信息，仅在受控环境中访问。
+`start`、`stop` 和 `restart` 按部署范围操作。源码卸载先核对服务归属及各现存二进制与活动版本的摘要。校验失败时保留程序并报告路径。卸载后保留配置、账本、卷、已停机的 MySQL／Redis 容器、历史镜像及版本目录。要重新启用，保留审阅过的入口版本并执行 `install`。普通 Laravel 更新复用数据库和 Redis 的既有容器，数据库引擎升级单独安排。运维步骤日志在 `/var/lib/vasmax2/logs/`，备份和错误上下文仅限 root。
+
+面板和签名节点分开升级时，先升级面板。新版节点要求签名快照包含基础配置和面板统一节点 ID。核对 `node_id` 对应所登记的签名凭据，升级后在后台查看对应节点的应用回执。 [面板升级次序](../panel/docs/vasmax/deployment.md#初始化与升级次序)
+
+启用 Xray 新口径前先升级面板与设备、域名的增量表结构，再成对升级 VasmaX 节点程序和 Xray。只有声明相应能力的节点可以读取和确认带端点标记的 WAL。旧面板拒收时，节点保留待上报记录。程序回滚前先确认这些事件已入账且 WAL 已排空，再核对对应备份。旧签名账号回执缺少凭证摘要时，账号订阅等待下一次快照确认。设备回执继续依赖自身凭证版本。 [计量和兼容矩阵](../docs/FULL_PROJECT_REVIEW.md#xray-端点计量)
+
+传统核心菜单从上游 GitHub Release 选择与架构匹配的归档，以官方 HTTPS 元数据的 SHA256 校验下载内容。元数据缺失、限流或摘要不匹配时停止替换。受控版本继续使用固定提交与补丁的工件流程。 [Release 元数据](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
 
 从旧节点升级后，现有 Nginx 配置不会自动迁移。生成器输出包含 `# VasmaX config version: 2`，监听 80/443 的 IPv4 和 IPv6，并将订阅日志关闭。先备份并审阅所有同域名配置及手工修改、端口冲突和回环后端；通过协议安装菜单重新生成时，每个已存在的域名文件都要求明确确认覆盖。生成会替换整个文件，须人工合并自定义内容；取消则保留原文件。部署者检查配置后再自行执行 `nginx -t` 和重载，切勿假定安装新版二进制已改变存量配置。
 
@@ -67,21 +85,30 @@ sudo bash /var/lib/vasmax2/current/install.sh vps update --tag v1.2.3 --allow-pa
 
 现有面板 Compose 不挂载独立节点订阅目录。如果自行将目录只读挂载到容器化 Nginx，须核对容器 worker UID/GID 与宿主机映射、user namespace 和附加组，避免把整个 `/etc/vasmax` 挂入容器。SELinux 环境需为该独立目录配置允许 Nginx 读取的持久标签；AppArmor 环境需允许相应路径读取及父目录遍历。不要关闭强制访问控制或对私有状态递归重标记。实际权限、标签和 worker 访问结果必须由部署者在目标环境验证。二进制启动成功后若升级中断，先保全现场和 WAL，再判断旧程序能否读取当前状态。 [独立节点源码检查](../docs/FULL_PROJECT_REVIEW.md#本次未闭环项)
 
+节点事务保留已经导入的私有配置及可能产生的节点状态。首次激活失败后，若 `--node-config` 与已保留的文件字节一致，重复传同一文件可继续。内容不一致时由部署者核对现有配置。
+
 ## 备份、恢复和回滚
 
-每次升级的快照与手动备份在 `/var/lib/vasmax2/backups/`。面板数据含 MySQL 事务导出、Redis RDB、应用 storage 和环境文件。节点备份默认配置、核心配置、控制 WAL、密钥和日志，以及原程序、systemd 文件和核心 SHA256 标记。外置存储需按实际部署单独备份。备份遇到指定数据目录内的独立子挂载或面板配置指向外置 MySQL／Redis 时会停止。自定义节点路径、外部证书、插件挂载和外部节点需纳入同一维护窗口。
+独立 Laravel 命令 `php artisan backup:database` 仅转储当前 MySQL 或文件型 SQLite 数据库。它需要环境提供 `mysqldump` 或 `sqlite3` 及 `gzip`，备份写入 `panel/storage/backup`。保留生产数据的配对恢复请使用本节的 VPS 流程。改变为以前的代码版本前，核对节点签名、WAL 和数据库的写入兼容性。
+
+独立菜单的监控入口只读，显示代理进程已建立的 TCP 套接字和已配置的 Xray Stats 数据。账号和设备的在线统计使用面板的受控连接清单。
+
+独立协议菜单的配置快照写入 `/etc/vasmax/snapshots/install-*/`，清单最后落盘。回滚失败后可保留完整的该代目录检查。这个快照仅覆盖菜单操作涉及的配置、服务和核心程序，托管 VPS 更新备份另含 WAL 和面板数据。
+
+每次升级的快照与手动备份在 `/var/lib/vasmax2/backups/`。面板备份包含 MySQL 事务导出、Redis RDB、应用 storage 和环境文件。托管 Nginx 还封存站点配置、专用 ACME 目录和续期文件，或所配置的自备证书及私钥。外部反代的配置和证书要单独封存。节点备份包含默认配置、核心配置、控制 WAL、密钥、日志、程序、systemd 文件和核心摘要。发现独立子挂载或外置 MySQL／Redis 时停止自动备份。自定义节点路径、插件挂载和外部节点需纳入同一维护窗口。
 
 `backup-info` 记录 UTC 时间、项目提交、部署范围、MySQL 版本和已安装核心摘要。`panel-migrations.tsv` 保存已运行迁移，`panel-flow-watermarks.tsv` 和 `panel-legacy-traffic-watermarks.tsv` 分别保存可用的 FlowCore 与兼容节点确认进度。`wal-*.json` 保存节点 WAL 的 ID、确认与末尾序号、策略版本、未结算意向和尾行状态。默认节点缓存包含在 `node-data.tar.gz` 中，自定义 `paths.cache` 需单独封存。`core-*.provenance.txt` 仅在已安装摘要与历史版本工件一致时随备份保留。只备份节点或只备份面板时，需要单独协调配对快照。备份在 root 私有目录以原格式保存，使用加密卷或独立密钥保护归档及异地副本。SQL 事务一致性要求相关表使用 InnoDB，并在全部写入方停写期间封存。 [MySQL 备份一致性](https://dev.mysql.com/doc/refman/8.4/en/backup-policy.html)
 
 使用兼容模式的节点须先升级面板并应用收据表迁移，再升级节点。此入口沿用原有兼容模式开关，要求 FlowCore 的面板仅接受受控核心流量。升级前停止旧上报方，核对并处理旧流量作业。遇到旧 `traffic.json` 时保留原文件，按旧面板账单对账。恢复时将 `legacy-traffic/traffic-ledger.json` 与面板收据表配对，比较节点末尾批次和面板确认水位。面板可能已收到仍保存在待发队列头部的批次，这是可重放的正常情况。若恢复点缺失已在节点清除的批次，保持停写并对账。
 
 ```sh
+sudo bash /var/lib/vasmax2/current/install.sh vps backup-check "$BACKUP_ID"
 sudo bash /var/lib/vasmax2/current/install.sh vps restore "$BACKUP_ID"
 sudo bash /var/lib/vasmax2/current/install.sh vps rollback "$TARGET_COMMIT" --confirm-recovery-compatibility
 sudo bash /var/lib/vasmax2/current/install.sh vps recover
 ```
 
-执行前设置 `BACKUP_ID` 或 `TARGET_COMMIT`。`restore` 校验封存摘要和归档目录，再复制到 `/var/lib/vasmax2/restore-points/`。更新事务未完成时仍可用已审阅的入口暂存恢复件，不导入活动数据库。数据恢复先在隔离环境验证，将同个恢复点的 SQL 导入专用 MySQL、按照 Redis 运行版本和 AOF 策略正确导入 RDB，再验证配对的环境密钥、面板数据和节点 WAL。禁止把旧 WAL 直接合并到新账本。 [面板数据恢复流程](../panel/docs/vasmax/deployment.md#备份与恢复)
+执行前设置 `BACKUP_ID` 或 `TARGET_COMMIT`。`restore` 仅复制封存清单内的常规文件，复核摘要和归档目录后发布到 `/var/lib/vasmax2/restore-points/`。更新事务未完成时仍可用已审阅的入口暂存恢复件，不导入活动数据库。数据恢复先在隔离环境验证，将同个恢复点的 SQL 导入专用 MySQL、按照 Redis 运行版本和 AOF 策略正确导入 RDB，再验证配对的环境密钥、面板数据和节点 WAL。禁止把旧 WAL 直接合并到新账本。 [面板数据恢复流程](../panel/docs/vasmax/deployment.md#备份与恢复)
 
 当旧版本与最新数据兼容时，`rollback` 切到本机已有且符合当前来源校验的历史工件和面板镜像。早期缺少制品来源文件的节点版本需要先在隔离环境重新核对工件。自动恢复在已开始迁移或新节点可能写入 WAL 后保留事务并停止写入。应先核对数据库迁移状态、签名协议以及 WAL 格式。确认旧程序可以安全读写当前数据后使用 `recover --confirm-recovery-compatibility`。首次初始化已写入数据库时用 `recover --resume-initialization` 和原管理员凭据继续事务。首次安装中断时若版本指针尚未建立，从原安装使用的已审阅 checkout 执行 `recover`。若卸载中断，使用 `status` 查看状态并重试 `uninstall`。 [恢复演练与核对顺序](../docs/VPS_ACCEPTANCE.md#数据恢复演练)
 

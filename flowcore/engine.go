@@ -140,7 +140,7 @@ type connectionInfo struct {
 	DownloadBytes    int64  `json:"download_bytes"`
 }
 
-// Engine owns the admission rules and accounts for actual bytes on one core.
+// Engine owns admission and accounts for bytes reported by one core adapter.
 // All shared quota, limit and lifecycle state is protected by mu.
 type Engine struct {
 	mu        sync.Mutex
@@ -381,7 +381,8 @@ func (e *Engine) terminate(f *Flow) {
 
 // Transfer persists an intent before calling send. The intent fences
 // concurrent writes against the same quota. The settlement charges only the
-// bytes accepted by the core's destination writer.
+// bytes reported by the adapter's writer. Each adapter defines its accounting
+// boundary. An Xray pipe acceptance can precede the downstream write.
 func (f *Flow) Transfer(ctx context.Context, upload bool, requested int, send func() (int, error)) (int, error) {
 	return f.transferPacket(ctx, upload, requested, f.info.Destination, f.info.DestinationIP, send)
 }
@@ -396,7 +397,7 @@ func (f *Flow) transferPacket(ctx context.Context, upload bool, requested int, d
 	if send == nil {
 		return 0, errors.New("missing data-plane writer")
 	}
-	return f.transfer(ctx, upload, requested, domain, ip, false, func(int) (int, error) {
+	return f.transfer(ctx, upload, requested, domain, ip, false, false, func(int) (int, error) {
 		return send()
 	})
 }
@@ -404,7 +405,21 @@ func (f *Flow) transferPacket(ctx context.Context, upload bool, requested int, d
 // TransferStream reserves up to requested bytes. The writer must send at most
 // the supplied length, and the caller may retry the suffix not yet accepted.
 func (f *Flow) TransferStream(ctx context.Context, upload bool, requested int, send func(int) (int, error)) (int, error) {
-	return f.transfer(ctx, upload, requested, f.info.Destination, f.info.DestinationIP, true, send)
+	return f.transfer(ctx, upload, requested, f.info.Destination, f.info.DestinationIP, true, false, send)
+}
+
+// TransferEndpointStream records an Xray TCP payload write to the local endpoint interface.
+// The callback returns the actual payload length accepted, including a partial write.
+func (f *Flow) TransferEndpointStream(ctx context.Context, upload bool, requested int, send func(int) (int, error)) (int, error) {
+	return f.transfer(ctx, upload, requested, f.info.Destination, f.info.DestinationIP, true, true, send)
+}
+
+// TransferEndpointDatagram reserves the whole packet for a direct UDP write.
+// A variable target uses request metadata captured before address rewriting.
+func (f *Flow) TransferEndpointDatagram(ctx context.Context, requested int, targetDomain, targetIP string, send func() (int, error)) (int, error) {
+	return f.transfer(ctx, true, requested, cleanDomain(targetDomain), cleanIP(targetIP), false, true, func(int) (int, error) {
+		return send()
+	})
 }
 
 func cleanIP(ip string) string {
@@ -415,7 +430,7 @@ func cleanIP(ip string) string {
 	return address.Unmap().String()
 }
 
-func (f *Flow) transfer(ctx context.Context, upload bool, requested int, domain, ip string, stream bool, send func(int) (int, error)) (int, error) {
+func (f *Flow) transfer(ctx context.Context, upload bool, requested int, domain, ip string, stream, endpointWrite bool, send func(int) (int, error)) (int, error) {
 	if requested < 0 || requested > maxTransfer || send == nil {
 		return 0, fmt.Errorf("unsupported data-plane write size: %d", requested)
 	}
@@ -428,7 +443,7 @@ func (f *Flow) transfer(ctx context.Context, upload bool, requested int, domain,
 			return 0, f.ctx.Err()
 		case e.inFlight <- struct{}{}:
 		}
-		reservation, wait, err := e.reserve(f, upload, requested, domain, ip, stream)
+		reservation, wait, err := e.reserve(f, upload, requested, domain, ip, stream, endpointWrite)
 		if err != nil || wait != 0 || reservation.budgetChanged != nil {
 			<-e.inFlight
 			if err != nil {
@@ -541,7 +556,7 @@ func (e *Engine) exhausted(account *accountState) bool {
 		e.journal.spent[grant]-e.journal.reserved[grant] >= account.config.GrantBytes
 }
 
-func (e *Engine) reserve(f *Flow, upload bool, requested int, domain, ip string, stream bool) (reservation, time.Duration, error) {
+func (e *Engine) reserve(f *Flow, upload bool, requested int, domain, ip string, stream, endpointWrite bool) (reservation, time.Duration, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if f.ctx.Err() != nil || f.closing {
@@ -611,6 +626,7 @@ func (e *Engine) reserve(f *Flow, upload bool, requested int, domain, ip string,
 	}
 	entry := f.entry("uncertain", direction, grant, int64(requested), now)
 	entry.Domain, entry.DestinationIP = domain, ip
+	entry.EndpointWrite = endpointWrite
 	result.intentRecord, err = e.journal.reserve(entry)
 	if err == nil {
 		for _, rate := range result.rates {

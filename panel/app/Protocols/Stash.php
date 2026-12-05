@@ -75,7 +75,15 @@ class Stash extends AbstractProtocol
 
     protected function canExportServer(array $server): bool
     {
-        return $server['type'] !== Server::TYPE_ANYTLS;
+        $network = data_get($server, 'protocol_settings.network');
+        return match ($server['type']) {
+            Server::TYPE_SHADOWSOCKS => $this->supportsShadowsocksObfs($server),
+            Server::TYPE_ANYTLS => false,
+            Server::TYPE_VMESS, Server::TYPE_VLESS => in_array($network, ['tcp', 'ws', 'grpc'], true),
+            Server::TYPE_TROJAN => in_array($network, ['tcp', 'ws'], true),
+            Server::TYPE_HYSTERIA => !data_get($server, 'protocol_settings.obfs.open'),
+            default => true,
+        };
     }
 
     public function handle()
@@ -86,7 +94,7 @@ class Stash extends AbstractProtocol
 
         $template = subscribe_template('stash');
 
-        $config = Yaml::parse($template);
+        $config = self::expandTemplateName(Yaml::parse($template), $appName);
         $proxy = [];
         $proxies = [];
 
@@ -156,13 +164,12 @@ class Stash extends AbstractProtocol
         });
         $config['proxy-groups'] = array_values($config['proxy-groups']);
         // Force the current subscription domain to be a direct rule
-        $subsDomain = request()->header('Host');
+        $subsDomain = request()->getHost();
         if ($subsDomain) {
             array_unshift($config['rules'], "DOMAIN,{$subsDomain},DIRECT");
         }
 
         $yaml = Yaml::dump($config, 2, 4, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE);
-        $yaml = str_replace('$app_name', admin_setting('app_name', 'XBoard'), $yaml);
         return response($yaml)
             ->header('content-type', 'text/yaml')
             ->header('subscription-userinfo', "upload={$user['u']}; download={$user['d']}; total={$user['transfer_enable']}; expire={$user['expired_at']}")
@@ -186,25 +193,18 @@ class Stash extends AbstractProtocol
             $pluginOpts = data_get($protocol_settings, 'plugin_opts', '');
             $array['plugin'] = $plugin;
 
-            // 解析插件选项
-            $parsedOpts = collect(explode(';', $pluginOpts))
-                ->filter()
-                ->mapWithKeys(function ($pair) {
-                    if (!str_contains($pair, '=')) {
-                        return [];
-                    }
-                    [$key, $value] = explode('=', $pair, 2);
-                    return [trim($key) => trim($value)];
-                })
-                ->all();
+            $parsedOpts = self::shadowsocksPluginOptions($pluginOpts);
 
             // 根据插件类型进行字段映射
             switch ($plugin) {
                 case 'obfs':
                     $array['plugin-opts'] = [
                         'mode' => $parsedOpts['obfs'],
-                        'host' => $parsedOpts['obfs-host'],
                     ];
+
+                    if (isset($parsedOpts['obfs-host'])) {
+                        $array['plugin-opts']['host'] = $parsedOpts['obfs-host'];
+                    }
 
                     // 可选path参数
                     if (isset($parsedOpts['path'])) {
@@ -287,6 +287,9 @@ class Stash extends AbstractProtocol
         $array['port'] = $server['port'];
         $array['uuid'] = $uuid;
         $array['udp'] = true;
+        if ($flow = data_get($protocol_settings, 'flow')) {
+            $array['flow'] = $flow;
+        }
 
         if ($fingerprint = Helper::getTlsFingerprint(data_get($protocol_settings, 'utls'))) {
             $array['client-fingerprint'] = $fingerprint;
@@ -306,7 +309,6 @@ class Stash extends AbstractProtocol
                     $array['servername'] = $serverName;
                     $array['sni'] = $serverName;
                 }
-                $array['flow'] = data_get($protocol_settings, 'flow');
                 $array['reality-opts'] = [
                     'public-key' => data_get($protocol_settings, 'reality_settings.public_key'),
                     'short-id' => data_get($protocol_settings, 'reality_settings.short_id')

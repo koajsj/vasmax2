@@ -459,6 +459,10 @@ archive_default_data() {
 uninstall() {
     detect_os
     check_install_paths
+    if [[ -e "$INSTALL_PATH" && "$node_service" -ne 1 ]]; then
+        red "没有可核对的 VasmaX systemd 服务，已保留程序及数据：$INSTALL_PATH"
+        return 1
+    fi
     if [[ "${1:-}" == --purge && "$OS_TYPE" == alpine ]]; then
         red "请先由部署者停止 OpenRC 中的相关进程，再单独备份和清理节点数据"
         return 1

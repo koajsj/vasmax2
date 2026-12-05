@@ -35,12 +35,12 @@ export const settings: Record<string, { label: string; fields: SettingField[] }>
     safe: {
         label: "登录安全",
         fields: [
-            { id: "secure_path", label: "后台路径", description: "8 至 80 个字母、数字、连字符或下划线。" },
+            { id: "secure_path", label: "管理 API 路径", description: "8 至 80 个字母、数字、连字符或下划线。" },
             { id: "safe_mode_enable", label: "仅允许配置的站点域名", input: "boolean" },
             { id: "password_limit_enable", label: "限制密码验证失败次数", input: "boolean" },
             { id: "password_limit_count", label: "失败次数上限", input: "number" },
             { id: "password_limit_expire", label: "锁定分钟数", input: "number" },
-            { id: "security_card_enable", label: "管理员密保卡", input: "boolean" },
+            { id: "security_card_enable", label: "管理员密保卡", input: "boolean", description: "开启前请所有管理员在安全设置中登记自己的密保卡。" },
             {
                 id: "captcha_enable",
                 label: "第三方验证码启用范围",
@@ -109,7 +109,6 @@ export const settings: Record<string, { label: string; fields: SettingField[] }>
                 ],
                 numberOptions: true,
             },
-            { id: "show_info_to_server_enable", label: "在订阅中显示账户用量", input: "boolean" },
             { id: "show_protocol_to_server_enable", label: "在节点名称中显示协议", input: "boolean" },
             { id: "default_remind_expire", label: "默认提醒到期", input: "boolean" },
             { id: "default_remind_traffic", label: "默认提醒流量不足", input: "boolean" },
@@ -152,33 +151,6 @@ export const settings: Record<string, { label: string; fields: SettingField[] }>
             { id: "server_ws_enable", label: "启用节点 WebSocket", input: "boolean" },
             { id: "server_ws_url", label: "节点 WebSocket 地址" },
             { id: "device_limit_mode", label: "旧版设备限制模式", input: "number" },
-        ],
-    },
-    frontend: {
-        label: "前台主题",
-        fields: [
-            { id: "frontend_theme", label: "前台主题" },
-            {
-                id: "frontend_theme_sidebar",
-                label: "侧边栏配色",
-                options: [option("light", "浅色"), option("dark", "深色")],
-            },
-            {
-                id: "frontend_theme_header",
-                label: "页首配色",
-                options: [option("light", "浅色"), option("dark", "深色")],
-            },
-            {
-                id: "frontend_theme_color",
-                label: "主题色",
-                options: [
-                    option("default", "默认"),
-                    option("darkblue", "深蓝"),
-                    option("black", "黑"),
-                    option("green", "绿"),
-                ],
-            },
-            { id: "frontend_background_url", label: "背景地址" },
         ],
     },
     telegram: {

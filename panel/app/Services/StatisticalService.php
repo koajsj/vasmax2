@@ -1,9 +1,6 @@
 <?php
 namespace App\Services;
 
-use App\Models\CommissionLog;
-use App\Models\Order;
-use App\Models\Server;
 use App\Models\Stat;
 use App\Models\StatServer;
 use App\Models\StatUser;
@@ -24,7 +21,6 @@ class StatisticalService
 
     public function __construct()
     {
-        ini_set('memory_limit', -1);
         $this->redis = Redis::connection();
 
     }
@@ -53,33 +49,11 @@ class StatisticalService
             $endAt = strtotime('+1 day', $startAt);
         }
         $data = [];
-        $data['order_count'] = Order::where('created_at', '>=', $startAt)
-            ->where('created_at', '<', $endAt)
-            ->count();
-        $data['order_total'] = Order::where('created_at', '>=', $startAt)
-            ->where('created_at', '<', $endAt)
-            ->sum('total_amount');
-        $data['paid_count'] = Order::where('paid_at', '>=', $startAt)
-            ->where('paid_at', '<', $endAt)
-            ->whereNotIn('status', [0, 2])
-            ->count();
-        $data['paid_total'] = Order::where('paid_at', '>=', $startAt)
-            ->where('paid_at', '<', $endAt)
-            ->whereNotIn('status', [0, 2])
-            ->sum('total_amount');
-        $commissionLogBuilder = CommissionLog::where('created_at', '>=', $startAt)
-            ->where('created_at', '<', $endAt);
-        $data['commission_count'] = $commissionLogBuilder->count();
-        $data['commission_total'] = $commissionLogBuilder->sum('get_amount');
         $data['register_count'] = User::where('created_at', '>=', $startAt)
             ->where('created_at', '<', $endAt)
             ->count();
-        $data['invite_count'] = User::where('created_at', '>=', $startAt)
-            ->where('created_at', '<', $endAt)
-            ->whereNotNull('invite_user_id')
-            ->count();
-        $data['transfer_used_total'] = StatServer::where('created_at', '>=', $startAt)
-            ->where('created_at', '<', $endAt)
+        $data['transfer_used_total'] = StatServer::where('record_at', '>=', $startAt)
+            ->where('record_at', '<', $endAt)
             ->select(DB::raw('SUM(u) + SUM(d) as total'))
             ->value('total') ?? 0;
         return $data;
@@ -208,36 +182,12 @@ class StatisticalService
         $this->redis->del($this->statServerKey);
     }
 
-    public function getStatRecord($type)
+    public function getAccountStatRecords()
     {
-        switch ($type) {
-            case "paid_total": {
-                return Stat::select([
-                    '*',
-                    DB::raw('paid_total / 100 as paid_total')
-                ])
-                    ->where('record_at', '>=', $this->startAt)
-                    ->where('record_at', '<', $this->endAt)
-                    ->orderBy('record_at', 'ASC')
-                    ->get();
-            }
-            case "commission_total": {
-                return Stat::select([
-                    '*',
-                    DB::raw('commission_total / 100 as commission_total')
-                ])
-                    ->where('record_at', '>=', $this->startAt)
-                    ->where('record_at', '<', $this->endAt)
-                    ->orderBy('record_at', 'ASC')
-                    ->get();
-            }
-            case "register_count": {
-                return Stat::where('record_at', '>=', $this->startAt)
-                    ->where('record_at', '<', $this->endAt)
-                    ->orderBy('record_at', 'ASC')
-                    ->get();
-            }
-        }
+        return Stat::where('record_at', '>=', $this->startAt)
+            ->where('record_at', '<', $this->endAt)
+            ->orderBy('record_at')
+            ->get(['record_at', 'record_type', 'register_count', 'transfer_used_total']);
     }
 
     public function getRanking($type, $limit = 20)
@@ -248,9 +198,6 @@ class StatisticalService
             }
             case 'user_consumption_rank': {
                 return $this->buildUserConsumptionRank($limit);
-            }
-            case 'invite_rank': {
-                return $this->buildInviteRank($limit);
             }
         }
     }
@@ -286,54 +233,18 @@ class StatisticalService
             $endAt = $times[1];
         }
 
-        $statistics = Server::whereHas(
-            'stats',
-            function ($query) use ($startAt, $endAt) {
-                $query->where('record_at', '>=', $startAt)
-                    ->where('record_at', '<', $endAt)
-                    ->where('record_type', 'd');
-            }
-        )
-            ->withSum('stats as u', 'u') // 预加载 u 的总和
-            ->withSum('stats as d', 'd') // 预加载 d 的总和
-            ->get()
-            ->map(function ($item) {
-                return [
-                    'server_name' => optional($item->parent)->name ?? $item->name,
-                    'server_id' => $item->id,
-                    'server_type' => $item->type,
-                    'u' => (int) $item->u,
-                    'd' => (int) $item->d,
-                    'total' => (int) $item->u + (int) $item->d,
-                ];
-            })
-            ->sortByDesc('total')
-            ->values()
-            ->toArray();
-        return $statistics;
-    }
-
-    private function buildInviteRank($limit)
-    {
-        $stats = User::select([
-            'invite_user_id',
-            DB::raw('count(*) as count')
-        ])
-            ->where('created_at', '>=', $this->startAt)
-            ->where('created_at', '<', $this->endAt)
-            ->whereNotNull('invite_user_id')
-            ->groupBy('invite_user_id')
-            ->orderBy('count', 'DESC')
-            ->limit($limit)
-            ->get();
-
-        $users = User::whereIn('id', $stats->pluck('invite_user_id')->toArray())->get()->keyBy('id');
-        foreach ($stats as $k => $v) {
-            if (!isset($users[$v['invite_user_id']]))
-                continue;
-            $stats[$k]['email'] = $users[$v['invite_user_id']]['email'];
-        }
-        return $stats;
+        return StatServer::dailyByOriginalKey($startAt, $endAt + 1)
+            ->selectRaw('server_id, server_type, SUM(u) AS u, SUM(d) AS d, SUM(u) + SUM(d) AS total')
+            ->orderByDesc('total')->orderBy('server_type')->orderBy('server_id')->get()
+            ->map(fn (StatServer $item): array => [
+                'server_name' => "历史记录 {$item->server_type} #{$item->server_id}",
+                'server_id' => $item->server_id,
+                'server_type' => $item->server_type,
+                'attribution_status' => StatServer::ATTRIBUTION,
+                'u' => (int) $item->u,
+                'd' => (int) $item->d,
+                'total' => (int) $item->total,
+            ])->all();
     }
 
     private function buildUserConsumptionRank($limit)
@@ -361,18 +272,9 @@ class StatisticalService
 
     private function buildServerTrafficRank($limit)
     {
-        return StatServer::select([
-            'server_id',
-            'server_type',
-            DB::raw('sum(u) as u'),
-            DB::raw('sum(d) as d'),
-            DB::raw('sum(u) + sum(d) as total')
-        ])
-            ->where('record_at', '>=', $this->startAt)
-            ->where('record_at', '<', $this->endAt)
-            ->groupBy('server_id', 'server_type')
-            ->orderBy('total', 'DESC')
-            ->limit($limit)
-            ->get();
+        return StatServer::dailyByOriginalKey($this->startAt, $this->endAt)
+            ->selectRaw('server_id, server_type, SUM(u) AS u, SUM(d) AS d, SUM(u) + SUM(d) AS total')
+            ->orderByDesc('total')->orderBy('server_type')->orderBy('server_id')->limit($limit)->get()
+            ->each(fn (StatServer $row) => $row->setAttribute('attribution_status', StatServer::ATTRIBUTION));
     }
 }

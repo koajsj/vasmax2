@@ -1,4 +1,6 @@
-> 本页保留 Xboard-Plus 的上游参考和版权信息。当前构建和运行入口见 [VasmaX2](../README.md) 及 [部署说明](../deploy/README.md)。
+> 本页其余内容为 Xboard-Plus 上游历史资料，不代表 VasmaX2 当前功能、部署步骤或发布状态。当前私人版关闭自主注册和商业支付，由管理员创建账号；实际入口和部署限制见 [VasmaX2](../README.md) 与 [部署说明](../deploy/README.md)。下方历史安装、升级命令不可直接用于当前版本。
+>
+> The remainder of this page is historical Xboard-Plus material, not current VasmaX2 functionality, deployment instructions, or a release announcement. Self-registration and commercial payments are disabled in this private edition. See [VasmaX2](../README.md) and the [deployment guide](../deploy/README.md); do not run the historical install or upgrade commands below.
 
 # Xboard-Plus
 
@@ -39,7 +41,7 @@ Xboard-Plus 是一个现代化的面板管理系统，基于 Laravel 11 + Octane
 - 🔌 插件架构，功能扩展不改主代码
 - 📊 流量统计、用户管理、订阅分发一站式解决
 
-## 🚀 快速安装
+## 🚀 上游历史安装步骤（不可用于当前版本）
 
 ### 第一步：更新系统并安装必要依赖
 
@@ -76,7 +78,7 @@ cd vasmax2/panel
 docker compose run -it --rm \
     -e ENABLE_SQLITE=false \
     -e ENABLE_REDIS=true \
-    -e ADMIN_ACCOUNT=admin@admin.com \
+    -e ADMIN_ACCOUNT=admin \
     web php artisan xboard:install
 ```
 
@@ -90,7 +92,7 @@ docker compose up -d
 
 安装完成后访问：`http://服务器IP:7001`
 
-## 🔄 升级
+## 🔄 上游历史升级步骤（不可用于当前版本）
 
 ```bash
 cd vasmax2/panel
@@ -107,6 +109,8 @@ Xboard-Plus 在原版 Xboard 基础上增加了多项安全增强与运维便捷
 
 支持本地字符验证码（可配置字符集、长度）和算术验证码，可独立控制前台/后台启用，无需依赖第三方服务，有效防御暴力破解和自动化攻击。
 
+以下为上游历史界面。当前入口和账号流程见 [VasmaX2 交付说明](./docs/vasmax/delivery.md)。
+
 | 前台登录 | 后台登录 |
 |:---:|:---:|
 | ![前台登录](./docs/images/front-desk-login.png) | ![后台登录](./docs/images/back-end-login.png) |
@@ -115,7 +119,7 @@ Xboard-Plus 在原版 Xboard 基础上增加了多项安全增强与运维便捷
 
 后台管理员登录支持密保卡二次验证（12×12 矩阵），每次登录随机抽取坐标验证，支持打印和导出图片，为管理后台提供额外的物理安全层。
 
-![验证码与密保卡管理](./docs/images/verification-code-security-card.png)
+密保卡的格值属于登录凭证，应仅由获授权的管理员保管。
 
 ### 📋 一键导入节点
 
@@ -125,7 +129,7 @@ Xboard-Plus 在原版 Xboard 基础上增加了多项安全增强与运维便捷
 
 ### 🔒 安全加固
 
-- 验证码暴力破解防护：每个 captchaId 最多 5 次尝试，验证后立即销毁
+- 验证码暴力破解防护：每个验证码首次验证后立即失效
 - 路由级限速：验证码生成 30次/分钟，密保卡挑战 20次/分钟，密保卡验证 10次/分钟
 - 场景自动检测：后端根据请求路径判断前台/后台，不信任前端传入的 scene 参数
 - 统一错误信息：登录失败不区分"密码错误"和"密保卡错误"，防止信息泄露
@@ -211,7 +215,7 @@ Xboard-Plus is a modern panel management system built on Laravel 11 + Octane, de
 - 🔌 Plugin architecture, extend features without modifying core code
 - 📊 Traffic stats, user management, subscription distribution all-in-one
 
-## 🚀 Quick Start
+## 🚀 Historical upstream setup (not for the current version)
 
 ### Step 1: Update system and install dependencies
 
@@ -246,7 +250,7 @@ cd vasmax2/panel
 docker compose run -it --rm \
     -e ENABLE_SQLITE=false \
     -e ENABLE_REDIS=true \
-    -e ADMIN_ACCOUNT=admin@admin.com \
+    -e ADMIN_ACCOUNT=admin \
     web php artisan xboard:install
 ```
 
@@ -260,7 +264,7 @@ docker compose up -d
 
 Visit: `http://YOUR_SERVER_IP:7001`
 
-## 🔄 Upgrade
+## 🔄 Historical upstream upgrade (not for the current version)
 
 ```bash
 cd Xboard-Plus
@@ -279,15 +283,17 @@ Xboard-Plus builds on the original Xboard with enhanced security features and op
 
 Built-in character CAPTCHA (configurable charset: digits, uppercase, lowercase, mixed; adjustable length 4-6 or random) and arithmetic CAPTCHA (addition, subtraction, multiplication, division within 1000). Each type can be independently enabled for frontend, admin, or both — no third-party service required. Includes brute-force protection with per-captcha attempt limits and route-level rate limiting.
 
+These screenshots document the original upstream interface. See the [VasmaX2 delivery guide](./docs/vasmax/delivery.md) for current entry points and account setup.
+
 | Frontend Login | Admin Login |
 |:---:|:---:|
 | ![Frontend Login](./docs/images/front-desk-login.png) | ![Admin Login](./docs/images/back-end-login.png) |
 
 ### 📊 Security Card
 
-Physical two-factor authentication for admin login via a 12×12 security card matrix (columns A-L, rows 1-12, each cell containing a 2-3 character alphanumeric code). On every admin login, 3-4 random coordinates are challenged. Cards can be generated, viewed, printed, and exported as PNG from the admin panel. Provides an offline security layer that cannot be phished or intercepted remotely.
+Physical two-factor authentication for admin login via a 12×12 security card matrix (columns A-L, rows 1-12, each cell containing a 2-3 character alphanumeric code). On every admin login, 3-4 random coordinates are challenged. Cards can be generated, viewed, printed, and exported as PNG from the admin panel. A security card adds a second factor but can still be exposed through phishing or a compromised session.
 
-![CAPTCHA & Security Card Management](./docs/images/verification-code-security-card.png)
+Treat the values on each card as login credentials and keep them private.
 
 ### 📋 One-click Node Import
 
@@ -297,7 +303,7 @@ Paste a VasmaX share link directly into the node management dialog to auto-fill 
 
 ### 🔒 Security Hardening
 
-- Per-captcha brute-force protection (max 5 attempts per captchaId, one-time use after verification)
+- Each CAPTCHA is consumed on the first verification attempt
 - Route-level rate limiting (captcha generation: 30/min, card challenge: 20/min, card verify: 10/min)
 - Server-side scene detection based on request path — never trusts frontend-supplied scene parameter
 - Unified error messages on login failure to prevent password/card oracle attacks

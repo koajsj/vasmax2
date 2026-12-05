@@ -1,0 +1,10 @@
+[Unit]
+Description=Renew the VasmaX2 website TLS certificate
+After=network-online.target nginx.service
+Wants=network-online.target
+ConditionPathExists=/etc/nginx/conf.d/vasmax2-panel.conf
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/bin/bash /etc/vasmax2/panel/renew-certificate.sh

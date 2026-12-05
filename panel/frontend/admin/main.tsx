@@ -6,17 +6,41 @@ import { NodeDetails } from "./NodeDetails";
 import { PlansPage } from "./PlansPage";
 import { PluginsPage, SystemConfigPage } from "./SettingsPages";
 import { NoticesPage } from "./NoticesPage";
+import { InitialSetup } from "./InitialSetup";
+import { VpsMaintenance } from "./VpsMaintenance";
 import { ModalFrame } from "./settings/controls";
 import "./admin.css";
 
 declare global {
     interface Window {
         VASMAX_ADMIN_PATH: string;
-        VASMAX_LEGACY_ADMIN?: string;
     }
 }
 type RecordValue = Record<string, any>;
+
+const userNumberFields = [
+    "plan_id", "expired_at", "transfer_enable", "daily_quota_bytes", "monthly_quota_bytes",
+    "upload_mbps", "download_mbps", "speed_limit", "device_limit", "connection_limit",
+] as const;
+
+function userFormPayload(form: RecordValue): RecordValue {
+    const data: RecordValue = {
+        username: form.username || null,
+        email: form.email || null,
+        remarks: form.remarks || null,
+        allowed_protocols: form.allowed_protocols ?? null,
+        allowed_node_ids: form.allowed_node_ids ?? null,
+    };
+    for (const field of userNumberFields) {
+        const value = form[field];
+        data[field] = value === "" || value == null ? null : Number(value);
+    }
+    return data;
+}
+
 type Section =
+    | "setup"
+    | "maintenance"
     | "administrators"
     | "plans"
     | "plugins"
@@ -53,9 +77,11 @@ try {
 }
 const labels: Record<Section, string> = {
     overview: "系统总览",
+    setup: "首次设置",
+    maintenance: "服务器维护",
     users: "用户管理",
     devices: "设备管理",
-    plans: "权限方案",
+    plans: "访问策略",
     subscriptions: "订阅管理",
     nodes: "节点管理",
     online: "在线监控",
@@ -110,11 +136,62 @@ const randomPassword = () => {
         Array.from({ length: 20 }, () => sample(all)).join("")
     );
 };
-async function request(
+
+function PasswordFields({ label, password, confirmation, busy, onPassword, onConfirmation }: {
+    label: string;
+    password: string;
+    confirmation: string;
+    busy: boolean;
+    onPassword: (password: string) => void;
+    onConfirmation: (password: string) => void;
+}) {
+    const hintId = React.useId();
+    const [visible, setVisible] = useState(false);
+    const [feedback, setFeedback] = useState("");
+
+    async function copy() {
+        try {
+            await navigator.clipboard.writeText(password);
+            setFeedback("密码已复制，请妥善保存。");
+        } catch {
+            setVisible(true);
+            setFeedback("无法访问剪贴板，请手动复制密码。");
+        }
+    }
+
+    return <fieldset className="password-fields" disabled={busy}>
+        <legend>登录密码</legend>
+        <p id={hintId} className="subtle">12–128 个字符，包含大写字母、小写字母、数字和符号。</p>
+        <label>{label}
+            <input type={visible ? "text" : "password"} autoComplete="new-password" minLength={12} maxLength={128}
+                required aria-describedby={hintId} value={password} onChange={(event) => {
+                    setFeedback("");
+                    onPassword(event.target.value);
+                }} />
+        </label>
+        <label>确认{label}
+            <input type="password" autoComplete="new-password" minLength={12} maxLength={128}
+                required value={confirmation} onChange={(event) => onConfirmation(event.target.value)} />
+        </label>
+        <div className="inline-actions">
+            <Button type="button" variant="outline" aria-pressed={visible} onClick={() => setVisible(!visible)}>显示密码</Button>
+            <Button type="button" variant="outline" onClick={() => {
+                const value = randomPassword();
+                onPassword(value);
+                onConfirmation(value);
+                setFeedback("已生成强密码。");
+            }}>生成强密码</Button>
+            <Button type="button" variant="outline" disabled={!password} onClick={() => void copy()}>复制密码</Button>
+        </div>
+        <p className="subtle" role="status">{feedback}</p>
+    </fieldset>;
+}
+
+async function fetchResponse(
     path: string,
     init: RequestInit = {},
     auth = true,
-): Promise<any> {
+): Promise<Response> {
     const token = sessionStorage.getItem(sessionKey);
     const response = await fetch(path, {
         ...init,
@@ -128,8 +205,8 @@ async function request(
         credentials: "omit",
         referrerPolicy: "no-referrer",
     });
-    const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
         if (auth && token && sessionStorage.getItem(sessionKey) === token && path.startsWith(`${prefix}/`) &&
             (response.status === 401 || (response.status === 403 && payload.message === "Unauthorized"))) {
             sessionStorage.removeItem(sessionKey);
@@ -140,12 +217,25 @@ async function request(
         const details = Object.values(payload.errors || {}).flat().join("，");
         throw new Error(details || payload.message || `请求失败 (${response.status})`);
     }
+    return response;
+}
+
+async function request(path: string, init?: RequestInit, auth = true): Promise<any> {
+    const response = await fetchResponse(path, init, auth);
+    const payload = await response.json().catch(() => ({}));
     if (!payload || !Object.hasOwn(payload, "data")) throw new Error("服务端响应格式无效");
     return payload.data;
 }
 const adminRequest = (path: string, init?: RequestInit) => request(`${prefix}/${path}`, init);
 
-type AdminSession = { role: string; sections: Section[] | null };
+type AdminSession = { role: string; sections: Section[] | null; initial_setup_pending: boolean };
+
+type AuditResult = {
+    data: RecordValue[];
+    pagination: { page: number; has_more: boolean };
+    window: { from: number; to: number };
+};
+
 
 const send = (
     url: string,
@@ -167,6 +257,7 @@ function AdminSecurityCard() {
         required: boolean;
     } | null>(null);
     const [card, setCard] = useState<SecurityCard | null>(null);
+    const [currentPassword, setCurrentPassword] = useState("");
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
@@ -190,24 +281,23 @@ function AdminSecurityCard() {
             return;
         if (
             action === "disable" &&
-            !window.confirm(
-                status?.required
-                    ? "系统要求管理员使用密保卡。停用后请在退出前生成新卡。继续？"
-                    : "停用当前密保卡？",
-            )
+            (status?.required || !window.confirm("停用当前密保卡？"))
         )
             return;
+
+        if (!currentPassword) {
+            setError("请输入当前密码。");
+            return;
+        }
 
         setBusy(true);
         setError("");
         setMessage("");
         setCard(null);
         try {
-            if (action === "view") {
-                setCard(await request(`${endpoint}/view`));
-            } else {
-                const response = await send(`${endpoint}/${action}`, {});
-                if (action === "generate") setCard(response);
+            const response = await send(`${endpoint}/${action}`, { current_password: currentPassword });
+            if (action !== "disable") setCard(response);
+            if (action !== "view") {
                 setMessage(
                     action === "generate"
                         ? "密保卡已生成，请妥善保存。"
@@ -218,6 +308,7 @@ function AdminSecurityCard() {
         } catch (e) {
             setError((e as Error).message);
         } finally {
+            setCurrentPassword("");
             setBusy(false);
         }
     }
@@ -233,6 +324,7 @@ function AdminSecurityCard() {
                                 ? "已启用"
                                 : "未启用"
                             : "状态暂不可用"}
+                        {status?.required && " · 全局验证开启时可重新生成密保卡。"}
                     </p>
                 </div>
                 <div className="toolbar">
@@ -254,13 +346,24 @@ function AdminSecurityCard() {
                     </Button>
                     <Button
                         variant="outline"
-                        disabled={busy || !status?.enabled}
+                        disabled={busy || !status?.enabled || status.required}
                         onClick={() => void change("disable")}
                     >
                         停用
                     </Button>
                 </div>
             </div>
+            <label>
+                当前密码
+                <input
+                    type="password"
+                    autoComplete="current-password"
+                    maxLength={1024}
+                    value={currentPassword}
+                    onChange={(event) => setCurrentPassword(event.target.value)}
+                    disabled={busy}
+                />
+            </label>
             {message && (
                 <p className="alert success" role="status">
                     {message}
@@ -645,9 +748,6 @@ function Login({ onLogin }: { onLogin: () => void }) {
                 >
                     {busy ? "登录中…" : "登录"}
                 </Button>
-                {window.VASMAX_LEGACY_ADMIN && (
-                    <a href={window.VASMAX_LEGACY_ADMIN}>返回原管理后台</a>
-                )}
             </form>
         </div>
     );
@@ -1168,11 +1268,15 @@ function OnlineConnections({
 
 function App() {
     const [logged, setLogged] = useState(!!sessionStorage.getItem(sessionKey));
-    const [requestedSection, setSection] = useState<Section>("overview");
+    const [requestedSection, setSection] = useState<Section>(() => {
+        const section = new URLSearchParams(window.location.search).get("section");
+        return section && Object.hasOwn(labels, section) ? section as Section : "overview";
+    });
     const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
     const [adminSessionError, setAdminSessionError] = useState("");
     const [sessionRetry, setSessionRetry] = useState(0);
-    const allowedSections = adminSession?.sections ?? (adminSession?.role === "full" ? (Object.keys(labels) as Section[]) : []);
+    const allowedSections = adminSession?.sections ?? (adminSession?.role === "full"
+        ? (Object.keys(labels) as Section[]).filter((section) => section !== "setup" || adminSession.initial_setup_pending) : []);
     const section = allowedSections.includes(requestedSection) ? requestedSection : allowedSections[0];
     const fullAccess = adminSession?.role === "full";
     const [nodeDetailsId, setNodeDetailsId] = useState<number | null>(null);
@@ -1201,8 +1305,10 @@ function App() {
     const [sort, setSort] = useState("id");
     const [direction, setDirection] = useState("desc");
     const [options, setOptions] = useState<RecordValue>({});
+    const [optionsError, setOptionsError] = useState("");
     const [detail, setDetail] = useState<RecordValue | null>(null);
     const [detailLoading, setDetailLoading] = useState(false);
+    const [detailError, setDetailError] = useState("");
     const [devices, setDevices] = useState<RecordValue[]>([]);
     const [devicePolicy, setDevicePolicy] = useState<RecordValue | null>(null);
     const [accountPolicy, setAccountPolicy] = useState<RecordValue | null>(
@@ -1212,12 +1318,18 @@ function App() {
         Record<string, RecordValue>
     >({});
     const [form, setForm] = useState<RecordValue | null>(null);
+    const originalUserForm = useRef<RecordValue>({});
     const [formMode, setFormMode] = useState<"create" | "edit">("create");
     const [nodes, setNodes] = useState<RecordValue[]>([]);
-    const [events, setEvents] = useState<RecordValue[]>([]);
+    const [auditResult, setAuditResult] = useState<(AuditResult & { filters: string }) | null>(null);
+    const auditRequest = useRef<AbortController | null>(null);
     const [auditServer, setAuditServer] = useState("");
     const [auditUser, setAuditUser] = useState("");
     const [auditDomain, setAuditDomain] = useState("");
+    const auditFilters = new URLSearchParams({ server_id: auditServer });
+    if (auditUser) auditFilters.set("user_id", auditUser);
+    if (auditDomain.trim()) auditFilters.set("domain", auditDomain.trim());
+    const currentAudit = auditResult?.filters === auditFilters.toString() ? auditResult : null;
     const [flowDomainPeriod, setFlowDomainPeriod] = useState("daily");
     const [flowDomainPage, setFlowDomainPage] = useState(1);
     const [flowDomainDevice, setFlowDomainDevice] = useState("");
@@ -1283,7 +1395,7 @@ function App() {
         detailRequest.current?.abort();
         const controller = new AbortController();
         const { signal } = controller;
-        setReadError("");
+        setDetailError("");
         if (detailTarget.current !== id) {
             setDetail(null);
             setDevices([]);
@@ -1292,6 +1404,7 @@ function App() {
         }
         detailTarget.current = id;
         detailRequest.current = controller;
+        setDetailLoading(true);
         const readAccount = Promise.all([
             request(`${prefix}/vasmax/users/${id}`, { signal }),
             request(`${prefix}/user/${id}/devices`, { signal }),
@@ -1313,10 +1426,15 @@ function App() {
                 traffic.value.devices.map((item: RecordValue) => [item.device_id, item]),
             ) : {});
             if (policy.status === "rejected" || traffic.status === "rejected") {
-                setReadError("部分用户策略或设备流量暂不可用。");
+                setDetailError("部分用户策略或设备流量暂不可用。");
             }
+        } catch (err) {
+            if (!signal.aborted) setDetailError((err as Error).message);
         } finally {
-            if (detailRequest.current === controller) detailRequest.current = null;
+            if (detailRequest.current === controller) {
+                detailRequest.current = null;
+                setDetailLoading(false);
+            }
         }
     }, []);
     const loadNodes = useCallback(async (signal: AbortSignal) => {
@@ -1342,9 +1460,10 @@ function App() {
     useEffect(() => {
         if (!logged || !accountSection) return;
         const controller = new AbortController();
+        setOptionsError("");
         void request(`${prefix}/vasmax/options`, { signal: controller.signal })
             .then((value) => { if (!controller.signal.aborted) setOptions(value); })
-            .catch((err: Error) => { if (!controller.signal.aborted) setReadError(err.message); });
+            .catch((err: Error) => { if (!controller.signal.aborted) setOptionsError(err.message); });
         return () => controller.abort();
     }, [logged, accountSection, readRevision]);
     useEffect(() => {
@@ -1355,7 +1474,10 @@ function App() {
         const read = (path: string, update: (value: any) => void) =>
             adminRequest(path, { signal }).then((value) => { if (!signal.aborted) update(value); });
 
-        if (dashboardFilter) pending = read(`dashboard/vasmax?${dashboardFilter}`, setOverview);
+        if (section === "overview" || section === "traffic") {
+            setOverview(null);
+            if (dashboardFilter) pending = read(`dashboard/vasmax?${dashboardFilter}`, setOverview);
+        }
         if (activeUserLoader) pending = activeUserLoader(signal);
         if (section === "nodes") pending = loadNodes(signal);
         if (directorySection) pending = read(`vasmax/${directorySection}?${directoryQuery}`, setDirectory);
@@ -1371,21 +1493,18 @@ function App() {
     useEffect(() => () => {
         detailRequest.current?.abort();
         flowDomainRequest.current?.abort();
+        auditRequest.current?.abort();
     }, []);
     const closeDetail = () => {
         detailTarget.current = null;
         detailRequest.current?.abort();
         setDetail(null);
+        setDetailError("");
         setDetailLoading(false);
     };
     const openDetail = (id: number) => {
-        setDetailLoading(true);
         setError("");
-        void loadDetail(id, true).catch((err: Error) => {
-            if (detailTarget.current === id) setError(err.message);
-        }).finally(() => {
-            if (detailTarget.current === id) setDetailLoading(false);
-        });
+        void loadDetail(id, true);
     };
     async function fetchDomainPage(nextPage: number, fresh = false) {
         const params = fresh ? new URLSearchParams({ period: flowDomainPeriod, per_page: "50" })
@@ -1416,6 +1535,26 @@ function App() {
             if (!signal.aborted) setFlowDomainLoading(false);
         }
     }
+    async function fetchAuditPage(page: number, useCurrentWindow = false) {
+        const params = new URLSearchParams(auditFilters);
+        params.set("page", String(page));
+        if (useCurrentWindow && currentAudit) {
+            params.set("from", String(currentAudit.window.from));
+            params.set("to", String(currentAudit.window.to));
+        }
+        await run(async () => {
+            setAuditResult(null);
+            const controller = new AbortController();
+            auditRequest.current = controller;
+            try {
+                const response = await fetchResponse(`${prefix}/server/vasmax/audit?${params}`, { signal: controller.signal });
+                const result: AuditResult = await response.json();
+                if (!controller.signal.aborted) setAuditResult({ ...result, filters: auditFilters.toString() });
+            } finally {
+                if (auditRequest.current === controller) auditRequest.current = null;
+            }
+        });
+    }
     async function action(
         url: string,
         body: object,
@@ -1436,25 +1575,7 @@ function App() {
         if (!form) return;
         const editedUser = formMode === "edit" ? Number(form.id) : null;
         if (editedUser !== null && (!Number.isSafeInteger(editedUser) || editedUser <= 0)) return;
-        const data: RecordValue = { ...form };
-        for (const field of ["email", "remarks"])
-            if (!data[field]) data[field] = null;
-        for (const field of [
-            "plan_id",
-            "expired_at",
-            "transfer_enable",
-            "daily_quota_bytes",
-            "monthly_quota_bytes",
-            "upload_mbps",
-            "download_mbps",
-            "speed_limit",
-            "device_limit",
-            "connection_limit",
-        ])
-            data[field] =
-                data[field] === "" || data[field] == null
-                    ? null
-                    : Number(data[field]);
+        const data = userFormPayload(form);
         if (formMode === "create") {
             if (password !== confirmPassword) {
                 setError("两次密码不一致");
@@ -1463,12 +1584,20 @@ function App() {
             data.password = password;
             data.password_confirmation = confirmPassword;
             data.force_password_change = forceChange;
-            for (const field of ["transfer_enable", "speed_limit", "device_limit"]) {
-                if (data[field] === null) delete data[field];
+            data.state = form.state;
+            for (const field of userNumberFields) {
+                if (field !== "plan_id" && data[field] === null) delete data[field];
             }
         } else {
-            delete data.id;
-            delete data.state;
+            for (const field of Object.keys(data)) {
+                if (JSON.stringify(data[field]) === JSON.stringify(originalUserForm.current[field])) {
+                    delete data[field];
+                }
+            }
+            if (!Object.keys(data).length) {
+                setError("没有待保存的修改。");
+                return;
+            }
         }
         const saved = await run(
             async () => {
@@ -1494,7 +1623,7 @@ function App() {
             setConfirmPassword("");
             setReadRevision((n) => n + 1);
             if (editedUser !== null) {
-                void loadDetail(editedUser).catch((err: Error) => setReadError(err.message));
+                void loadDetail(editedUser);
             }
         }
     }
@@ -1546,15 +1675,34 @@ function App() {
         setDirectoryUser("");
         setDirectory(null);
         setSection(s);
+        const url = new URL(window.location.href);
+        url.searchParams.set("section", s);
+        window.history.replaceState(window.history.state, "", url);
         setNodeDetailsId(null);
         closeDetail();
         flowDomainRequest.current?.abort();
         setFlowDomainLoading(false);
-        setForm(null);
-        setError("");
+        auditRequest.current?.abort();
+        setAuditResult(null);
+        closeUserForm();
+        closePasswordReset();
         setMessage("");
     };
     const visibleNodes = nodes.filter((item) => `${item.name} ${item.id} ${item.type}`.toLowerCase().includes(nodeSearch.trim().toLowerCase()));
+    const startUserForm = (planId?: number) => {
+        setFormMode("create");
+        setMessage("");
+        setError("");
+        setPassword("");
+        setConfirmPassword("");
+        setForceChange(true);
+        setForm({
+            username: "", email: "", plan_id: planId ?? "", expired_at: "",
+            transfer_enable: "", daily_quota_bytes: "", monthly_quota_bytes: "",
+            upload_mbps: "", download_mbps: "", speed_limit: "", device_limit: "", remarks: "",
+            allowed_protocols: null, allowed_node_ids: null, state: "active",
+        });
+    };
     const currentNodePage = Math.min(nodePage, Math.max(1, Math.ceil(visibleNodes.length / 20)));
     return (
         <div className="shell">
@@ -1580,9 +1728,6 @@ function App() {
                     ))}
                 </nav>
                 <div className="sidebar-foot">
-                    {fullAccess && window.VASMAX_LEGACY_ADMIN && (
-                        <a href={window.VASMAX_LEGACY_ADMIN}>原管理后台 ↗</a>
-                    )}
                     <button
                         onClick={() =>
                             void run(async () => {
@@ -1606,6 +1751,9 @@ function App() {
                     </div>
                     <span className="subtle">数据由面板实时读取</span>
                 </header>
+                {section === "setup" && <InitialSetup request={adminRequest} onNodes={() => changeSection("nodes")}
+                    onCreateUser={(planId) => { changeSection("users"); startUserForm(planId); }} />}
+                {section === "maintenance" && <VpsMaintenance request={adminRequest} />}
                 {error && (
                     <div className="alert error" role="alert">
                         {error}
@@ -1619,6 +1767,16 @@ function App() {
                 {readError && <div className="alert error" role="alert">
                     {readError} <Button variant="outline" onClick={() => setReadRevision((n) => n + 1)}>重试读取</Button>
                 </div>}
+                {accountSection && optionsError && <div className="alert error" role="alert">
+                    访问策略选项读取失败。{optionsError}{" "}
+                    <Button variant="outline" onClick={() => setReadRevision((n) => n + 1)}>重试选项</Button>
+                </div>}
+                {detailError && <div className="alert error" role="alert">
+                    {detailError}{" "}
+                    <Button variant="outline" disabled={detailLoading} onClick={() => {
+                        if (detailTarget.current !== null) void loadDetail(detailTarget.current);
+                    }}>重试用户详情</Button>
+                </div>}
                 {(busy || reading || detailLoading) && (
                     <div className="progress" role="status">
                         正在处理…
@@ -1629,26 +1787,11 @@ function App() {
                 {section === "plugins" && <PluginsPage request={adminRequest} />}
                 {section === "config" && <SystemConfigPage request={adminRequest} />}
                 {fullAccess && section === "notices" && <NoticesPage request={adminRequest} />}
-                {(section === "overview" || section === "traffic") && overview?.managed_traffic && (
-                    <section className="panel">
-                        <h2>托管核心流量（UTC）</h2>
-                        <p>已确认字节来自核心转发。未确认字节单列显示，未采集日期没有记录。</p>
-                        {overview.managed_traffic.rows.length ? <div className="table-wrap">
-                            <table>
-                                <thead><tr><th>日期</th><th>上行</th><th>下行</th><th>未确认上界</th></tr></thead>
-                                <tbody>{overview.managed_traffic.rows.map((row: RecordValue) => <tr key={row.day}>
-                                    <td>{row.day}</td><td>{bytes(row.upload_bytes)}</td>
-                                    <td>{bytes(row.download_bytes)}</td><td>{bytes(row.uncertain_bytes)}</td>
-                                </tr>)}</tbody>
-                            </table>
-                        </div> : <p className="empty">这个区间暂无托管核心计量。</p>}
-                    </section>
-                )}
-                {section === "overview" && overview && (
-                    <>
+                {dashboardSection && (
                         <div className="toolbar">
-                            <span>统计周期</span>
+                            <label htmlFor="traffic-period">统计周期</label>
                             <select
+                                id="traffic-period"
                                 value={days}
                                 onChange={(e) => setDays(e.target.value)}
                             >
@@ -1673,10 +1816,28 @@ function App() {
                                         value={end}
                                         onChange={(e) => setEnd(e.target.value)}
                                     />
-                                    <span>面板时区，最多 90 天</span>
+                                    <span>日期范围最多 90 天。托管流量按 UTC，兼容汇总按面板时区。</span>
                                 </>
                             )}
                         </div>
+                )}
+                {(section === "overview" || section === "traffic") && overview?.managed_traffic && (
+                    <section className="panel">
+                        <h2>托管核心流量（UTC）</h2>
+                        <p>上行和下行合计使用核心适配器口径。Xray 端点写入由本地接口确认，管道计量按内部交接统计。未确认写入单独列出。</p>
+                        {overview.managed_traffic.rows.length ? <div className="table-wrap">
+                            <table>
+                                <thead><tr><th scope="col">日期</th><th scope="col">上行</th><th scope="col">下行</th><th scope="col">Xray 端点写入（上 / 下行）</th><th scope="col">其中 Xray 管道计量</th><th scope="col">未确认上界</th></tr></thead>
+                                <tbody>{overview.managed_traffic.rows.map((row: RecordValue) => <tr key={row.day}>
+                                    <td>{row.day}</td><td>{bytes(row.upload_bytes)}</td>
+                                    <td>{bytes(row.download_bytes)}</td><td>{Number(row.xray_endpoint_upload_bytes) > 0 ? bytes(row.xray_endpoint_upload_bytes) : "—"} / {Number(row.xray_endpoint_download_bytes) > 0 ? bytes(row.xray_endpoint_download_bytes) : "—"}</td><td>{bytes(row.xray_pipe_bytes)}</td><td>{bytes(row.uncertain_bytes)}</td>
+                                </tr>)}</tbody>
+                            </table>
+                        </div> : <p className="empty">这个区间暂无托管核心计量。</p>}
+                    </section>
+                )}
+                {section === "overview" && overview && (
+                    <>
                         {overview.online_connections?.measurement_status === "partial" && (
                             <p className="subtle">
                                 在线快照覆盖 {number(overview.online_connections.covered_nodes)} / {number(overview.online_connections.total_nodes)} 个节点。
@@ -1774,10 +1935,10 @@ function App() {
                                                     </td>
                                                     <td>
                                                         {row.measurement_status ===
-                                                        "recorded"
+                                                        "partial"
                                                             ? row.partial_day
                                                                 ? "今日未结束"
-                                                                : "已记录"
+                                                                : "兼容汇总"
                                                             : "无样本"}
                                                     </td>
                                                 </tr>
@@ -1847,30 +2008,7 @@ function App() {
                                 </select>
                                 <Button
                                     type="button"
-                                    onClick={() => {
-                                        setFormMode("create");
-                                        setMessage("");
-                                        setError("");
-                                        setPassword("");
-                                        setConfirmPassword("");
-                                        setForceChange(true);
-                                        setForm({
-                                            username: "",
-                                            email: "",
-                                            plan_id: "",
-                                            expired_at: "",
-                                            transfer_enable: "",
-                                            daily_quota_bytes: "",
-                                            monthly_quota_bytes: "",
-                                            upload_mbps: "",
-                                            download_mbps: "",
-                                            device_limit: "",
-                                            remarks: "",
-                                            allowed_protocols: null,
-                                            allowed_node_ids: null,
-                                            state: "active",
-                                        });
-                                    }}
+                                    onClick={() => startUserForm()}
                                 >
                                     添加用户
                                 </Button>
@@ -1970,6 +2108,8 @@ function App() {
                                     variant="outline"
                                     onClick={() => {
                                         setFormMode("edit");
+                                        setError("");
+                                        originalUserForm.current = userFormPayload(detail);
                                         setForm({ ...detail });
                                     }}
                                 >
@@ -2018,23 +2158,26 @@ function App() {
                                                   "等待节点回执"
                                                 : "未收到状态"}
                                         </dd>
-                                        <dt>今日配额 / 已记录</dt>
-                                        <dd>
-                                            {bytes(detail.daily_quota_bytes)} /{" "}
-                                            {bytes(
-                                                detail.quota_summary?.daily
-                                                    ?.used_bytes,
-                                            )}
-                                        </dd>
-                                        <dt>本月配额 / 已记录</dt>
-                                        <dd>
-                                            {bytes(detail.monthly_quota_bytes)}{" "}
-                                            /{" "}
-                                            {bytes(
-                                                detail.quota_summary?.monthly
-                                                    ?.used_bytes,
-                                            )}
-                                        </dd>
+                                        {([
+                                            ["daily", "今日"],
+                                            ["monthly", "本月"],
+                                        ] as const).map(([period, label]) => {
+                                            const summary = detail.quota_summary?.[period];
+                                            const measurement = summary?.measurement_status;
+                                            const used = measurement === "unknown" || !summary
+                                                ? "暂无计量"
+                                                : measurement === "uncertain"
+                                                    ? "仅有未确认流量"
+                                                    : bytes(summary.used_bytes);
+                                            return <React.Fragment key={period}>
+                                                <dt>{label}配额 / 已入账</dt>
+                                                <dd>
+                                                    {bytes(detail[`${period}_quota_bytes`])} / {used}
+                                                    {measurement === "recorded" && summary.uncertain_events > 0
+                                                        ? "，另有未确认流量" : ""}
+                                                </dd>
+                                            </React.Fragment>;
+                                        })}
                                         <dt>设备数量上限</dt>
                                         <dd>{number(detail.device_limit)}</dd>
                                         <dt>备注</dt>
@@ -2152,8 +2295,8 @@ function App() {
                                                         id: detail.id,
                                                         confirm: true,
                                                     },
-                                                    "轮换订阅令牌？旧订阅链接将失效。",
-                                                    "订阅令牌已轮换。",
+                                                    "轮换订阅令牌？账号和设备的旧订阅链接都会失效。",
+                                                    "订阅令牌已轮换，用户可重新获取账号和设备的订阅链接。",
                                                 )
                                             }
                                         >
@@ -2405,6 +2548,9 @@ function App() {
                                                                     未知
                                                                 </td>
                                                             );
+                                                        if (bucket.measurement_status === "uncertain") {
+                                                            return <td key={period}>仅有未确认写入</td>;
+                                                        }
                                                         const uncertain =
                                                             BigInt(
                                                                 bucket.uncertain_upload_bytes ||
@@ -2433,6 +2579,11 @@ function App() {
                                                                         ),
                                                                 )}{" "}
                                                                 B
+                                                                {(Number(bucket.xray_endpoint_upload_bytes) > 0 || Number(bucket.xray_endpoint_download_bytes) > 0) && (
+                                                                    <small className="subtle">
+                                                                        Xray 端点写入 {bytes(Number(bucket.xray_endpoint_upload_bytes) > 0 ? bucket.xray_endpoint_upload_bytes : null)} / {bytes(Number(bucket.xray_endpoint_download_bytes) > 0 ? bucket.xray_endpoint_download_bytes : null)}
+                                                                    </small>
+                                                                )}
                                                                 {uncertain && (
                                                                     <small>
                                                                         另有未确认字节
@@ -2558,7 +2709,7 @@ function App() {
                     <section className="panel">
                         <h2>节点流量趋势</h2>
                         <p>
-                            节点日汇总。缺失样本和设备级或域名字节计量显示为未知。
+                            旧节点日统计与签名采样的合计。缺失样本显示为未知，托管核心流量见上方。
                         </p>
                         <div className="table-wrap">
                             <table>
@@ -2583,8 +2734,8 @@ function App() {
                                                 </td>
                                                 <td>
                                                     {row.measurement_status ===
-                                                    "recorded"
-                                                        ? "已记录"
+                                                    "partial"
+                                                        ? "兼容汇总"
                                                         : "未知"}
                                                 </td>
                                             </tr>
@@ -2800,7 +2951,8 @@ function App() {
                                 <p>
                                     UTC 保留起始日期{" "}
                                     {flowDomainData.retained_from || "未知"}
-                                    。来源为核心转发字节。只有能够归属到连接的域名才单列。
+                                    。统计按核心适配器的记录汇总。只有能够归属到连接的域名才单列。
+                                    {flowDomainQuery?.get("core") !== "sing-box" && " Xray 上、下行可能含管道计量。端点写入是其中已确认的子集。"}
                                     {flowDomainData.measurement_status ===
                                         "unavailable" &&
                                         " 当前范围没有计量样本。"}
@@ -2812,6 +2964,7 @@ function App() {
                                                 <th>域名</th>
                                                 <th>上传字节</th>
                                                 <th>下载字节</th>
+                                                {flowDomainQuery?.get("core") !== "sing-box" && <th>Xray 端点写入（上 / 下行）</th>}
                                                 <th>未确认上传 / 下载</th>
                                             </tr>
                                         </thead>
@@ -2828,6 +2981,7 @@ function App() {
                                                             {row.download_bytes ??
                                                                 "—"}
                                                         </td>
+                                                        {flowDomainQuery?.get("core") !== "sing-box" && <td>{Number(row.xray_endpoint_upload_bytes) > 0 ? row.xray_endpoint_upload_bytes : "—"} / {Number(row.xray_endpoint_download_bytes) > 0 ? row.xray_endpoint_download_bytes : "—"}</td>}
                                                         <td>
                                                             {row.uncertain_upload_bytes ??
                                                                 "—"}{" "}
@@ -2848,6 +3002,7 @@ function App() {
                                                     {flowDomainData.unknown
                                                         ?.download_bytes ?? "—"}
                                                 </td>
+                                                {flowDomainQuery?.get("core") !== "sing-box" && <td>{Number(flowDomainData.unknown?.xray_endpoint_upload_bytes) > 0 ? flowDomainData.unknown?.xray_endpoint_upload_bytes : "—"} / {Number(flowDomainData.unknown?.xray_endpoint_download_bytes) > 0 ? flowDomainData.unknown?.xray_endpoint_download_bytes : "—"}</td>}
                                                 <td>
                                                     {flowDomainData.unknown
                                                         ?.uncertain_upload_bytes ??
@@ -2886,8 +3041,7 @@ function App() {
                     <section className="panel">
                         <h2>访问记录</h2>
                         <p>
-                            查询单个节点最近七天内的数据。未知设备或字节数显示为
-                            —。
+                            查询单个节点最近 24 小时的访问记录。访问事件不含字节计量，未知字段显示为 —。
                         </p>
                         <div className="toolbar wrap">
                             <label>
@@ -2921,62 +3075,23 @@ function App() {
                                     }
                                 />
                             </label>
-                            <Button
-                                disabled={!auditServer}
-                                onClick={() =>
-                                    void run(async () => {
-                                        const p = new URLSearchParams({
-                                            server_id: auditServer,
-                                        });
-                                        if (auditUser)
-                                            p.set("user_id", auditUser);
-                                        if (auditDomain)
-                                            p.set("domain", auditDomain);
-                                        setEvents(
-                                            await request(
-                                                `${prefix}/server/vasmax/audit?${p}`,
-                                            ),
-                                        );
-                                    })
-                                }
-                            >
+                            <Button disabled={!auditServer || busy} onClick={() => void fetchAuditPage(1)}>
                                 查询
                             </Button>
                             {fullAccess && (
                             <Button
                                 variant="outline"
-                                disabled={!auditServer}
+                                disabled={!auditServer || busy}
                                 onClick={() =>
                                     void run(async () => {
-                                        const params = new URLSearchParams({
-                                            server_id: auditServer,
-                                        });
-                                        if (auditUser)
-                                            params.set("user_id", auditUser);
-                                        if (auditDomain)
-                                            params.set("domain", auditDomain);
-                                        const response = await fetch(
+                                        const params = new URLSearchParams(auditFilters);
+                                        if (currentAudit) {
+                                            params.set("from", String(currentAudit.window.from));
+                                            params.set("to", String(currentAudit.window.to));
+                                        }
+                                        const response = await fetchResponse(
                                             `${prefix}/server/vasmax/audit/export?${params}`,
-                                            {
-                                                headers: {
-                                                    Authorization:
-                                                        sessionStorage.getItem(
-                                                            sessionKey,
-                                                        ) || "",
-                                                },
-                                                cache: "no-store",
-                                                referrerPolicy: "no-referrer",
-                                            },
                                         );
-                                        if (!response.ok)
-                                            throw new Error(
-                                                (
-                                                    await response
-                                                        .json()
-                                                        .catch(() => ({}))
-                                                ).message ||
-                                                    `导出失败 (${response.status})`,
-                                            );
                                         const url = URL.createObjectURL(
                                             await response.blob(),
                                         );
@@ -3007,7 +3122,7 @@ function App() {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {events.map((e) => (
+                                    {currentAudit?.data.map((e) => (
                                         <tr key={e.event_id}>
                                             <td>{date(e.recorded_at)}</td>
                                             <td>{e.user_id}</td>
@@ -3026,10 +3141,19 @@ function App() {
                                     ))}
                                 </tbody>
                             </table>
-                            {!events.length && (
-                                <p className="empty">没有查询结果</p>
+                            {currentAudit && currentAudit.data.length === 0 && (
+                                <p className="empty">所选时段没有匹配记录。</p>
                             )}
                         </div>
+                        {currentAudit && (
+                            <div className="toolbar wrap">
+                                <span>{date(currentAudit.window.from)} 至 {date(currentAudit.window.to)} · 第 {currentAudit.pagination.page} 页</span>
+                                <Button variant="outline" disabled={busy || currentAudit.pagination.page === 1}
+                                    onClick={() => void fetchAuditPage(currentAudit.pagination.page - 1, true)}>上一页</Button>
+                                <Button variant="outline" disabled={busy || !currentAudit.pagination.has_more || currentAudit.pagination.page >= 1000}
+                                    onClick={() => void fetchAuditPage(currentAudit.pagination.page + 1, true)}>下一页</Button>
+                            </div>
+                        )}
                     </section>
                 )}
                 {section === "security" && <AdminSecurityCard />}
@@ -3302,12 +3426,12 @@ function App() {
                                     ["email", "邮箱（可选）", "email"],
                                     [
                                         "expired_at",
-                                        "有效期（Unix 秒，留空为不限）",
+                                        formMode === "create" ? "有效期（Unix 秒，留空使用访问策略默认值）" : "有效期（Unix 秒，留空为不限）",
                                         "number",
                                     ],
                                     [
                                         "transfer_enable",
-                                        formMode === "create" ? "总流量配额（字节，留空沿用套餐）" : "总流量配额（字节）",
+                                        formMode === "create" ? "总流量配额（字节，留空沿用访问策略）" : "总流量配额（字节）",
                                         "number",
                                     ],
                                     [
@@ -3352,7 +3476,7 @@ function App() {
                                                     ? 0
                                                     : undefined
                                             }
-                                            required={key === "username"}
+                                            required={key === "username" && (formMode === "create" || !form.email)}
                                             value={form[key] ?? ""}
                                             onChange={(e) =>
                                                 setForm({
@@ -3364,7 +3488,7 @@ function App() {
                                     </label>
                                 ))}
                                 <label>
-                                    套餐
+                                    访问策略
                                     <select
                                         value={form.plan_id ?? ""}
                                         onChange={(e) =>
@@ -3403,7 +3527,7 @@ function App() {
                                         }
                                     >
                                         <option value="inherit">
-                                            继承套餐
+                                            继承访问策略
                                         </option>
                                         <option value="custom">指定协议</option>
                                     </select>
@@ -3458,7 +3582,7 @@ function App() {
                                         }
                                     >
                                         <option value="inherit">
-                                            继承套餐
+                                            继承访问策略
                                         </option>
                                         <option value="custom">指定节点</option>
                                     </select>
@@ -3522,65 +3646,8 @@ function App() {
                                                 </option>
                                             </select>
                                         </label>
-                                        <label>
-                                            初始密码
-                                            <input
-                                                type="text"
-                                                autoComplete="new-password"
-                                                required
-                                                value={password}
-                                                onChange={(e) =>
-                                                    setPassword(e.target.value)
-                                                }
-                                            />
-                                        </label>
-                                        <label>
-                                            确认密码
-                                            <input
-                                                type="password"
-                                                autoComplete="new-password"
-                                                required
-                                                value={confirmPassword}
-                                                onChange={(e) =>
-                                                    setConfirmPassword(
-                                                        e.target.value,
-                                                    )
-                                                }
-                                            />
-                                        </label>
-                                        <div className="inline-actions">
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    const value =
-                                                        randomPassword();
-                                                    setPassword(value);
-                                                    setConfirmPassword(value);
-                                                }}
-                                            >
-                                                生成强密码
-                                            </button>
-                                            <button
-                                                type="button"
-                                                disabled={!password}
-                                                onClick={() =>
-                                                    void navigator.clipboard
-                                                        .writeText(password)
-                                                        .then(() =>
-                                                            setMessage(
-                                                                "初始密码已复制，请妥善保存。",
-                                                            ),
-                                                        )
-                                                        .catch(() =>
-                                                            setError(
-                                                                "复制失败，请手动复制。",
-                                                            ),
-                                                        )
-                                                }
-                                            >
-                                                复制密码
-                                            </button>
-                                        </div>
+                                        <PasswordFields label="初始密码" password={password} confirmation={confirmPassword}
+                                            busy={busy} onPassword={setPassword} onConfirmation={setConfirmPassword} />
                                         <label className="check">
                                             <input
                                                 type="checkbox"
@@ -3597,8 +3664,8 @@ function App() {
                                 )}
                             </div>
                             <p className="notice">
-                                {formMode === "create" && "分配套餐后，留空的总流量、总速率和设备上限沿用套餐。订阅还需要套餐权限组中有可用节点。"}
-                                {formMode !== "create" && "速率和连接限制的应用状态以节点回执为准。"}
+                                {formMode === "create" && "分配访问策略后，留空的流量配额、总速率、设备上限、连接上限和有效期使用策略默认值。"}
+                                {formMode !== "create" && "改派策略时，未修改的配额和基础限制使用新策略默认值。节点应用状态以回执为准。"}
                             </p>
                             <div className="modal-actions">
                                 <Button
@@ -3610,7 +3677,7 @@ function App() {
                                     取消
                                 </Button>
                                 <Button disabled={busy} type="submit">
-                                    保存
+                                    {busy ? "正在保存…" : "保存"}
                                 </Button>
                             </div>
                         </form>
@@ -3766,60 +3833,8 @@ function App() {
                             <h2>重置登录密码</h2>
                             {error && <p className="alert error" role="alert">{error}</p>}
                             {!error && message && <p className="alert success" role="status">{message}</p>}
-                            <label>
-                                新密码
-                                <input
-                                    autoComplete="new-password"
-                                    type="text"
-                                    required
-                                    value={password}
-                                    onChange={(e) =>
-                                        setPassword(e.target.value)
-                                    }
-                                />
-                            </label>
-                            <label>
-                                确认新密码
-                                <input
-                                    autoComplete="new-password"
-                                    type="password"
-                                    required
-                                    value={confirmPassword}
-                                    onChange={(e) =>
-                                        setConfirmPassword(e.target.value)
-                                    }
-                                />
-                            </label>
-                            <div className="inline-actions">
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        const value = randomPassword();
-                                        setPassword(value);
-                                        setConfirmPassword(value);
-                                    }}
-                                >
-                                    生成强密码
-                                </button>
-                                <button
-                                    type="button"
-                                    disabled={!password}
-                                    onClick={() =>
-                                        void navigator.clipboard
-                                            .writeText(password)
-                                            .then(() =>
-                                                setMessage("新密码已复制。"),
-                                            )
-                                            .catch(() =>
-                                                setError(
-                                                    "复制失败，请手动复制。",
-                                                ),
-                                            )
-                                    }
-                                >
-                                    复制密码
-                                </button>
-                            </div>
+                            <PasswordFields label="新密码" password={password} confirmation={confirmPassword}
+                                busy={busy} onPassword={setPassword} onConfirmation={setConfirmPassword} />
                             <label className="check">
                                 <input
                                     type="checkbox"
@@ -3840,7 +3855,7 @@ function App() {
                                     取消
                                 </Button>
                                 <Button type="submit" disabled={busy}>
-                                    重置密码
+                                    {busy ? "正在重置…" : "重置密码"}
                                 </Button>
                             </div>
                         </form>

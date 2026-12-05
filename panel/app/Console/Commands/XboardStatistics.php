@@ -23,53 +23,33 @@ class XboardStatistics extends Command
      */
     protected $description = '统计任务';
 
-    /**
-     * Create a new command instance.
-     *
-     * @return void
-     */
-    public function __construct()
+    public function handle(StatisticalService $statistics): int
     {
-        parent::__construct();
-    }
+        $startedAt = microtime(true);
+        $endAt = strtotime(date('Y-m-d'));
+        $startAt = strtotime('-1 day', $endAt);
+        $statistics->setStartAt($startAt);
+        $statistics->setEndAt($endAt);
 
-    /**
-     * Execute the console command.
-     *
-     * @return mixed
-     */
-    public function handle()
-    {
-        $startAt = microtime(true);
-        ini_set('memory_limit', -1);
-        // $this->statUser();
-        // $this->statServer();
-        $this->stat();
-        info('统计任务执行完毕。耗时:' . (microtime(true) - $startAt) / 1000);
-    }
-
-
-    private function stat()
-    {
         try {
-            $endAt = strtotime(date('Y-m-d'));
-            $startAt = strtotime('-1 day', $endAt);
-            $statisticalService = new StatisticalService();
-            $statisticalService->setStartAt($startAt);
-            $statisticalService->setEndAt($endAt);
-            $data = $statisticalService->generateStatData();
-            $data['record_at'] = $startAt;
-            $data['record_type'] = 'd';
-            $statistic = Stat::where('record_at', $startAt)
-                ->where('record_type', 'd')
-                ->first();
-            if ($statistic) {
-                $statistic->update($data);
-                return;
+            $data = $statistics->generateStatData();
+            $row = Stat::where('record_at', $startAt)->where('record_type', 'd')->first();
+            if ($row) {
+                $saved = $row->update($data);
+            } else {
+                $saved = (new Stat($data + ['record_at' => $startAt, 'record_type' => 'd']))->save();
             }
-            Stat::create($data);
-        } catch (\Exception $e) {
-            Log::error($e->getMessage(), ['exception' => $e]);
+            if (!$saved) {
+                $this->error('统计写入已取消。');
+                return self::FAILURE;
+            }
+        } catch (\Exception $error) {
+            Log::error('Daily statistics could not be saved', ['exception' => $error::class]);
+            $this->error('统计写入失败，请查看应用日志。');
+            return self::FAILURE;
         }
+
+        $this->info('统计任务执行完毕。耗时：' . round(microtime(true) - $startedAt, 2) . ' 秒');
+        return self::SUCCESS;
     }
 }

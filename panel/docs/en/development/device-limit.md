@@ -1,3 +1,5 @@
+> Historical upstream design, not the VasmaX2 device implementation or evidence of runtime enforcement. Consult [VasmaX2 documentation](../../../../README.md) and the current source for supported behavior.
+
 # Online Device Limit Design
 
 ## Overview

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -69,7 +70,7 @@ func NewInstallMenu(cfg *config.Config, coreMgr *core.Manager, reg *protocol.Reg
 }
 
 func (m *InstallMenu) beginRuntimeTransaction(name string) (func(success bool), bool) {
-	cfgBefore, err := cloneConfig(m.config)
+	cfgBefore, err := m.config.Clone()
 	if err != nil {
 		PrintError(fmt.Sprintf("创建%s内存配置快照失败: %v", name, err))
 		return nil, false
@@ -112,25 +113,6 @@ func (m *InstallMenu) beginRuntimeTransaction(name string) (func(success bool), 
 			*m.config = *cfgBefore
 		}
 	}, true
-}
-
-func (m *InstallMenu) beginInstallTransaction(name string) (func(success bool), bool) {
-	return m.beginRuntimeTransaction(name)
-}
-
-func cloneConfig(cfg *config.Config) (*config.Config, error) {
-	if cfg == nil {
-		return nil, nil
-	}
-	data, err := json.Marshal(cfg)
-	if err != nil {
-		return nil, err
-	}
-	var out config.Config
-	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
 }
 
 func (m *InstallMenu) logWarn(err error, msg string) {
@@ -338,7 +320,7 @@ func (m *InstallMenu) installCombination() {
 
 	// 端口设置：Nginx 反代协议自动分配内部端口，直连协议让用户确认/自定义
 	// portOverrides 存储用户自定义的端口（协议名 → 端口）
-	promptCfg, err := cloneConfig(m.config)
+	promptCfg, err := m.config.Clone()
 	if err != nil {
 		PrintError(fmt.Sprintf("创建端口提示配置副本失败: %v", err))
 		return
@@ -667,12 +649,6 @@ func (m *InstallMenu) installCombination() {
 		return
 	}
 
-	// 自动配置 Nginx 反代（ws/grpc/httpupgrade 协议需要，支持多域名）
-	if err := m.autoConfigNginxMultiDomain(selected, protocolDomains, domainCerts); err != nil {
-		PrintError(fmt.Sprintf("协议配置已生成，但 Nginx 反代配置失败，安装未完成: %v", err))
-		return
-	}
-
 	// 启动核心服务
 	if hasXrayProto {
 		PrintInfo("正在启动 Xray...")
@@ -700,6 +676,17 @@ func (m *InstallMenu) installCombination() {
 			PrintWarning(fmt.Sprintf("%s 未运行", name))
 		}
 	}
+	if (hasXrayProto && !status["xray"].Running) || (hasSingBoxProto && !status["singbox"].Running) {
+		PrintError("本次安装所需的代理核心未运行")
+		return
+	}
+
+	// 提交 Nginx 配置前，先确认它将代理的核心服务已运行。
+	if err := m.autoConfigNginxMultiDomain(selected, protocolDomains, domainCerts); err != nil {
+		PrintError(fmt.Sprintf("Nginx 反代配置失败，安装未完成: %v", err))
+		return
+	}
+	criticalComplete = true
 	m.autoEnableRecommendedBBR()
 
 	// 显示证书文件路径
@@ -714,8 +701,6 @@ func (m *InstallMenu) installCombination() {
 			PrintInfo(fmt.Sprintf("  私钥文件: %s", cp.key))
 		}
 	}
-
-	criticalComplete = true
 
 	// 生成订阅
 	subscriptionOK := m.generateSubscriptionsOrWarn()
@@ -790,7 +775,7 @@ func (m *InstallMenu) installReality() {
 			directProtos = append(directProtos, p)
 		}
 	}
-	promptCfg, err := cloneConfig(m.config)
+	promptCfg, err := m.config.Clone()
 	if err != nil {
 		PrintError(fmt.Sprintf("创建端口提示配置副本失败: %v", err))
 		return
@@ -1025,20 +1010,12 @@ func (m *InstallMenu) installReality() {
 		return
 	}
 
-	// 10. 启动核心
+	// Restart verifies systemd reports the service active.
 	if hasXrayProto {
 		PrintInfo("正在启动 Xray...")
 		if err := m.coreMgr.RestartXray(); err != nil {
 			PrintError(fmt.Sprintf("启动 Xray 失败: %v", err))
 			return
-		} else {
-			time.Sleep(2 * time.Second)
-			newStatus := m.coreMgr.GetStatus()
-			if xs, ok := newStatus["xray"]; ok && xs.Running {
-				PrintSuccess("Xray 运行正常")
-			} else {
-				PrintWarning("Xray 未运行，请检查日志")
-			}
 		}
 	}
 	if hasSingBoxProto {
@@ -1046,19 +1023,17 @@ func (m *InstallMenu) installReality() {
 		if err := m.coreMgr.RestartSingBox(); err != nil {
 			PrintError(fmt.Sprintf("启动 sing-box 失败: %v", err))
 			return
-		} else {
-			time.Sleep(2 * time.Second)
-			newStatus := m.coreMgr.GetStatus()
-			if ss, ok := newStatus["singbox"]; ok && ss.Running {
-				PrintSuccess("sing-box 运行正常")
-			} else {
-				PrintWarning("sing-box 未运行，请检查日志")
-			}
 		}
 	}
-	m.autoEnableRecommendedBBR()
 
+	time.Sleep(2 * time.Second)
+	status := m.coreMgr.GetStatus()
+	if (hasXrayProto && !status["xray"].Running) || (hasSingBoxProto && !status["singbox"].Running) {
+		PrintError("本次安装所需的代理核心未运行")
+		return
+	}
 	criticalComplete = true
+	m.autoEnableRecommendedBBR()
 
 	// 11. 生成订阅
 	subscriptionOK := m.generateSubscriptionsOrWarn()
@@ -1266,11 +1241,7 @@ func expandRealityVisionServerInfos(protoName string, info *protocol.ServerInfo,
 	return infos
 }
 
-var (
-	detectPublicServerIPFunc   = detectPublicServerIP
-	detectOutboundLocalIPFunc  = detectOutboundLocalIP
-	displayServerIPPlaceholder = "YOUR_SERVER_IP"
-)
+const displayServerIPPlaceholder = "YOUR_SERVER_IP"
 
 func resolveDisplayServerIP(cfg *config.Config) (string, error) {
 	if cfg != nil {
@@ -1283,12 +1254,12 @@ func resolveDisplayServerIP(cfg *config.Config) (string, error) {
 		}
 	}
 
-	ip, err := detectPublicServerIPFunc()
+	ip, err := detectPublicServerIP()
 	if err == nil {
 		return ip, nil
 	}
 
-	if localIP, localErr := detectOutboundLocalIPFunc(); localErr == nil {
+	if localIP, localErr := detectOutboundLocalIP(); localErr == nil {
 		return localIP, fmt.Errorf("公网 IP 自动探测失败，已回退到本机出站地址 %s，可能是内网 IP；建议设置 subscription.server_ip", localIP)
 	}
 
@@ -1307,9 +1278,9 @@ func detectPublicServerIP() (string, error) {
 		if err != nil {
 			continue
 		}
-		body, err := io.ReadAll(resp.Body)
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 128))
 		resp.Body.Close()
-		if err != nil {
+		if err != nil || resp.StatusCode != http.StatusOK || len(body) == 128 {
 			continue
 		}
 		ip := strings.TrimSpace(string(body))
@@ -2155,24 +2126,7 @@ func (m *InstallMenu) inlineIssueCert(domain string) (certFile, keyFile string) 
 	acmePath := filepath.Join(os.Getenv("HOME"), ".acme.sh", "acme.sh")
 	if _, err := os.Stat(acmePath); os.IsNotExist(err) {
 		PrintWarning("acme.sh 未安装")
-		if Confirm("是否安装 acme.sh?") {
-			PrintSuccess("  直接回车跳过")
-			email := ReadInput("请输入邮箱（用于证书到期提醒）")
-			var installCmd string
-			if email != "" {
-				installCmd = fmt.Sprintf("curl -fsSL https://get.acme.sh | sh -s email=%s", email)
-			} else {
-				installCmd = "curl -fsSL https://get.acme.sh | sh -s -- --no-email"
-			}
-			cmd := exec.Command("bash", "-c", installCmd)
-			cmd.Stdout = os.Stdout
-			cmd.Stderr = os.Stderr
-			if err := cmd.Run(); err != nil {
-				PrintError(fmt.Sprintf("acme.sh 安装失败: %v", err))
-				return "", ""
-			}
-			PrintSuccess("acme.sh 安装成功")
-		} else {
+		if !Confirm("是否安装 acme.sh?") || !NewTLSMenu(m.config, m.logger).installAcme() {
 			return "", ""
 		}
 	}
@@ -2206,7 +2160,7 @@ func (m *InstallMenu) inlineIssueCert(domain string) (certFile, keyFile string) 
 		PrintOptionStr("0", "取消")
 		mode := ReadChoice("选择验证方式", []string{"1", "2", "3", "4", "5"})
 
-		var args []string
+		var args, dnsEnv []string
 		switch mode {
 		case "1":
 			if !port80Free {
@@ -2229,7 +2183,7 @@ func (m *InstallMenu) inlineIssueCert(domain string) (certFile, keyFile string) 
 				PrintError("CF_Token 不能为空")
 				continue
 			}
-			os.Setenv("CF_Token", token)
+			dnsEnv = []string{"CF_Token=" + token}
 			args = []string{"--issue", "-d", domain, "--dns", "dns_cf", "--server", caServer}
 		case "4":
 			aliKey := ReadInput("请输入 Ali_Key")
@@ -2238,8 +2192,7 @@ func (m *InstallMenu) inlineIssueCert(domain string) (certFile, keyFile string) 
 				PrintError("Ali_Key 和 Ali_Secret 不能为空")
 				continue
 			}
-			os.Setenv("Ali_Key", aliKey)
-			os.Setenv("Ali_Secret", aliSecret)
+			dnsEnv = []string{"Ali_Key=" + aliKey, "Ali_Secret=" + aliSecret}
 			args = []string{"--issue", "-d", domain, "--dns", "dns_ali", "--server", caServer}
 		case "5":
 			token := ReadInput("请输入 CF_Token")
@@ -2247,7 +2200,7 @@ func (m *InstallMenu) inlineIssueCert(domain string) (certFile, keyFile string) 
 				PrintError("CF_Token 不能为空")
 				continue
 			}
-			os.Setenv("CF_Token", token)
+			dnsEnv = []string{"CF_Token=" + token}
 			args = []string{"--issue", "-d", domain, "-d", "*." + domain, "--dns", "dns_cf", "--server", caServer}
 		case "0":
 			return "", ""
@@ -2255,6 +2208,9 @@ func (m *InstallMenu) inlineIssueCert(domain string) (certFile, keyFile string) 
 
 		PrintInfo("正在申请证书...")
 		cmd := exec.Command(acmePath, args...)
+		if len(dnsEnv) > 0 {
+			cmd.Env = append(os.Environ(), dnsEnv...)
+		}
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
@@ -2270,29 +2226,10 @@ func (m *InstallMenu) inlineIssueCert(domain string) (certFile, keyFile string) 
 		break
 	}
 
-	// 安装证书到 TLS 目录
-	tlsDir := config.DefaultTLSDir
-	os.MkdirAll(tlsDir, 0755)
-	installArgs := []string{
-		"--install-cert", "-d", domain,
-		"--cert-file", filepath.Join(tlsDir, domain+".crt"),
-		"--key-file", filepath.Join(tlsDir, domain+".key"),
-		"--fullchain-file", filepath.Join(tlsDir, domain+".fullchain.crt"),
-		"--reloadcmd", "true",
-	}
-	installCmd := exec.Command(acmePath, installArgs...)
-	installCmd.Stdout = os.Stdout
-	installCmd.Stderr = os.Stderr
-	if err := installCmd.Run(); err != nil {
-		PrintError(fmt.Sprintf("证书安装失败: %v", err))
+	certPath, keyPath := m.installAcmeCertToTLS(domain)
+	if certPath == "" || keyPath == "" {
 		return "", ""
 	}
-
-	// 设置私钥权限
-	keyPath := filepath.Join(tlsDir, domain+".key")
-	_ = config.EnsureKeyPermissions(keyPath)
-
-	certPath := filepath.Join(tlsDir, domain+".fullchain.crt")
 
 	// 更新配置
 	m.config.TLS.Domain = domain
@@ -2300,7 +2237,7 @@ func (m *InstallMenu) inlineIssueCert(domain string) (certFile, keyFile string) 
 	m.config.TLS.KeyFile = keyPath
 	m.config.TLS.Provider = caServer
 
-	PrintSuccess(fmt.Sprintf("证书已申请并安装到 %s", tlsDir))
+	PrintSuccess(fmt.Sprintf("证书已申请并安装到 %s", config.DefaultTLSDir))
 	return certPath, keyPath
 }
 
@@ -2312,7 +2249,10 @@ func (m *InstallMenu) installAcmeCertToTLS(domain string) (certFile, keyFile str
 	}
 
 	tlsDir := config.DefaultTLSDir
-	os.MkdirAll(tlsDir, 0755)
+	if err := os.MkdirAll(tlsDir, 0755); err != nil {
+		PrintError(fmt.Sprintf("创建 TLS 目录失败: %v", err))
+		return "", ""
+	}
 
 	installArgs := []string{
 		"--install-cert", "-d", domain,
@@ -2325,11 +2265,15 @@ func (m *InstallMenu) installAcmeCertToTLS(domain string) (certFile, keyFile str
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
+		PrintError(fmt.Sprintf("证书安装失败: %v", err))
 		return "", ""
 	}
 
 	keyPath := filepath.Join(tlsDir, domain+".key")
-	_ = config.EnsureKeyPermissions(keyPath)
+	if err := config.EnsureKeyPermissions(keyPath); err != nil {
+		PrintError(fmt.Sprintf("设置私钥权限失败: %v", err))
+		return "", ""
+	}
 
 	certPath := filepath.Join(tlsDir, domain+".fullchain.crt")
 	return certPath, keyPath
@@ -2447,15 +2391,6 @@ func (m *InstallMenu) showDomainInfo(users []*user.UserEntry, domain string) {
 			}
 		}
 	}
-}
-
-func domainNeedsNginxProxy(installed []protocol.Protocol, protocolDomains map[string]string, domain string) bool {
-	for _, p := range installed {
-		if needsNginxProxy(p) && protocolDomains[p.Name()] == domain {
-			return true
-		}
-	}
-	return false
 }
 
 // autoConfigNginxMultiDomain 支持多域名的 Nginx 自动配置
@@ -2598,37 +2533,40 @@ func (m *InstallMenu) autoConfigNginxMultiDomain(installed []protocol.Protocol, 
 // 当 DefaultPort 变更后（如 Reality 从 443 改为 31305/31306/31307），
 // 自动更新已有配置文件中的端口，避免端口冲突导致核心无法启动
 func (m *InstallMenu) migrateInboundPorts() {
-	if len(m.config.Protocols) == 0 {
+	if len(m.config.Protocols) == 0 || (m.config.NodeHeartbeat != nil && m.config.NodeHeartbeat.FlowControl) {
 		return
 	}
 
-	cfgBefore, cfgErr := cloneConfig(m.config)
+	cfgBefore, cfgErr := m.config.Clone()
 	if cfgErr != nil {
 		m.logWarn(cfgErr, "创建端口迁移配置快照失败，跳过自动迁移")
 		return
 	}
-	fileBackups := make(map[string][]byte)
+	fileBackups := make(map[string]portMigrationBackup)
 	needRestartXray := false
 	needRestartSingBox := false
 	changed := false
+	configSaved := false
+	var attemptedXray, attemptedSingBox bool
 	rollbackMigration := func(reason error) {
 		PrintWarning(fmt.Sprintf("端口自动迁移未完成，正在回滚: %v", reason))
-		if err := restoreMigrationFileBackups(fileBackups); err != nil {
-			PrintWarning(fmt.Sprintf("恢复旧 inbound 配置失败，请手动检查: %v", err))
+		*m.config = *cfgBefore
+		restoreErr := restoreMigrationFileBackups(fileBackups)
+		if configSaved {
+			restoreErr = errors.Join(restoreErr, config.SaveConfig(config.DefaultConfigPath, m.config))
 		}
-		if cfgBefore != nil {
-			*m.config = *cfgBefore
-			if err := config.SaveConfig(config.DefaultConfigPath, m.config); err != nil {
-				PrintWarning(fmt.Sprintf("恢复旧端口配置失败，请手动检查 config.yaml: %v", err))
-			}
+		if restoreErr != nil {
+			PrintError(fmt.Sprintf("恢复旧配置失败，请手动检查: %v", restoreErr))
+			return
 		}
-		if m.coreMgr != nil {
-			if needRestartXray {
-				_ = m.coreMgr.RestartXray()
-			}
-			if needRestartSingBox {
-				_ = m.coreMgr.RestartSingBox()
-			}
+		if attemptedXray {
+			restoreErr = errors.Join(restoreErr, m.coreMgr.RestartXray())
+		}
+		if attemptedSingBox {
+			restoreErr = errors.Join(restoreErr, m.coreMgr.RestartSingBox())
+		}
+		if restoreErr != nil {
+			PrintError(fmt.Sprintf("旧核心恢复失败，请检查 systemd 状态: %v", restoreErr))
 		}
 	}
 
@@ -2655,21 +2593,27 @@ func (m *InstallMenu) migrateInboundPorts() {
 			confPath = filepath.Join(m.config.Paths.XrayConf, fmt.Sprintf("05_%s_inbounds.json", protoName))
 		}
 
+		info, err := os.Lstat(confPath)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
 		data, err := os.ReadFile(confPath)
 		if err != nil {
-			continue // 配置文件不存在，跳过
+			continue
 		}
+		mode := info.Mode().Perm()
 
-		// 解析 JSON 获取当前端口
-		var wrapper struct {
-			Inbounds []json.RawMessage `json:"inbounds"`
+		var document map[string]json.RawMessage
+		var inbounds []json.RawMessage
+		if err := json.Unmarshal(data, &document); err != nil {
+			continue
 		}
-		if err := json.Unmarshal(data, &wrapper); err != nil || len(wrapper.Inbounds) == 0 {
+		if err := json.Unmarshal(document["inbounds"], &inbounds); err != nil || len(inbounds) == 0 {
 			continue
 		}
 
 		if protoName == "vless_reality_vision" && len(m.config.Reality.Targets) > 0 {
-			migrateCfg, cloneErr := cloneConfig(m.config)
+			migrateCfg, cloneErr := m.config.Clone()
 			if cloneErr != nil {
 				rollbackMigration(fmt.Errorf("创建 %s 端口迁移配置副本失败: %w", protoName, cloneErr))
 				return
@@ -2684,8 +2628,8 @@ func (m *InstallMenu) migrateInboundPorts() {
 				continue
 			}
 			if didChange {
-				snapshotMigrationFile(fileBackups, confPath, data)
-				if err := security.AtomicWriteJSON(confPath, newDoc, 0644); err != nil {
+				snapshotMigrationFile(fileBackups, confPath, data, mode)
+				if err := security.AtomicWriteJSON(confPath, newDoc, mode); err != nil {
 					rollbackMigration(fmt.Errorf("迁移 %s 端口失败: %w", protoName, err))
 					return
 				}
@@ -2701,8 +2645,8 @@ func (m *InstallMenu) migrateInboundPorts() {
 			continue
 		}
 
-		var inbound map[string]interface{}
-		if err := json.Unmarshal(wrapper.Inbounds[0], &inbound); err != nil {
+		var inbound map[string]json.RawMessage
+		if err := json.Unmarshal(inbounds[0], &inbound); err != nil {
 			continue
 		}
 
@@ -2715,8 +2659,8 @@ func (m *InstallMenu) migrateInboundPorts() {
 		if !ok {
 			continue
 		}
-		currentPort, ok := jsonNumberToInt(portVal)
-		if !ok {
+		var currentPort int
+		if err := json.Unmarshal(portVal, &currentPort); err != nil || currentPort < 1 {
 			continue
 		}
 
@@ -2727,34 +2671,24 @@ func (m *InstallMenu) migrateInboundPorts() {
 
 		// 特殊处理：如果用户自定义了端口（ProtocolPorts 中有记录且不等于 DefaultPort），
 		// 说明是用户主动设置的，不要覆盖
-		if m.config.ProtocolPorts != nil {
-			if cp, ok := m.config.ProtocolPorts[protoName]; ok && cp > 0 && cp != p.DefaultPort() {
-				// 用户自定义端口，但配置文件端口不匹配 — 修正配置文件
-				inbound[portKey] = cp
-			} else {
-				// 使用新的 DefaultPort
-				inbound[portKey] = p.DefaultPort()
-			}
-		} else {
-			inbound[portKey] = p.DefaultPort()
-		}
-
-		// 重新序列化并写入
-		newInbound, err := json.Marshal(inbound)
+		newPort := expectedPort
+		inbound[portKey] = json.RawMessage(strconv.Itoa(newPort))
+		inbounds[0], err = json.Marshal(inbound)
 		if err != nil {
-			continue
+			rollbackMigration(err)
+			return
 		}
-		wrapper.Inbounds[0] = newInbound
-		newWrapper := map[string]interface{}{
-			"inbounds": wrapper.Inbounds,
+		document["inbounds"], err = json.Marshal(inbounds)
+		if err != nil {
+			rollbackMigration(err)
+			return
 		}
-		snapshotMigrationFile(fileBackups, confPath, data)
-		if err := security.AtomicWriteJSON(confPath, newWrapper, 0644); err != nil {
+		snapshotMigrationFile(fileBackups, confPath, data, mode)
+		if err := security.AtomicWriteJSON(confPath, document, mode); err != nil {
 			rollbackMigration(fmt.Errorf("迁移 %s 端口失败: %w", protoName, err))
 			return
 		}
 
-		newPort, _ := jsonNumberToInt(inbound[portKey])
 		PrintInfo(fmt.Sprintf("已自动修正 %s 端口: %d → %d", protoName, currentPort, newPort))
 
 		// 更新 ProtocolPorts
@@ -2772,57 +2706,58 @@ func (m *InstallMenu) migrateInboundPorts() {
 		}
 	}
 
-	if changed {
-		if err := config.SaveConfig(config.DefaultConfigPath, m.config); err != nil {
-			rollbackMigration(fmt.Errorf("保存迁移后的配置失败: %w", err))
-			return
-		}
-
-		// 重启受影响的核心
-		if needRestartXray {
-			PrintInfo("正在重启 Xray（端口已修正）...")
-			if err := m.coreMgr.RestartXray(); err != nil {
-				rollbackMigration(fmt.Errorf("重启 Xray 失败: %w", err))
-				return
-			} else {
-				time.Sleep(2 * time.Second)
-				status := m.coreMgr.GetStatus()
-				if xs, ok := status["xray"]; ok && xs.Running {
-					PrintSuccess("Xray 运行正常")
-				} else {
-					PrintWarning("Xray 未运行，请检查日志")
-				}
-			}
-		}
-		if needRestartSingBox {
-			PrintInfo("正在重启 sing-box（端口已修正）...")
-			if err := m.coreMgr.RestartSingBox(); err != nil {
-				rollbackMigration(fmt.Errorf("重启 sing-box 失败: %w", err))
-				return
-			} else {
-				time.Sleep(2 * time.Second)
-				status := m.coreMgr.GetStatus()
-				if ss, ok := status["singbox"]; ok && ss.Running {
-					PrintSuccess("sing-box 运行正常")
-				} else {
-					PrintWarning("sing-box 未运行，请检查日志")
-				}
-			}
-		}
-	}
-}
-
-func snapshotMigrationFile(backups map[string][]byte, path string, data []byte) {
-	if _, ok := backups[path]; ok {
+	if !changed {
 		return
 	}
-	backups[path] = append([]byte(nil), data...)
+	if err := config.SaveConfig(config.DefaultConfigPath, m.config); err != nil {
+		rollbackMigration(fmt.Errorf("保存迁移后的配置失败: %w", err))
+		return
+	}
+	configSaved = true
+
+	for _, target := range []struct {
+		core      string
+		needed    bool
+		attempted *bool
+		restart   func() error
+	}{
+		{"xray", needRestartXray, &attemptedXray, m.coreMgr.RestartXray},
+		{"singbox", needRestartSingBox, &attemptedSingBox, m.coreMgr.RestartSingBox},
+	} {
+		if !target.needed {
+			continue
+		}
+		running, err := m.coreMgr.ServiceRunning(target.core)
+		if err != nil {
+			rollbackMigration(fmt.Errorf("读取 %s 状态失败: %w", target.core, err))
+			return
+		}
+		if running {
+			*target.attempted = true
+			if err := target.restart(); err != nil {
+				rollbackMigration(fmt.Errorf("重启 %s 失败: %w", target.core, err))
+				return
+			}
+			PrintSuccess(fmt.Sprintf("%s 已应用端口迁移", target.core))
+		}
+	}
 }
 
-func restoreMigrationFileBackups(backups map[string][]byte) error {
+type portMigrationBackup struct {
+	data []byte
+	mode os.FileMode
+}
+
+func snapshotMigrationFile(backups map[string]portMigrationBackup, path string, data []byte, mode os.FileMode) {
+	if _, ok := backups[path]; !ok {
+		backups[path] = portMigrationBackup{data: data, mode: mode}
+	}
+}
+
+func restoreMigrationFileBackups(backups map[string]portMigrationBackup) error {
 	var errs []error
-	for path, data := range backups {
-		if err := security.AtomicWrite(path, data, 0644); err != nil {
+	for path, backup := range backups {
+		if err := security.AtomicWrite(path, backup.data, backup.mode); err != nil {
 			errs = append(errs, err)
 		}
 	}

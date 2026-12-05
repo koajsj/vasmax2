@@ -1,7 +1,7 @@
 package firewall
 
 import (
-	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -15,34 +15,35 @@ func (u *ufwBackend) IsActive() bool {
 	if !commandExists("ufw") {
 		return false
 	}
-	out, err := exec.Command("ufw", "status").CombinedOutput()
+	cmd := exec.Command("ufw", "status")
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return false
 	}
 	return len(out) > 0 && strings.Contains(string(out), "Status: active")
 }
 
-func (u *ufwBackend) AddPort(port int, protocol string) error {
-	return runCmd("ufw", "allow", fmt.Sprintf("%d/%s", port, protocol))
+func (u *ufwBackend) AddPort(int, string) error {
+	return unmanagedFirewallError("UFW")
 }
 
-func (u *ufwBackend) RemovePort(port int, protocol string) error {
-	return runCmd("ufw", "delete", "allow", fmt.Sprintf("%d/%s", port, protocol))
+func (u *ufwBackend) RemovePort(int, string) error {
+	return unmanagedFirewallError("UFW")
 }
 
-func (u *ufwBackend) AddPortRange(start, end int, protocol string) error {
-	return runCmd("ufw", "allow", fmt.Sprintf("%d:%d/%s", start, end, protocol))
+func (u *ufwBackend) AddPortRange(int, int, string) error {
+	return unmanagedFirewallError("UFW")
 }
 
-func (u *ufwBackend) RemovePortRange(start, end int, protocol string) error {
-	return runCmd("ufw", "delete", "allow", fmt.Sprintf("%d:%d/%s", start, end, protocol))
+func (u *ufwBackend) RemovePortRange(int, int, string) error {
+	return unmanagedFirewallError("UFW")
 }
 
-func (u *ufwBackend) AddPortForward(srcStart, srcEnd, dstPort int, protocol string) error {
-	// UFW doesn't natively support port forwarding; use iptables NAT rules.
-	return addIptablesForward(srcStart, srcEnd, dstPort, protocol)
+func (u *ufwBackend) AddPortForward(int, int, int, string) error {
+	return unmanagedFirewallError("UFW")
 }
 
-func (u *ufwBackend) RemovePortForward(srcStart, srcEnd, dstPort int, protocol string) error {
-	return removeIptablesForward(srcStart, srcEnd, dstPort, protocol)
+func (u *ufwBackend) RemovePortForward(int, int, int, string) error {
+	return unmanagedFirewallError("UFW")
 }

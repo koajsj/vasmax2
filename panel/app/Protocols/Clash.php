@@ -22,7 +22,12 @@ class Clash extends AbstractProtocol
     ];
     protected function canExportServer(array $server): bool
     {
-        return $server['type'] !== Server::TYPE_SHADOWSOCKS || $this->supportsShadowsocksCipher($server);
+        $network = data_get($server, 'protocol_settings.network', 'tcp');
+        return match ($server['type']) {
+            Server::TYPE_SHADOWSOCKS => $this->supportsShadowsocksCipher($server),
+            Server::TYPE_VMESS, Server::TYPE_TROJAN => in_array($network, ['tcp', 'ws', 'grpc'], true),
+            default => true,
+        };
     }
 
     public function handle()
@@ -34,7 +39,7 @@ class Clash extends AbstractProtocol
         // 优先从数据库配置中获取模板
         $template = subscribe_template('clash');
 
-        $config = Yaml::parse($template);
+        $config = self::expandTemplateName(Yaml::parse($template), $appName);
         $proxy = [];
         $proxies = [];
 
@@ -94,7 +99,6 @@ class Clash extends AbstractProtocol
 
 
         $yaml = Yaml::dump($config, 2, 4, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE);
-        $yaml = str_replace('$app_name', admin_setting('app_name', 'XBoard'), $yaml);
         return response($yaml)
             ->header('content-type', 'text/yaml')
             ->header('subscription-userinfo', "upload={$user['u']}; download={$user['d']}; total={$user['transfer_enable']}; expire={$user['expired_at']}")
@@ -109,7 +113,7 @@ class Clash extends AbstractProtocol
     public function buildRules($config)
     {
         // Force the current subscription domain to be a direct rule
-        $subsDomain = request()->header('Host');
+        $subsDomain = request()->getHost();
         if ($subsDomain) {
             array_unshift($config['rules'], "DOMAIN,{$subsDomain},DIRECT");
         }
@@ -133,17 +137,7 @@ class Clash extends AbstractProtocol
             $pluginOpts = data_get($protocol_settings, 'plugin_opts', '');
             $array['plugin'] = $plugin;
 
-            // 解析插件选项
-            $parsedOpts = collect(explode(';', $pluginOpts))
-                ->filter()
-                ->mapWithKeys(function ($pair) {
-                    if (!str_contains($pair, '=')) {
-                        return [];
-                    }
-                    [$key, $value] = explode('=', $pair, 2);
-                    return [trim($key) => trim($value)];
-                })
-                ->all();
+            $parsedOpts = self::shadowsocksPluginOptions($pluginOpts);
 
             // 根据插件类型进行字段映射
             switch ($plugin) {
@@ -196,8 +190,9 @@ class Clash extends AbstractProtocol
 
         switch (data_get($protocol_settings, 'network')) {
             case 'tcp':
-                $array['network'] = data_get($protocol_settings, 'network_settings.header.type');
-                if (data_get($protocol_settings, 'network_settings.header.type', 'none') !== 'none') {
+                $headerType = data_get($protocol_settings, 'network_settings.header.type', 'none');
+                $array['network'] = $headerType === 'http' ? 'http' : 'tcp';
+                if ($headerType === 'http') {
                     if ($httpOpts = array_filter([
                         'headers' => data_get($protocol_settings, 'network_settings.header.request.headers'),
                         'path' => data_get($protocol_settings, 'network_settings.header.request.path', ['/'])

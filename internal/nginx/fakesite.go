@@ -90,6 +90,9 @@ func (m *Manager) DeployFakeSite(templateURL string) error {
 	if err := extractSiteTemplate(reader, stage); err != nil {
 		return err
 	}
+	if err := os.Remove(archive.Name()); err != nil {
+		return fmt.Errorf("remove staged archive: %w", err)
+	}
 
 	entries, err := os.ReadDir(stage)
 	if err != nil {
@@ -121,6 +124,13 @@ func (m *Manager) DeployFakeSite(templateURL string) error {
 		}
 		return fmt.Errorf("publish template: %w", err)
 	}
+	if hadSite {
+		// Preserve the displaced site for manual recovery after a successful switch.
+		preserveBackup = true
+		if m.logger != nil {
+			m.logger.Infof("previous site retained at %s", backup)
+		}
+	}
 
 	if m.logger != nil {
 		m.logger.Info("fake site template deployed")
@@ -139,6 +149,9 @@ func extractSiteTemplate(reader *zip.Reader, stage string) error {
 		local, err := filepath.Localize(name)
 		if err != nil || local == "." || strings.Contains(name, "\\") {
 			return errors.New("template contains an invalid path")
+		}
+		if strings.HasPrefix(name, ".") || strings.Contains(name, "/.") {
+			continue
 		}
 		destination := filepath.Join(stage, local)
 		mode := entry.Mode()

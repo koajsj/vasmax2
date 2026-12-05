@@ -4,7 +4,6 @@ namespace App\Protocols;
 
 use App\Models\Server;
 use App\Utils\Helper;
-use Illuminate\Support\Arr;
 use App\Support\AbstractProtocol;
 
 class General extends AbstractProtocol
@@ -31,7 +30,6 @@ class General extends AbstractProtocol
     public function handle()
     {
         $servers = $this->servers;
-        $user = $this->user;
         $uri = '';
 
         foreach ($servers as $item) {
@@ -96,11 +94,8 @@ class General extends AbstractProtocol
             case 'tcp':
                 if (data_get($protocol_settings, 'network_settings.header.type', 'none') !== 'none') {
                     $config['type'] = data_get($protocol_settings, 'network_settings.header.type', 'http');
-                    $config['path'] = Arr::random(data_get($protocol_settings, 'network_settings.header.request.path', ['/']));
-                    $config['host'] =
-                        data_get($protocol_settings, 'network_settings.header.request.headers.Host')
-                        ? Arr::random(data_get($protocol_settings, 'network_settings.header.request.headers.Host', ['/']), )
-                        : null;
+                    $config['path'] = self::transportOption(data_get($protocol_settings, 'network_settings.header.request.path'), '/');
+                    $config['host'] = self::transportOption(data_get($protocol_settings, 'network_settings.header.request.headers.Host'));
                 }
                 break;
             case 'ws':
@@ -372,7 +367,8 @@ class General extends AbstractProtocol
             'insecure' => data_get($protocol_settings, 'tls.allow_insecure')
         ];
         $query = http_build_query($params);
-        $uri = "anytls://{$password}@{$server['host']}:{$server['port']}?{$query}#{$name}";
+        $host = Helper::wrapIPv6($server['host']);
+        $uri = "anytls://{$password}@{$host}:{$server['port']}?{$query}#{$name}";
         $uri .= "\r\n";
         return $uri;
     }

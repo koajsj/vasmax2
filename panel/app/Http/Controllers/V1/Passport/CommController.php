@@ -5,11 +5,9 @@ namespace App\Http\Controllers\V1\Passport;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Passport\CommSendEmailVerify;
 use App\Jobs\SendEmailJob;
-use App\Models\InviteCode;
 use App\Models\User;
 use App\Services\CaptchaService;
 use App\Utils\CacheKey;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 
 class CommController extends Controller
@@ -17,7 +15,8 @@ class CommController extends Controller
 
     public function sendEmailVerify(CommSendEmailVerify $request)
     {
-                // 验证人机验证码（发送邮件验证码属于前台场景）
+        abort_if(app()->environment('production') && !$request->isSecure(), 403, 'HTTPS required');
+        // 验证人机验证码（发送邮件验证码属于前台场景）
         $captchaService = app(CaptchaService::class);
         [$captchaValid, $captchaError] = $captchaService->verify($request, 'frontend');
         if (!$captchaValid) {
@@ -36,30 +35,28 @@ class CommController extends Controller
         $code = random_int(100000, 999999);
         $subject = admin_setting('app_name', 'XBoard') . __('Email verification code');
 
-        SendEmailJob::dispatch([
-            'email' => $email,
-            'subject' => $subject,
-            'template_name' => 'verify',
-            'template_value' => [
-                'name' => admin_setting('app_name', 'XBoard'),
-                'code' => $code,
-                'url' => admin_setting('app_url')
-            ]
-        ]);
-
-        Cache::put(CacheKey::get('EMAIL_VERIFY_CODE', $email), $code, 300);
-        return $this->success(true);
-    }
-
-    public function pv(Request $request)
-    {
-        $inviteCode = InviteCode::where('code', $request->input('invite_code'))->first();
-        if ($inviteCode) {
-            $inviteCode->pv = $inviteCode->pv + 1;
-            $inviteCode->save();
+        $codeKey = CacheKey::get('EMAIL_VERIFY_CODE', $email);
+        abort_unless(Cache::put($codeKey, [
+            'code' => (string) $code,
+            'user_id' => $user->id,
+            'session_version' => $user->web_session_version,
+        ], 300), 503, '邮件验证暂不可用。');
+        try {
+            SendEmailJob::dispatch([
+                'email' => $email,
+                'subject' => $subject,
+                'template_name' => 'verify',
+                'template_value' => [
+                    'name' => admin_setting('app_name', 'XBoard'),
+                    'code' => $code,
+                    'url' => admin_setting('app_url')
+                ],
+            ]);
+        } catch (\Exception $error) {
+            Cache::forget($codeKey);
+            throw $error;
         }
 
         return $this->success(true);
     }
-
 }

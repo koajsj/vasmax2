@@ -28,6 +28,10 @@ return [
 
     'env' => env('APP_ENV', 'production'),
 
+    'web_domain' => env('APP_DOMAIN', ''),
+    'web_admin_domain' => env('APP_ADMIN_DOMAIN', ''),
+    'web_user_domain' => env('APP_USER_DOMAIN', ''),
+    'web_hsts' => (bool) env('APP_HSTS', true),
     'trusted_proxy_cidrs' => array_values(array_filter(array_map('trim', explode(',', env('TRUSTED_PROXY_CIDRS', ''))))),
 
     /*

@@ -12,10 +12,11 @@ import (
 // never fall back to the legacy list, which could re-authorize revoked devices.
 func (l *Loop) pullDesiredState(ctx context.Context) error {
 	flowEnabled := l.config.NodeHeartbeat != nil && l.config.NodeHeartbeat.FlowControl
-	state, err := l.desiredClient.Desired(ctx, flowEnabled)
+	state, err := l.desiredClient.Desired(ctx, l.config.NodeID, flowEnabled)
 	if err != nil {
 		return err
 	}
+	l.adoptNodeConfig(state.NodeConfig)
 	if state.Version != l.desiredVersion || l.configDirty {
 		expanded := append([]api.User(nil), state.Users...)
 		for i := range expanded {

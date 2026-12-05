@@ -5,7 +5,7 @@ import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 
 const cn = (...values: ClassValue[]) => twMerge(clsx(values));
-const buttonVariants = cva("button", {
+const buttonVariants = cva("button inline-flex items-center justify-center", {
     variants: {
         variant: {
             default: "button-primary",

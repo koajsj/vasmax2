@@ -9,7 +9,9 @@ use Illuminate\Support\Facades\DB;
 
 final class FlowStatistics
 {
-    private const COUNTERS = ['upload_bytes', 'download_bytes', 'uncertain_upload_bytes', 'uncertain_download_bytes'];
+    private const COUNTERS = [
+        'upload_bytes', 'download_bytes', 'uncertain_upload_bytes', 'uncertain_download_bytes', 'xray_endpoint_upload_bytes', 'xray_endpoint_download_bytes',
+    ];
 
     public function domainRetainedFrom(int $now): string
     {
@@ -23,34 +25,45 @@ final class FlowStatistics
         $domains = [];
         foreach ($events as $event) {
             $day = gmdate('Y-m-d', $event['recorded_at']);
-            $metered = in_array($event['kind'], ['transfer', 'uncertain'], true);
-            $counter = $metered ? ($event['kind'] === 'uncertain' ? 'uncertain_' : '') . $event['direction'] . '_bytes' : null;
+            if ($event['bytes'] === 0 || !in_array($event['kind'], ['transfer', 'uncertain'], true)) {
+                continue;
+            }
+            $counter = ($event['kind'] === 'uncertain' ? 'uncertain_' : '') . $event['direction'] . '_bytes';
+            $endpointCounter = $event['kind'] === 'transfer' && ($event['endpoint_write'] ?? false)
+                ? 'xray_endpoint_' . $event['direction'] . '_bytes' : null;
             if ($event['device_id'] !== null) {
                 foreach ([$day, substr($day, 0, 7), 'total'] as $period) {
                     $key = ['user_id' => $event['user_id'], 'device_id' => $event['device_id'], 'period' => $period];
-                    $this->add($devices, implode('|', $key), $key, $counter, $event['bytes']);
+                    $this->add($devices, implode('|', $key), $key, $counter, $event['bytes'], $endpointCounter);
                 }
             }
 
-            if ($metered && $day >= $retainedFrom) {
+            if ($day >= $retainedFrom) {
                 $key = [
                     'day' => $day, 'server_id' => $serverId, 'core' => $core, 'user_id' => $event['user_id'],
                     'device_id' => $event['device_id'] ?? '', 'domain' => $event['domain'] ?? '',
                 ];
                 $id = hash('sha256', implode('|', $key));
-                $this->add($domains, $id, ['bucket_id' => $id] + $key, $counter, $event['bytes']);
+                $this->add($domains, $id, ['bucket_id' => $id] + $key, $counter, $event['bytes'], $endpointCounter);
             }
         }
         $this->increment('v2_vasmax_flow_device_periods', $devices);
         $this->increment('v2_vasmax_flow_domain_days', $domains);
     }
 
-    public function devices(int $userId, int $now, ?string $deviceId = null): array
+    public function devices(int $userId, int $now, ?string $deviceId = null, ?array $deviceIds = null): array
     {
         $periods = ['daily' => gmdate('Y-m-d', $now), 'monthly' => gmdate('Y-m', $now), 'total' => 'total'];
         $query = VasmaXDevice::query()->where('user_id', $userId);
-        $devices = $deviceId === null ? $query->whereNull('deleted_at')->orderBy('id')->pluck('id')
-            : collect([$query->findOrFail($deviceId, ['id'])->id]);
+        if ($deviceId !== null) {
+            $devices = collect([$query->findOrFail($deviceId, ['id'])->id]);
+        } else {
+            $query->whereNull('deleted_at');
+            if ($deviceIds !== null) {
+                $query->whereIn('id', $deviceIds);
+            }
+            $devices = $query->orderBy('id')->pluck('id');
+        }
         $rollups = DB::table('v2_vasmax_flow_device_periods')->where('user_id', $userId)
             ->whereIn('device_id', $devices)->whereIn('period', $periods)->get()->groupBy('device_id');
 
@@ -60,14 +73,13 @@ final class FlowStatistics
             $row = ['device_id' => $id];
             foreach ($periods as $key => $period) {
                 $bucket = $buckets->get($period);
-                $row[$key] = $this->counters($bucket, null) + [
-                    'measurement_status' => $bucket === null ? 'unavailable' : 'observed',
-                ];
+                $row[$key] = $this->bucket($bucket);
             }
             $data[] = $row;
         }
         return [
             'timezone' => 'UTC',
+            'measurement_basis' => 'core_adapter',
             'daily_period' => $periods['daily'],
             'monthly_period' => $periods['monthly'],
             'devices' => $data,
@@ -86,7 +98,8 @@ final class FlowStatistics
             'monthly' => max(gmdate('Y-m-01', $now), $retainedFrom),
             default => $retainedFrom,
         };
-        $base = DB::table('v2_vasmax_flow_domain_days')->whereBetween('day', [$from, $today]);
+        $base = DB::table('v2_vasmax_flow_domain_days')->whereBetween('day', [$from, $today])
+            ->whereRaw('upload_bytes + download_bytes + uncertain_upload_bytes + uncertain_download_bytes > 0');
         foreach (['server_id', 'core', 'user_id', 'device_id'] as $column) {
             if (isset($filters[$column])) {
                 $base->where($column, $filters[$column]);
@@ -103,19 +116,21 @@ final class FlowStatistics
         return [
             'timezone' => 'UTC', 'period' => $period, 'period_from' => $from, 'retained_from' => $retainedFrom,
             'measurement_status' => ($known->bucket_count || $unknown->bucket_count) ? 'observed' : 'unavailable',
-            'known' => $this->counters($known->bucket_count ? $known : null, null),
-            'unknown' => $this->counters($unknown->bucket_count ? $unknown : null, null),
-            'rows' => $rows->take($perPage)->map(fn ($row): array => ['domain' => $row->domain] + $this->counters($row))->all(),
+            'measurement_basis' => 'core_adapter',
+            'known' => $this->bucket($known->bucket_count ? $known : null),
+            'unknown' => $this->bucket($unknown->bucket_count ? $unknown : null),
+            'rows' => $rows->take($perPage)->map(fn ($row): array => ['domain' => $row->domain] + $this->bucket($row))->all(),
             'has_more' => $rows->count() > $perPage,
         ];
     }
 
-    private function add(array &$buckets, string $id, array $key, ?string $counter, int $bytes): void
+    private function add(array &$buckets, string $id, array $key, string $counter, int $bytes, ?string $endpointCounter): void
     {
         $buckets[$id] ??= ['key' => $key, 'counters' => []];
-        if ($counter !== null && $bytes > 0) {
-            $buckets[$id]['counters'][$counter] ??= 0;
-            $buckets[$id]['counters'][$counter] += $bytes;
+        $counters = &$buckets[$id]['counters'];
+        $counters[$counter] = ($counters[$counter] ?? 0) + $bytes;
+        if ($endpointCounter !== null) {
+            $counters[$endpointCounter] = ($counters[$endpointCounter] ?? 0) + $bytes;
         }
     }
 
@@ -140,12 +155,22 @@ final class FlowStatistics
         return $query;
     }
 
-    private function counters(?object $row, ?string $default = '0'): array
+    private function bucket(?object $row): array
     {
-        $values = [];
-        foreach (self::COUNTERS as $column) {
-            $values[$column] = $row === null ? $default : (string) $row->{$column};
+        $observed = $row !== null && ((string) $row->upload_bytes !== '0' || (string) $row->download_bytes !== '0');
+        $uncertain = $row !== null && ((string) $row->uncertain_upload_bytes !== '0' || (string) $row->uncertain_download_bytes !== '0');
+        if (!$observed && !$uncertain) {
+            return array_fill_keys(self::COUNTERS, null) + ['measurement_status' => 'unavailable'];
         }
-        return $values;
+
+        return [
+            'upload_bytes' => $observed ? (string) $row->upload_bytes : null,
+            'download_bytes' => $observed ? (string) $row->download_bytes : null,
+            'uncertain_upload_bytes' => (string) $row->uncertain_upload_bytes,
+            'uncertain_download_bytes' => (string) $row->uncertain_download_bytes,
+            'xray_endpoint_upload_bytes' => $observed ? (string) $row->xray_endpoint_upload_bytes : null,
+            'xray_endpoint_download_bytes' => $observed ? (string) $row->xray_endpoint_download_bytes : null,
+            'measurement_status' => $observed ? 'observed' : 'uncertain',
+        ];
     }
 }

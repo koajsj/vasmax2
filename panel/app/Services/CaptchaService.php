@@ -2,7 +2,10 @@
 
 namespace App\Services;
 
+use App\Services\Auth\SecurityCardGuard;
 use App\Http\Controllers\V2\LocalCaptchaController;
+use App\Support\Setting;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use ReCaptcha\ReCaptcha;
@@ -23,6 +26,8 @@ class CaptchaService
      */
     public function verify(Request $request, string $scene = 'frontend'): array
     {
+        app(Setting::class)->requireAvailable();
+
         // 1. 本地字符验证码
         if ($this->isEnabledForScene('local_captcha_char_enable', $scene)) {
             $result = $this->verifyLocalCaptcha($request, 'char');
@@ -94,7 +99,7 @@ class CaptchaService
         }
 
         // 密保卡仅后台
-        if ($scene === 'admin' && (int) admin_setting('security_card_enable', 0)) {
+        if ($scene === 'admin' && SecurityCardGuard::required()) {
             $types[] = ['type' => 'security_card'];
         }
 
@@ -110,7 +115,7 @@ class CaptchaService
         $captchaId = $request->input($prefix . 'captcha_id');
         $captchaInput = $request->input($prefix . 'captcha_input');
 
-        if (empty($captchaId) || empty($captchaInput)) {
+        if (!is_string($captchaId) || $captchaId === '' || !is_string($captchaInput) || $captchaInput === '') {
             $label = $type === 'math' ? '算术验证码' : '字符验证码';
             return [false, [400, $label . '不能为空']];
         }
@@ -120,7 +125,7 @@ class CaptchaService
             return [false, [400, '验证码参数无效']];
         }
 
-        if (!LocalCaptchaController::verify($captchaId, $captchaInput)) {
+        if (!LocalCaptchaController::verify($type, $captchaId, $captchaInput)) {
             $label = $type === 'math' ? '算术验证码' : '字符验证码';
             return [false, [400, $label . '错误或已过期']];
         }
@@ -134,18 +139,21 @@ class CaptchaService
     private function verifyTurnstile(Request $request): array
     {
         $turnstileToken = $request->input('turnstile_token');
-        if (!$turnstileToken) {
+        if (!is_string($turnstileToken) || $turnstileToken === '' || strlen($turnstileToken) > 8192) {
             return [false, [400, __('Invalid code is incorrect')]];
         }
 
-        $response = Http::post('https://challenges.cloudflare.com/turnstile/v0/siteverify', [
-            'secret' => admin_setting('turnstile_secret_key'),
-            'response' => $turnstileToken,
-            'remoteip' => $request->ip()
-        ]);
+        try {
+            $response = Http::connectTimeout(3)->timeout(8)->post('https://challenges.cloudflare.com/turnstile/v0/siteverify', [
+                'secret' => admin_setting('turnstile_secret_key'),
+                'response' => $turnstileToken,
+                'remoteip' => $request->ip(),
+            ]);
+        } catch (ConnectionException) {
+            return [false, [503, '验证码服务暂不可用。']];
+        }
 
-        $result = $response->json();
-        if (!$result['success']) {
+        if (!$response->successful() || $response->json('success') !== true) {
             return [false, [400, __('Invalid code is incorrect')]];
         }
 
@@ -158,7 +166,7 @@ class CaptchaService
     private function verifyRecaptchaV3(Request $request): array
     {
         $recaptchaV3Token = $request->input('recaptcha_v3_token');
-        if (!$recaptchaV3Token) {
+        if (!is_string($recaptchaV3Token) || $recaptchaV3Token === '' || strlen($recaptchaV3Token) > 8192) {
             return [false, [400, __('Invalid code is incorrect')]];
         }
 
@@ -184,7 +192,7 @@ class CaptchaService
     private function verifyRecaptcha(Request $request): array
     {
         $recaptchaData = $request->input('recaptcha_data');
-        if (!$recaptchaData) {
+        if (!is_string($recaptchaData) || $recaptchaData === '' || strlen($recaptchaData) > 8192) {
             return [false, [400, __('Invalid code is incorrect')]];
         }
 

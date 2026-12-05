@@ -34,7 +34,10 @@ class PlanSave extends FormRequest
             'upload_mbps' => 'integer|nullable|between:0,100000',
             'download_mbps' => 'integer|nullable|between:0,100000',
             'device_limit' => 'integer|nullable|between:0,10000',
-            'capacity_limit' => 'integer|nullable|between:0,2147483647',
+            'daily_quota_bytes' => ['sometimes', 'nullable', 'integer', 'between:0,9007199254740991'],
+            'monthly_quota_bytes' => ['sometimes', 'nullable', 'integer', 'between:0,9007199254740991'],
+            'connection_limit' => ['sometimes', 'nullable', 'integer', 'between:0,100000'],
+            'validity_days' => ['sometimes', 'nullable', 'integer', 'between:1,36500'],
             'tags' => ['nullable', 'list', 'max:30'],
             'tags.*' => ['string', 'max:64'],
             'force_update' => ['sometimes', 'boolean'],
@@ -51,8 +54,8 @@ class PlanSave extends FormRequest
     public function messages(): array
     {
         return [
-            'name.required' => '套餐名称不能为空',
-            'name.max' => '套餐名称不能超过 255 个字符',
+            'name.required' => '访问策略名称不能为空',
+            'name.max' => '访问策略名称不能超过 255 个字符',
             'transfer_enable.required' => '流量配额不能为空',
             'transfer_enable.integer' => '流量配额必须是整数',
             'transfer_enable.min' => '流量配额必须大于 0',
@@ -61,8 +64,6 @@ class PlanSave extends FormRequest
             'speed_limit.min' => '速度限制不能为负数',
             'device_limit.integer' => '设备限制必须是整数',
             'device_limit.min' => '设备限制不能为负数',
-            'capacity_limit.integer' => '容量限制必须是整数',
-            'capacity_limit.min' => '容量限制不能为负数',
             'tags.array' => '标签格式必须是数组',
         ];
     }

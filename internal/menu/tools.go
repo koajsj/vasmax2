@@ -287,7 +287,7 @@ func (m *ToolsMenu) fakeSiteMenu() {
 			if err := m.nginxMgr.DeployFakeSite(nginx.PresetFakeSites[n-1]); err != nil {
 				PrintError(fmt.Sprintf("部署失败: %v", err))
 			} else {
-				PrintSuccess("伪装站已部署")
+				PrintSuccess("已更新 VasmaX 独立静态目录，请核对当前 Nginx 站点根目录。")
 			}
 		}
 	case "2":
@@ -296,7 +296,7 @@ func (m *ToolsMenu) fakeSiteMenu() {
 			if err := m.nginxMgr.DeployFakeSite(url); err != nil {
 				PrintError(fmt.Sprintf("部署失败: %v", err))
 			} else {
-				PrintSuccess("伪装站已部署")
+				PrintSuccess("已更新 VasmaX 独立静态目录，请核对当前 Nginx 站点根目录。")
 			}
 		}
 	}

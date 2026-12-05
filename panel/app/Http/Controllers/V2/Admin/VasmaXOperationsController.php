@@ -47,7 +47,7 @@ final class VasmaXOperationsController extends Controller
             . "WHEN suspended_at IS NOT NULL THEN 'suspended' "
             . "WHEN expired_at <= ? AND is_admin = 0 AND COALESCE(is_staff, 0) = 0 THEN 'expired' ELSE 'active' END)";
         $query = User::query()->select(self::USER_FIELDS)->selectRaw("$state AS state", [$now]);
-        if (!empty($data['q'])) {
+        if (isset($data['q'])) {
             $term = '%' . strtr($data['q'], ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
             $query->where(fn ($rows) => $rows->whereRaw("username LIKE ? ESCAPE '!'", [$term])
                 ->orWhereRaw("email LIKE ? ESCAPE '!'", [$term]));
@@ -97,15 +97,25 @@ final class VasmaXOperationsController extends Controller
 
         try {
             DB::transaction(function () use ($request, $id, $data): void {
+                $plan = isset($data['plan_id'])
+                    ? Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($data['plan_id'])
+                    : null;
                 $user = User::query()->lockForUpdate()->findOrFail($id);
                 abort_if($user->closed_at || $user->is_admin || $user->is_staff, 403);
                 $user->fill($data);
                 abort_unless($user->username || $user->email, 422, '请保留用户名或邮箱作为登录凭证。');
                 if ($user->isDirty('plan_id')) {
-                    $user->group_id = $user->plan_id ? Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($user->plan_id)->group_id : null;
+                    $user->group_id = $plan?->group_id;
+                    if ($plan !== null) {
+                        $user->fill(array_diff_key($plan->accountLimits(), $data));
+                    }
                 }
                 if ($user->isDirty()) {
-                    $user->saveOrFail();
+                    if ($user->isDirty(['username', 'email'])) {
+                        app(WebCredentials::class)->revoke($user);
+                    } else {
+                        $user->saveOrFail();
+                    }
                     WebCredentials::record($user, $request->user()->id, 'account_policy_updated', $request->ip());
                 }
             });
@@ -184,12 +194,14 @@ final class VasmaXOperationsController extends Controller
         $nodes = VasmaXNodeCredential::query()->whereIn('server_id', $servers->pluck('id'))->whereNull('revoked_at')
             ->get(['server_id', 'last_seen_at'])->keyBy('server_id');
         $eligible = app(SubscriptionCatalog::class)->status($user) === 'active';
-        return $servers->map(function (Server $server) use ($user, $receipts, $nodes, $eligible): array {
+        $credentialHash = hash('sha256', $user->uuid);
+        return $servers->map(function (Server $server) use ($user, $receipts, $nodes, $eligible, $credentialHash): array {
             $desired = $eligible && $server->vasmax_drained_at === null && in_array((int) $user->group_id, array_map('intval', $server->group_ids ?? []), true)
                 && AccountPolicy::permits($user, $server);
             $node = $nodes->get($server->id);
             $receipt = $receipts->get($server->id);
-            $matches = $receipt && (bool) $receipt->desired_enabled === $desired;
+            $matches = $receipt && (bool) $receipt->desired_enabled === $desired
+                && (!$desired || $receipt->credential_hash === $credentialHash);
             $status = match (true) {
                 !$node => 'unmanaged',
                 $node->last_seen_at < time() - 180 => 'offline',
@@ -214,7 +226,7 @@ final class VasmaXOperationsController extends Controller
             'direction' => ['nullable', Rule::in(['asc', 'desc'])],
         ]);
         $query = AdminAuditLog::query()->orderBy('id', $data['direction'] ?? 'desc');
-        if (!empty($data['q'])) {
+        if (isset($data['q'])) {
             $term = '%' . strtr($data['q'], ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
             $query->whereRaw("action LIKE ? ESCAPE '!'", [$term]);
         }

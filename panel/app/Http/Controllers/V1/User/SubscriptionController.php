@@ -62,9 +62,9 @@ class SubscriptionController extends Controller
         $user = $request->user('sanctum');
         abort_unless($this->catalog->status($user) === 'active', 403, '当前账号没有可用订阅');
         $matches = $this->catalog->selection($data['protocol'] ?? null);
-        $servers = $this->catalog->serversFor($user, $request);
-        if (!empty($data['device'])) {
-            $device = $this->catalog->device($user, $data['device']);
+        $device = isset($data['device']) ? $this->catalog->device($user, $data['device']) : null;
+        $servers = $this->catalog->serversFor($user, $request, forDevice: $device !== null);
+        if ($device !== null) {
             $servers = $this->catalog->forDeviceServers($user, $device, $servers);
             $user = clone $user;
             $user->uuid = $device->credential_uuid;

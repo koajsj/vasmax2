@@ -1,12 +1,13 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "../shared/tokens.css";
+@source "./";
+
 :root {
-    font-family:
-        system-ui,
-        -apple-system,
-        "PingFang SC",
-        "Microsoft YaHei",
-        sans-serif;
-    color: #1f2933;
-    background: #f5f7f7;
+    font-family: var(--panel-font);
+    color: var(--panel-ink);
+    background: var(--panel-bg);
     font-size: 14px;
     font-synthesis: none;
 }
@@ -29,7 +30,7 @@ button:disabled {
     opacity: 0.5;
 }
 a {
-    color: #17685e;
+    color: var(--panel-brand);
     text-decoration: none;
 }
 a:hover {
@@ -42,7 +43,7 @@ a:hover {
 }
 .sidebar {
     background: #eef2f1;
-    border-right: 1px solid #dbe3e1;
+    border-right: 1px solid var(--panel-border);
     padding: 25px 16px;
     display: flex;
     flex-direction: column;
@@ -57,7 +58,7 @@ a:hover {
 .brandmark {
     display: grid;
     place-items: center;
-    background: #17685e;
+    background: var(--panel-brand);
     color: white;
     width: 34px;
     height: 34px;
@@ -130,10 +131,10 @@ a:hover {
     margin: 0;
 }
 .subtle,
-.panel p {
+:where(.panel p) {
     color: #6b7a76;
 }
-.panel p {
+:where(.panel p) {
     line-height: 1.5;
     margin: 6px 0 16px;
 }
@@ -204,6 +205,7 @@ a:hover {
     font-size: 24px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
 }
 .button {
     border: 1px solid transparent;
@@ -214,7 +216,7 @@ a:hover {
     line-height: 1.2;
 }
 .button-primary {
-    background: #17685e;
+    background: var(--panel-brand);
     color: white;
 }
 .button-primary:hover {
@@ -259,7 +261,7 @@ select:focus {
 input[type="checkbox"] {
     width: 16px;
     min-height: 16px;
-    accent-color: #17685e;
+    accent-color: var(--panel-brand);
 }
 .toolbar > input {
     width: min(260px, 100%);
@@ -363,11 +365,15 @@ td small {
     border: 0;
     padding: 0;
     background: none;
-    color: #17685e;
+    color: var(--panel-brand);
     font-size: 13px;
 }
 .inline-actions button:hover {
     text-decoration: underline;
+}
+:is(button, a, input, select):focus-visible {
+    outline: 2px solid var(--panel-brand);
+    outline-offset: 2px;
 }
 .alert {
     padding: 12px 14px;
@@ -410,7 +416,8 @@ td small {
 .modal-frame:has(> .narrow) {
     max-width: 500px;
 }
-.modal-frame::backdrop {
+.modal-frame::backdrop,
+.modal::backdrop {
     background: #1c2825a6;
 }
 .modal {
@@ -456,6 +463,12 @@ td small {
     color: #4e6159;
     font-size: 13px;
 }
+.form-fields {
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+    border: 0;
+}
 .form-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -463,6 +476,24 @@ td small {
 }
 .form-grid label {
     margin: 10px 0;
+}
+.password-fields {
+    grid-column: 1 / -1;
+    min-width: 0;
+    margin: 12px 0;
+    padding: 8px 12px;
+    border: 1px solid var(--panel-border);
+    border-radius: var(--panel-radius);
+}
+.password-fields legend {
+    padding-inline: 4px;
+    font-weight: 600;
+}
+.password-fields [role="status"] {
+    margin: 8px 0 0;
+}
+.password-fields [role="status"]:empty {
+    margin: 0;
 }
 .modal-actions {
     display: flex;
@@ -602,6 +633,13 @@ td small {
     }
     .connection-actions label {
         flex: 1 1 100%;
+    }
+    .inline-actions button,
+    .sidebar-foot button {
+        min-height: 44px;
+    }
+    .pagination {
+        flex-wrap: wrap;
     }
     .modal {
         padding: 20px;

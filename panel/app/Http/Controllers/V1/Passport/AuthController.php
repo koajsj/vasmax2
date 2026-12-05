@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\V1\Passport;
 
+use App\Services\Auth\SecurityCardGuard;
 use App\Helpers\ResponseEnum;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Passport\AuthForget;
@@ -76,7 +77,7 @@ class AuthController extends Controller
             $request->input('password'),
             fn (string $scene): array => app(CaptchaService::class)->verify($request, $scene),
             function (User $user) use ($request): bool {
-                if (!$user->is_admin || !(bool) admin_setting('security_card_enable', 0)) {
+                if (!$user->is_admin || !SecurityCardGuard::required()) {
                     return true;
                 }
                 $challengeId = $request->input('security_card_challenge_id');
@@ -121,7 +122,19 @@ class AuthController extends Controller
                 ->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
         }
 
-        $user = !empty($data['verify']) ? $this->mailLinkService->handleTokenLogin($data['verify']) : null;
+        return $this->exchangeMailToken($data['verify'] ?? '', $request);
+    }
+
+    public function exchange(Request $request)
+    {
+        abort_if(app()->environment('production') && !$request->isSecure(), 403, 'HTTPS required');
+        $data = $request->validate(['verify' => ['required', 'string', 'alpha_num:ascii', 'max:64']]);
+        return $this->exchangeMailToken($data['verify'], $request);
+    }
+
+    private function exchangeMailToken(string $verify, Request $request)
+    {
+        $user = $verify === '' ? null : $this->mailLinkService->handleTokenLogin($verify);
         if (!$user) {
             return $this->fail([400, __('Token error')]);
         }

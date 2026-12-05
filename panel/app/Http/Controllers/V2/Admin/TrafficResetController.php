@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Models\TrafficResetLog;
 use App\Services\TrafficResetService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 
@@ -26,56 +27,56 @@ class TrafficResetController extends Controller
    */
   public function logs(Request $request): JsonResponse
   {
-    $request->validate([
-      'user_id' => 'nullable|integer',
-      'user_email' => 'nullable|string',
+    $filters = $request->validate([
+      'user_id' => 'nullable|integer|min:1',
+      'user_email' => 'nullable|string|max:255',
       'reset_type' => 'nullable|string|in:' . implode(',', array_keys(TrafficResetLog::getResetTypeNames())),
       'trigger_source' => 'nullable|string|in:' . implode(',', array_keys(TrafficResetLog::getSourceNames())),
       'start_date' => 'nullable|date',
-      'end_date' => 'nullable|date|after_or_equal:start_date',
-      'per_page' => 'nullable|integer|min:1|max:10000',
+      'end_date' => ['nullable', 'date', ...($request->filled('start_date') ? ['after_or_equal:start_date'] : [])],
+      'per_page' => 'nullable|integer|min:1|max:200',
       'page' => 'nullable|integer|min:1',
     ]);
 
-    $query = TrafficResetLog::with(['user:id,email'])
-      ->orderBy('reset_time', 'desc');
+    $query = TrafficResetLog::with(['user:id,username,email'])
+      ->orderByDesc('reset_time')->orderByDesc('id');
 
     // 筛选条件
-    if ($request->filled('user_id')) {
-      $query->where('user_id', $request->user_id);
+    if (isset($filters['user_id'])) {
+      $query->where('user_id', $filters['user_id']);
     }
 
-    if ($request->filled('user_email')) {
-      $query->whereHas('user', function ($query) use ($request) {
-        $query->where('email', 'like', '%' . $request->user_email . '%');
+    if (isset($filters['user_email'])) {
+      $query->whereHas('user', function ($query) use ($filters) {
+        $query->where('email', 'like', '%' . $filters['user_email'] . '%');
       });
     }
 
-    if ($request->filled('reset_type')) {
-      $query->where('reset_type', $request->reset_type);
+    if (isset($filters['reset_type'])) {
+      $query->where('reset_type', $filters['reset_type']);
     }
 
-    if ($request->filled('trigger_source')) {
-      $query->where('trigger_source', $request->trigger_source);
+    if (isset($filters['trigger_source'])) {
+      $query->where('trigger_source', $filters['trigger_source']);
     }
 
-    if ($request->filled('start_date')) {
-      $query->where('reset_time', '>=', $request->start_date);
+    if (isset($filters['start_date'])) {
+      $query->where('reset_time', '>=', CarbonImmutable::parse($filters['start_date'])->startOfDay());
     }
 
-    if ($request->filled('end_date')) {
-      $query->where('reset_time', '<=', $request->end_date . ' 23:59:59');
+    if (isset($filters['end_date'])) {
+      $query->where('reset_time', '<', CarbonImmutable::parse($filters['end_date'])->addDay()->startOfDay());
     }
 
-    $perPage = $request->get('per_page', 20);
-    $logs = $query->paginate($perPage);
+    $logs = $query->paginate((int) ($filters['per_page'] ?? 20), page: (int) ($filters['page'] ?? 1));
 
     // 格式化数据
     $formattedLogs = $logs->getCollection()->map(function (TrafficResetLog $log) {
       return [
         'id' => $log->id,
         'user_id' => $log->user_id,
-        'user_email' => $log->user->email ?? 'N/A',
+        'user_email' => $log->user?->email,
+        'username' => $log->user?->username,
         'reset_type' => $log->reset_type,
         'reset_type_name' => $log->getResetTypeName(),
         'reset_time' => $log->reset_time,
@@ -114,12 +115,11 @@ class TrafficResetController extends Controller
    */
   public function stats(Request $request): JsonResponse
   {
-    $request->validate([
+    $filters = $request->validate([
       'days' => 'nullable|integer|min:1|max:365',
     ]);
 
-    $days = $request->get('days', 30);
-    $startDate = now()->subDays($days)->startOfDay();
+    $startDate = now()->subDays((int) ($filters['days'] ?? 30))->startOfDay();
 
     $stats = [
       'total_resets' => TrafficResetLog::where('reset_time', '>=', $startDate)->count(),
@@ -151,12 +151,14 @@ class TrafficResetController extends Controller
     ]);
 
     $user = User::findOrFail($data['user_id']);
+    abort_if($user->is_admin || $user->is_staff || $user->closed_at !== null, 403);
     if (!$this->trafficResetService->canReset($user)) {
       return response()->json(['message' => __('traffic_reset.user_cannot_reset')], 400);
     }
 
     $success = $this->trafficResetService->manualReset($user, [
       'admin_id' => $request->user()->id,
+      'expected_reset_count' => (int) $user->reset_count,
       'reason' => $data['reason'] ?? null,
     ]);
     if (!$success) {
@@ -168,7 +170,7 @@ class TrafficResetController extends Controller
       'data' => [
         'user_id' => $user->id,
         'email' => $user->email,
-        'reset_time' => now(),
+        'reset_time' => CarbonImmutable::createFromTimestamp($user->last_reset_at, config('app.timezone')),
         'next_reset_at' => $user->next_reset_at,
       ],
     ]);
@@ -181,12 +183,12 @@ class TrafficResetController extends Controller
    */
   public function userHistory(Request $request, int $userId): JsonResponse
   {
-    $request->validate([
+    $filters = $request->validate([
       'limit' => 'nullable|integer|min:1|max:50',
     ]);
 
     $user = User::findOrFail($userId);
-    $limit = $request->get('limit', 10);
+    $limit = (int) ($filters['limit'] ?? 10);
 
     $history = $this->trafficResetService->getUserResetHistory($user, $limit);
 

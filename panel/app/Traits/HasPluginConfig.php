@@ -44,25 +44,8 @@ trait HasPluginConfig
         if ($this->pluginConfig === null) {
             $pluginCode = $this->getPluginCode();
 
-            \Log::channel('daily')->info('Telegram Login: 获取插件配置', [
-                'plugin_code' => $pluginCode
-            ]);
-
-            $this->pluginConfig = Cache::remember(
-                "plugin_config_{$pluginCode}",
-                3600,
-                function () use ($pluginCode) {
-                    $plugin = Plugin::where('code', $pluginCode)
-                        ->where('is_enabled', true)
-                        ->first();
-
-                    if (!$plugin || !$plugin->config) {
-                        return [];
-                    }
-
-                    return json_decode($plugin->config, true) ?? [];
-                }
-            );
+            $config = Plugin::where('code', $pluginCode)->where('is_enabled', true)->first()?->config;
+            $this->pluginConfig = $config === null ? [] : json_decode($config, true, flags: JSON_THROW_ON_ERROR);
         }
 
         return $this->pluginConfig;

@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\V1\Client;
 
 use App\Http\Controllers\Controller;
-use App\Services\ServerService;
+use App\Protocols\Clash;
 use App\Services\SubscriptionCatalog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
@@ -16,7 +16,7 @@ class AppController extends Controller
         $servers = [];
         $user = $request->user();
         if ($catalog->status($user) === 'active') {
-            $servers = ServerService::getAvailableServers($user);
+            $servers = $catalog->serversFor($user, $request);
         }
         $defaultConfig = base_path() . '/resources/rules/app.clash.yaml';
         $customConfig = base_path() . '/resources/rules/custom.app.clash.yaml';
@@ -27,35 +27,26 @@ class AppController extends Controller
         }
         $proxy = [];
         $proxies = [];
+        $serializer = new Clash($user, $servers);
 
-        foreach ($servers as $item) {
-            $protocol_settings = $item['protocol_settings'];
-            if ($item['type'] === 'shadowsocks'
-                && in_array(data_get($protocol_settings, 'cipher'), [
-                    'aes-128-gcm',
-                    'aes-192-gcm',
-                    'aes-256-gcm',
-                    'chacha20-ietf-poly1305'
-                ])
-            ) {
-                array_push($proxy, \App\Protocols\Clash::buildShadowsocks($user['uuid'], $item));
-                array_push($proxies, $item['name']);
-            }
-            if ($item['type'] === 'vmess') {
-                array_push($proxy, \App\Protocols\Clash::buildVmess($user['uuid'], $item));
-                array_push($proxies, $item['name']);
-            }
-            if ($item['type'] === 'trojan') {
-                array_push($proxy, \App\Protocols\Clash::buildTrojan($user['uuid'], $item));
-                array_push($proxies, $item['name']);
+        foreach ($serializer->getExportableServers() as $node) {
+            $entry = match ($node['type']) {
+                'shadowsocks' => Clash::buildShadowsocks($node['password'], $node),
+                'vmess' => Clash::buildVmess($node['password'], $node),
+                'trojan' => Clash::buildTrojan($node['password'], $node),
+                default => null,
+            };
+            if ($entry !== null) {
+                $proxy[] = $entry;
+                $proxies[] = $node['name'];
             }
         }
 
-        $config['proxies'] = array_merge($config['proxies'] ? $config['proxies'] : [], $proxy);
-        foreach ($config['proxy-groups'] as $k => $v) {
-            $config['proxy-groups'][$k]['proxies'] = array_merge($config['proxy-groups'][$k]['proxies'], $proxies);
+        $config['proxies'] = array_merge($config['proxies'] ?? [], $proxy);
+        foreach ($config['proxy-groups'] ?? [] as $k => $group) {
+            $config['proxy-groups'][$k]['proxies'] = array_merge($group['proxies'] ?? [], $proxies);
         }
-        return(Yaml::dump($config));
+        return response(Yaml::dump($config))->header('Content-Type', 'text/yaml; charset=UTF-8');
     }
 
     public function getVersion(Request $request)

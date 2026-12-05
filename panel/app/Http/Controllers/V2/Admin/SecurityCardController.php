@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\V2\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Services\Auth\SecurityCardGuard;
+use App\Services\Auth\WebCredentials;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -25,7 +27,7 @@ class SecurityCardController extends Controller
      */
     public function publicChallenge(): JsonResponse
     {
-        if (!(int) admin_setting('security_card_enable', 0)) {
+        if (!SecurityCardGuard::required()) {
             return response()->json(['data' => null]);
         }
 
@@ -70,6 +72,7 @@ class SecurityCardController extends Controller
      */
     public function generate(Request $request): JsonResponse
     {
+        $this->confirmPassword($request);
         $user = $request->user();
         $card = $this->generateCard();
 
@@ -110,7 +113,7 @@ class SecurityCardController extends Controller
         return response()->json([
             'data' => [
                 'enabled' => $record && $record->is_enabled,
-                'required' => (bool) admin_setting('security_card_enable', 0),
+                'required' => SecurityCardGuard::required(),
                 'created_at' => $record?->created_at,
             ]
         ])->header('Cache-Control', 'no-store');
@@ -118,10 +121,11 @@ class SecurityCardController extends Controller
 
     /**
      * 查看密保卡（需要已登录）
-     * GET /api/v2/{secure_path}/security-card/view
+     * POST /api/v2/{secure_path}/security-card/view
      */
     public function view(Request $request): JsonResponse
     {
+        $this->confirmPassword($request);
         $user = $request->user();
         $record = DB::table('v2_security_cards')
             ->where('user_id', $user->id)
@@ -150,13 +154,23 @@ class SecurityCardController extends Controller
      */
     public function disable(Request $request): JsonResponse
     {
+        $this->confirmPassword($request);
         $user = $request->user();
 
-        DB::table('v2_security_cards')
-            ->where('user_id', $user->id)
-            ->update(['is_enabled' => false, 'updated_at' => now()]);
+        SecurityCardGuard::synchronized(function () use ($user): void {
+            abort_if(SecurityCardGuard::required(), 409, '全局密保卡验证开启时不能停用密保卡。');
+            DB::table('v2_security_cards')
+                ->where('user_id', $user->id)
+                ->update(['is_enabled' => false, 'updated_at' => now()]);
+        });
 
         return response()->json(['data' => true]);
+    }
+
+    private function confirmPassword(Request $request): void
+    {
+        $data = $request->validate(['current_password' => ['required', 'string', 'max:1024']]);
+        abort_unless(WebCredentials::verifies($data['current_password'], $request->user()), 422, '当前密码错误。');
     }
 
     /**

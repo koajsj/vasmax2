@@ -53,6 +53,12 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	if heartbeat := c.NodeHeartbeat; heartbeat != nil {
+		if value := heartbeat.ConnectionPollSeconds; value != 0 && (!heartbeat.FlowControl || value < 5 || value > 20) {
+			errs = append(errs, "node_heartbeat.connection_poll_seconds: requires flow_control and must be within 5-20")
+		}
+	}
+
 	// 3. Validate TLS domain if set.
 	if c.TLS.Domain != "" {
 		if err := security.ValidateDomain(c.TLS.Domain); err != nil {

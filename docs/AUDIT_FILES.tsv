@@ -1,751 +1,781 @@
 路径	分类	工作区状态	本轮变更	审查状态	审查记录
-.gitattributes	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	第二轮核对路径、权限或前端编译边界 · 静态专项，待人工 · 路径与敏感标记
-.github/workflows/manual-flow-build.yml	E 部署与工作流	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · YAML 语法 · 内联 Bash 与 Action 引用
-.github/workflows/manual-node-build.yml	E 部署与工作流	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · YAML 语法 · 内联 Bash 与 Action 引用
-.github/workflows/manual-panel-build.yml	E 部署与工作流	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · YAML 语法 · 内联 Bash 与 Action 引用
-.github/workflows/release.yml	E 部署与工作流	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · YAML 语法 · 内联 Bash 与 Action 引用
-.gitignore	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	第二轮核对路径、权限或前端编译边界 · 静态专项，待人工 · 路径与敏感标记
-.goreleaser.yaml	E 部署与工作流	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · YAML 语法
-AUDIT.md	I 文档	已修改	第二轮编辑	FULL_REVIEWED	第二轮结合源码与证据核对运维、账务、版本、许可与逐行清单 · 人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
-CHANGELOG.md	I 文档	已修改	沿用	FULL_REVIEWED	人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
-LICENSE	J 许可证	未修改	沿用	THIRD_PARTY_REVIEWED	核对与上游许可声明及基线摘要，覆盖许可文本 · 静态专项，待人工 · 路径与敏感标记 · 内容摘要与原 VasmaX 基线相同
-LICENSES.md	J 许可证	未修改	沿用	FULL_REVIEWED	第二轮结合源码与证据核对运维、账务、版本、许可与逐行清单 · 静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接 · 组件许可证索引与嵌入链接
-Makefile	E 部署与工作流	未修改	沿用	FULL_REVIEWED	第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记
-README.md	I 文档	已修改	沿用	FULL_REVIEWED	人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
-VERSION	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-cmd/vasmax/main.go	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-cores/sing-box.dependencies.patch	F 核心补丁	未修改	沿用	PARTIAL_REVIEWED	核对补丁关键认证、路由及转发路径或版本依赖变更，并检查适用性 · 静态专项，待人工 · 路径与敏感标记 · 固定上游补丁适用性
-cores/sing-box.patch	F 核心补丁	已修改	沿用	PARTIAL_REVIEWED	核对补丁关键认证、路由及转发路径或版本依赖变更，并检查适用性 · 部分人工审查 · Go 与核心链路重点路径 · 路径与敏感标记 · 固定上游补丁适用性
-cores/versions.tsv	G 第三方依赖与清单	已修改	沿用	PARTIAL_REVIEWED	核对补丁关键认证、路由及转发路径或版本依赖变更，并检查适用性 · 依赖或资源专项 · 路径与敏感标记 · 核心锁与补丁对应关系
-cores/xray.dependencies.patch	F 核心补丁	未修改	沿用	PARTIAL_REVIEWED	核对补丁关键认证、路由及转发路径或版本依赖变更，并检查适用性 · 静态专项，待人工 · 路径与敏感标记 · 固定上游补丁适用性
-cores/xray.patch	F 核心补丁	已修改	沿用	PARTIAL_REVIEWED	核对补丁关键认证、路由及转发路径或版本依赖变更，并检查适用性 · 部分人工审查 · Go 与核心链路重点路径 · 路径与敏感标记 · 固定上游补丁适用性
-deploy/README.md	I 文档	已修改	沿用	FULL_REVIEWED	人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
-deploy/VPS.md	I 文档	未跟踪	第二轮编辑	FULL_REVIEWED	第二轮结合源码与证据核对运维、账务、版本、许可与逐行清单 · 人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
-deploy/nginx/panel.conf.example	E 部署与工作流	未修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记
-deploy/node-ops.sh	E 部署与工作流	未跟踪	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · Bash 语法
-deploy/panel-ops.sh	E 部署与工作流	未跟踪	第二轮编辑	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · Bash 语法
-deploy/panel.compose.yaml	E 部署与工作流	未跟踪	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · YAML 语法
-deploy/systemd/core-managed.conf.example	E 部署与工作流	未修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记
-deploy/vps.sh	E 部署与工作流	未跟踪	第二轮编辑	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · Bash 语法
-docs/AUDIT_COVERAGE.md	I 文档	未跟踪	第二轮编辑	FULL_REVIEWED	第二轮结合源码与证据核对运维、账务、版本、许可与逐行清单 · 人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · 覆盖表与 Git 路径集合交叉核对
-docs/AUDIT_FILES.tsv	I 文档	未跟踪	第二轮编辑	FULL_REVIEWED	第二轮结合源码与证据核对运维、账务、版本、许可与逐行清单 · 静态专项，待人工 · 路径与敏感标记 · 覆盖表与 Git 路径集合交叉核对
-docs/CAPABILITIES.md	I 文档	已修改	沿用	FULL_REVIEWED	人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
-docs/FULL_PROJECT_REVIEW.md	I 文档	未跟踪	第二轮编辑	FULL_REVIEWED	第二轮结合源码与证据核对运维、账务、版本、许可与逐行清单 · 人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
-docs/UPSTREAMS.md	I 文档	已修改	沿用	FULL_REVIEWED	第二轮结合源码与证据核对运维、账务、版本、许可与逐行清单 · 人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
-docs/VPS_ACCEPTANCE.md	I 文档	未跟踪	沿用	FULL_REVIEWED	人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
-docs/upstream/vasmax/README.md	I 文档	已修改	沿用	FULL_REVIEWED	人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接 · 链接指向在原上游基线核对过的文件
-flowcore/LICENSE	J 许可证	未修改	沿用	THIRD_PARTY_REVIEWED	核对与上游许可声明及基线摘要，覆盖许可文本 · 静态专项，待人工 · 路径与敏感标记 · 内容摘要与许可证索引
-flowcore/README.md	I 文档	已修改	沿用	FULL_REVIEWED	人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
-flowcore/control.go	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮核对连接归属、实际关闭、持续计量与账本生命周期 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-flowcore/engine.go	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮核对连接归属、实际关闭、持续计量与账本生命周期 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-flowcore/go.mod	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	清单版本、摘要、已加载依赖路径与上轮公开公告记录，未逐行复核第三方源码 · 依赖或资源专项 · 路径与敏感标记 · 锁版本与公告元数据
-flowcore/journal.go	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮核对连接归属、实际关闭、持续计量与账本生命周期 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-go.mod	G 第三方依赖与清单	已修改	沿用	THIRD_PARTY_REVIEWED	清单版本、摘要、已加载依赖路径与上轮公开公告记录，未逐行复核第三方源码 · 依赖或资源专项 · 路径与敏感标记 · 锁版本与公告元数据
-go.sum	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	清单版本、摘要、已加载依赖路径与上轮公开公告记录，未逐行复核第三方源码 · 依赖或资源专项 · 路径与敏感标记 · 锁版本与公告元数据
-install-flow-core.sh	E 部署与工作流	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · Bash 语法
-install.sh	E 部署与工作流	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · Bash 语法
-internal/alive/.gitkeep	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-internal/alive/tracker.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/api/api.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/api/client.go	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/api/endpoints.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/api/push.go	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/api/retry.go	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/api/types.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/audit/logger.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/audit/rotate.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/bbr/bbr.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/bbr/distro.go	A 核心源码	未修改	沿用	FULL_REVIEWED	审查平台兼容及错误接口 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/bbr/optimize.go	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对磁盘统计、语言读写、订阅轨迹和 Nginx 安装与配置路径 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/config/config.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/config/graceful.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/config/logger.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/config/reference.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/config/server_dns.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/config/tls.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/config/validator.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/core/.gitkeep	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-internal/core/geodata.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/core/maintenance.go	A 核心源码	未跟踪	沿用	FULL_REVIEWED	第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/core/manager.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/core/singbox.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/core/xray.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/firewall/firewalld.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/firewall/iptables.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/firewall/manager.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/firewall/porthop.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/firewall/ufw.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/flowcontrol/client.go	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮核对连接归属、实际关闭、持续计量与账本生命周期 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/flowcontrol/gate.go	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/flowcontrol/peer_linux.go	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮核对连接归属、实际关闭、持续计量与账本生命周期 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/flowcontrol/peer_other.go	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮核对连接归属、实际关闭、持续计量与账本生命周期 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/i18n/en.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/i18n/i18n.go	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对磁盘统计、语言读写、订阅轨迹和 Nginx 安装与配置路径 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/i18n/zh.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/menu/account.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/menu/alpn_menu.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/menu/core.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/menu/display.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/menu/install.go	A 核心源码	已修改	第二轮编辑	PARTIAL_REVIEWED	第二轮仅复核本次相关入口、分支或数据结构 · 部分人工审查 · 变更及相关调用路径 · 路径与敏感标记 · Go 格式与语法
-internal/menu/main.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/menu/menu.go	A 核心源码	未修改	沿用	FULL_REVIEWED	审查平台兼容及错误接口 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/menu/monitor.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/menu/port_menu.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/menu/protocol_menus.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/menu/reality_prompt.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/menu/reality_sync.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/menu/routing.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/menu/runtime_regenerate.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/menu/subscription_menu.go	A 核心源码	已修改	第二轮编辑	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/menu/tls.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/menu/tools.go	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/menu/xboard.go	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/nginx/fakesite.go	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/nginx/manager.go	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对磁盘统计、语言读写、订阅轨迹和 Nginx 安装与配置路径 · 部分人工审查 · 变更及相关调用路径 · 路径与敏感标记 · Go 格式与语法
-internal/nginx/redirect.go	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对磁盘统计、语言读写、订阅轨迹和 Nginx 安装与配置路径 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/nginx/template.go	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · Go 格式与语法
-internal/nodeheartbeat/audit.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/nodeheartbeat/client.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/nodeheartbeat/connections.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/nodeheartbeat/desired.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/nodeheartbeat/flow.go	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/alpn.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/defaults.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/inbound_expand.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/keepalive.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/protocol.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/registry.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/singbox_anytls.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/singbox_base.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/singbox_hysteria2.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/singbox_naive.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/singbox_socks5.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/singbox_stats.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/singbox_tls.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/singbox_tuic.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/xray_base.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/xray_stats.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/xray_trojan.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/xray_vless.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/protocol/xray_vmess.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/rollback/.gitkeep	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-internal/rollback/manager.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/rollback/rollback.go	A 核心源码	未修改	沿用	FULL_REVIEWED	审查平台兼容及错误接口 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/route/blacklist.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/route/bt.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/route/manager.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/route/panel.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/route/warp.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/security/atomic.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/security/crypto.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/security/harden.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/security/input.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/security/reality.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/security/selfcert.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/security/x25519.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/singboxconn/client.go	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对磁盘统计、语言读写、订阅轨迹和 Nginx 安装与配置路径 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/subscription/clash.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/subscription/clash_profiles.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/subscription/dns_options.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/subscription/manager.go	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮仅复核本次相关入口、分支或数据结构 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/subscription/qrcode.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/subscription/remote.go	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/subscription/salt.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/subscription/singbox_profiles.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/subscription/subscription.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/subscription/uri.go	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/sync/desired.go	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/sync/loop.go	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/sysinfo/.gitkeep	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-internal/sysinfo/detect.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/sysinfo/health.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/sysinfo/resource.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/sysinfo/resource_disk.go	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对磁盘统计、语言读写、订阅轨迹和 Nginx 安装与配置路径 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/sysinfo/resource_disk_other.go	A 核心源码	未修改	沿用	FULL_REVIEWED	审查平台兼容及错误接口 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/sysinfo/sysinfo.go	A 核心源码	未修改	沿用	FULL_REVIEWED	审查平台兼容及错误接口 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/traffic/.gitkeep	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-internal/traffic/counter.go	A 核心源码	已删除	第二轮编辑	NOT_APPLICABLE	第二轮删除，静态追踪生产引用
-internal/traffic/persistence.go	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/traffic/reporter.go	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/traffic/xray_stats.go	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/user/.gitkeep	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-internal/user/manager.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-internal/xaudit/bridge.go	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/xaudit/checkpoint.go	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对磁盘统计、语言读写、订阅轨迹和 Nginx 安装与配置路径 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-internal/xaudit/parser.go	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对磁盘统计、语言读写、订阅轨迹和 Nginx 安装与配置路径 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
-panel/.docker/.data/.gitignore	E 部署与工作流	未修改	沿用	FULL_REVIEWED	第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记
-panel/.docker/.data/redis/.gitignore	E 部署与工作流	未修改	沿用	FULL_REVIEWED	第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记
-panel/.docker/supervisor/supervisord-nonroot.conf	E 部署与工作流	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记
-panel/.docker/supervisor/supervisord.conf	E 部署与工作流	未修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记
-panel/.dockerignore	E 部署与工作流	未修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记
-panel/.editorconfig	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/.env.example	D 配置	已修改	沿用	FULL_REVIEWED	第二轮核对路径、权限或前端编译边界 · 静态专项，待人工 · 路径与敏感标记 · 核对密钥与密码示例为空或占位
-panel/.gitattributes	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/.github/ISSUE_TEMPLATE/bug-report.md	I 文档	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/.github/ISSUE_TEMPLATE/feature-request.md	I 文档	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/.github/workflows/docker-publish.yml	E 部署与工作流	已修改	沿用	FULL_REVIEWED	人工审查 · 主智能体源码复核 · 路径与敏感标记 · YAML 语法 · 内联 Bash 与 Action 引用
-panel/.gitignore	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/Dockerfile	E 部署与工作流	未修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记
-panel/LICENSE	J 许可证	未修改	沿用	THIRD_PARTY_REVIEWED	核对与上游许可声明及基线摘要，覆盖许可文本 · 静态专项，待人工 · 路径与敏感标记 · 内容摘要与原 Xboard-Plus 基线相同
-panel/README.md	I 文档	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/app/Console/Commands/BackupDatabase.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/CheckCommission.php	A 核心源码	已删除	第二轮编辑	NOT_APPLICABLE	第二轮删除，静态追踪生产引用
-panel/app/Console/Commands/CheckOrder.php	A 核心源码	已删除	第二轮编辑	NOT_APPLICABLE	第二轮删除，静态追踪生产引用
-panel/app/Console/Commands/CheckServer.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/CheckTicket.php	A 核心源码	已删除	第二轮编辑	NOT_APPLICABLE	第二轮删除，静态追踪生产引用
-panel/app/Console/Commands/CleanupExpiredOnlineStatus.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/ClearUser.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/HookList.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/MigrateFromV2b.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/NodeWebSocketServer.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/PruneVasmaXAccessEvents.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/ResetLog.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/ResetPassword.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/ResetTraffic.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/ResetUser.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/SendRemindMail.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/XboardInstall.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/XboardRollback.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/XboardStatistics.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Commands/XboardUpdate.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Console/Kernel.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Contracts/PaymentInterface.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Exceptions/ApiException.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Exceptions/BusinessException.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Exceptions/Handler.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Helpers/ApiResponse.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Helpers/Functions.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Helpers/ResponseEnum.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/Controller.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/PluginController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/Client/AppController.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/Client/ClientController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 部分人工审查 · 变更及相关调用路径 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/Guest/CommController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/Guest/PaymentController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/Guest/PlanController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/Guest/TelegramController.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/Passport/AuthController.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/Passport/CommController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/Server/LegacyTrafficBatchController.php	A 核心源码	未跟踪	第二轮编辑	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务
-panel/app/Http/Controllers/V1/Server/ShadowsocksTidalabController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/Server/TrojanTidalabController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/Server/UniProxyController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/User/CommController.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	核对私用版路由、角色、调度和遗留功能消费路径 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/User/CouponController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/User/GiftCardController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/User/InviteController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/User/KnowledgeController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	历史删除状态保留
-panel/app/Http/Controllers/V1/User/NoticeController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/User/OrderController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 部分人工审查 · 变更及相关调用路径 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/User/PlanController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/User/ServerController.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/User/StatController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/User/SubscriptionController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/User/TelegramController.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/User/TicketController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V1/User/UserController.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/AdminRoleController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/ConfigController.php	A 核心源码	已修改	第二轮编辑	PARTIAL_REVIEWED	部分人工审查 · 变更及相关调用路径 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/CouponController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/GiftCardController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/KnowledgeController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	历史删除状态保留
-panel/app/Http/Controllers/V2/Admin/ManagedAccountController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/NoticeController.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/OrderController.php	A 核心源码	已修改	沿用	PARTIAL_REVIEWED	第二轮仅复核本次相关入口、分支或数据结构 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/PaymentController.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/PlanController.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/PluginController.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	核对私用版路由、角色、调度和遗留功能消费路径 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/SecurityCardController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/Server/GroupController.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/Server/ManageController.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/Server/ParseShareLinkController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/Server/RouteController.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/Server/VasmaXAuditController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/Server/VasmaXCredentialController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/Server/VasmaXMaintenanceController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/StatController.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/SystemController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/ThemeController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/TicketController.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/TrafficResetController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/UpdateController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/UserController.php	A 核心源码	已修改	第二轮编辑	PARTIAL_REVIEWED	核对私用版相关配置、页面或插件入口与依赖数据，剩余路径沿用既有状态 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/VasmaXDashboardController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/VasmaXFlowPolicyController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Admin/VasmaXOperationsController.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/LocalCaptchaController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Server/FlowJournalController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Server/FlowStateController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Server/ServerController.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Server/VasmaXAuditController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Server/VasmaXDesiredStateController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Server/VasmaXHeartbeatController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/Server/VasmaXTrafficController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/VasmaXConnectionController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/VasmaXDeviceController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/V2/VasmaXFlowStatisticsController.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Controllers/VasmaXWebController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST
-panel/app/Http/Kernel.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/Admin.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/Authenticate.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/CheckForMaintenanceMode.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/Client.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/EncryptCookies.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/EnsureTransactionState.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/ForceJson.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/InitializePlugins.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/Language.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/RedirectIfAuthenticated.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/RequestLog.php	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/SecurityResponseHeaders.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/Server.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/Staff.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/SubscriptionPrivacy.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/TrimStrings.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/TrustProxies.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/User.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Middleware/VerifyCsrfToken.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Admin/ConfigSave.php	A 核心源码	已修改	第二轮编辑	PARTIAL_REVIEWED	核对私用版相关配置、页面或插件入口与依赖数据，剩余路径沿用既有状态 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Admin/CouponGenerate.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Admin/KnowledgeCategorySave.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	历史删除状态保留
-panel/app/Http/Requests/Admin/KnowledgeCategorySort.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	历史删除状态保留
-panel/app/Http/Requests/Admin/KnowledgeSave.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	历史删除状态保留
-panel/app/Http/Requests/Admin/KnowledgeSort.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	历史删除状态保留
-panel/app/Http/Requests/Admin/MailSend.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Admin/NoticeSave.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Admin/OrderAssign.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Admin/OrderFetch.php	A 核心源码	已删除	第二轮编辑	NOT_APPLICABLE	第二轮删除，静态追踪生产引用
-panel/app/Http/Requests/Admin/OrderUpdate.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Admin/PlanSave.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Admin/PlanSort.php	A 核心源码	已删除	第二轮编辑	NOT_APPLICABLE	第二轮删除，静态追踪生产引用
-panel/app/Http/Requests/Admin/PlanUpdate.php	A 核心源码	已删除	第二轮编辑	NOT_APPLICABLE	第二轮删除，静态追踪生产引用
-panel/app/Http/Requests/Admin/ServerSave.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Admin/UserFetch.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Admin/UserGenerate.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Admin/UserSendMail.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Admin/UserUpdate.php	A 核心源码	已修改	第二轮编辑	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Passport/AuthForget.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Passport/AuthLogin.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Passport/AuthRegister.php	A 核心源码	已删除	第二轮编辑	NOT_APPLICABLE	第二轮删除，静态追踪生产引用
-panel/app/Http/Requests/Passport/CommSendEmailVerify.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/Staff/UserUpdate.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/User/GiftCardCheckRequest.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/User/GiftCardRedeemRequest.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/User/OrderSave.php	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/User/TicketSave.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/User/TicketWithdraw.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/User/UserChangePassword.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/User/UserTransfer.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Requests/User/UserUpdate.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Resources/ComissionLogResource.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Resources/CouponResource.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Resources/InviteCodeResource.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Resources/KnowledgeResource.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	历史删除状态保留
-panel/app/Http/Resources/MessageResource.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Resources/NodeResource.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Resources/OrderResource.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Resources/PlanResource.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Http/Resources/TicketResource.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Resources/TrafficLogResource.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Http/Routes/V1/ClientRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V1/GuestRoute.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	核对私用版路由、角色、调度和遗留功能消费路径 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V1/PassportRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V1/ServerRoute.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V1/SubscriptionRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V1/UserRoute.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	核对私用版路由、角色、调度和遗留功能消费路径 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V2/AdminRoute.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	核对私用版路由、角色、调度和遗留功能消费路径 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V2/ClientRoute.php	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V2/PassportRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V2/ServerRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V2/UserRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V2/VasmaXDashboardRoute.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V2/VasmaXDeviceRoute.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V2/VasmaXFlowPolicyRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V2/VasmaXFlowRoute.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V2/VasmaXNodeRoute.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Http/Routes/V2/VasmaXOperationsRoute.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/app/Jobs/NodeUserSyncJob.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Jobs/OrderHandleJob.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	核对私用版路由、角色、调度和遗留功能消费路径 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Jobs/SendEmailJob.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Jobs/SendTelegramJob.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Jobs/StatServerJob.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST
-panel/app/Jobs/StatUserJob.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST
-panel/app/Jobs/TrafficFetchJob.php	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST
-panel/app/Jobs/UserAliveSyncJob.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Models/AdminAuditLog.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/CommissionLog.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/Coupon.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Models/GiftCardCode.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Models/GiftCardTemplate.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/GiftCardUsage.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Models/InviteCode.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/Knowledge.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	历史删除状态保留
-panel/app/Models/MailLog.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/Notice.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/Order.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Models/Payment.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Models/Plan.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Models/Plugin.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	核对私用版路由、角色、调度和遗留功能消费路径 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/Server.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/ServerGroup.php	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/ServerLog.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/ServerRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/ServerStat.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/Setting.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/Stat.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/StatServer.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/StatUser.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/SubscribeTemplate.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/Ticket.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/TicketMessage.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/TrafficResetLog.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/User.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Models/VasmaXAccessEvent.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Models/VasmaXDevice.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Models/VasmaXNodeCredential.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Observers/PlanObserver.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Observers/ServerObserver.php	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Observers/ServerRouteObserver.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Observers/UserObserver.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Protocols/Clash.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Protocols/ClashMeta.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Protocols/General.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Protocols/Loon.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Protocols/QuantumultX.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Protocols/Shadowrocket.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Protocols/Shadowsocks.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Protocols/SingBox.php	A 核心源码	已修改	沿用	PARTIAL_REVIEWED	部分人工审查 · 变更及相关调用路径 · 路径与敏感标记 · PHP AST
-panel/app/Protocols/Stash.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Protocols/Surfboard.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Protocols/Surge.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Providers/AuthServiceProvider.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Providers/BroadcastServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Providers/EventServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Providers/HorizonServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Providers/OctaneServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Providers/PluginServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Providers/ProtocolServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Providers/RouteServiceProvider.php	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST
-panel/app/Providers/SettingServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Scope/FilterScope.php	A 核心源码	已删除	第二轮编辑	NOT_APPLICABLE	第二轮删除，静态追踪生产引用
-panel/app/Services/Auth/AdminAccess.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	核对私用版路由、角色、调度和遗留功能消费路径 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Services/Auth/LoginService.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Services/Auth/MailLinkService.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/Auth/RegisterService.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST
-panel/app/Services/Auth/WebCredentials.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Services/AuthService.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/CaptchaService.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/CouponService.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Services/GiftCardService.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/LegacyAdminAssets.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/MailService.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/NodeRegistry.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/NodeSyncService.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/OrderService.php	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 部分人工审查 · 变更及相关调用路径 · 路径与敏感标记 · PHP AST
-panel/app/Services/PaymentGatewayHttp.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/PaymentService.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Services/PlanService.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Services/Plugin/AbstractPlugin.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/Plugin/HookManager.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/Plugin/InterceptResponseException.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/Plugin/PluginConfigService.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/Plugin/PluginManager.php	A 核心源码	已修改	第二轮编辑	PARTIAL_REVIEWED	核对私用版相关配置、页面或插件入口与依赖数据，剩余路径沿用既有状态 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/ServerService.php	A 核心源码	已修改	第二轮编辑	PARTIAL_REVIEWED	沿节点路由输出的序列化路径阅读，新旧格式静态交叉核对 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/SettingService.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/StatisticalService.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/SubscriptionCatalog.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/TelegramService.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/ThemeService.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/TicketService.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/TrafficResetService.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Services/UpdateService.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/UserOnlineService.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/UserService.php	A 核心源码	已修改	第二轮编辑	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 部分人工审查 · 变更及相关调用路径 · 路径与敏感标记 · PHP AST
-panel/app/Services/VasmaX/AccountPolicy.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Services/VasmaX/DeviceRegistry.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Services/VasmaX/DeviceTelemetry.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/VasmaX/FlowJournal.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/VasmaX/FlowPolicy.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/VasmaX/FlowStatistics.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/VasmaX/LegacyTrafficLedger.php	A 核心源码	未跟踪	第二轮编辑	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务
-panel/app/Services/VasmaX/NodeDesiredState.php	A 核心源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/VasmaX/NodeSignature.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Services/VasmaX/SignedNodeRequest.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Services/VasmaX/TrafficLedger.php	A 核心源码	已修改	沿用	FULL_REVIEWED	第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/app/Support/AbstractProtocol.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Support/ProtocolManager.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Support/SafeZip.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Support/Setting.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Traits/HasPluginConfig.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Traits/QueryOperators.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Utils/CacheKey.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Utils/Dict.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/app/Utils/Helper.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/artisan	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/bootstrap/app.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/bootstrap/cache/.gitignore	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/compose.sample.yaml	E 部署与工作流	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · YAML 语法
-panel/compose.vasmax.sample.yaml	E 部署与工作流	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · YAML 语法
-panel/composer.json	G 第三方依赖与清单	已修改	沿用	THIRD_PARTY_REVIEWED	清单版本、摘要、已加载依赖路径与上轮公开公告记录，未逐行复核第三方源码 · 依赖或资源专项 · 路径与敏感标记 · JSON 语法 · 依赖声明与锁文件
-panel/composer.lock	G 第三方依赖与清单	已修改	沿用	THIRD_PARTY_REVIEWED	清单版本、摘要、已加载依赖路径与上轮公开公告记录，未逐行复核第三方源码 · 依赖或资源专项 · 路径与敏感标记 · JSON 语法 · 依赖声明与锁文件 · 锁版本与公告元数据
-panel/config/app.php	D 配置	已修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/config/auth.php	D 配置	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/config/broadcasting.php	D 配置	未修改	沿用	FULL_REVIEWED	第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/config/cache.php	D 配置	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/config/cloud_storage.php	D 配置	未修改	沿用	FULL_REVIEWED	第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/config/cors.php	D 配置	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/config/database.php	D 配置	已修改	第二轮编辑	FULL_REVIEWED	第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/config/debugbar.php	D 配置	已修改	第二轮编辑	FULL_REVIEWED	核对私用版路由、角色、调度和遗留功能消费路径 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/config/filesystems.php	D 配置	未修改	沿用	FULL_REVIEWED	第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/config/hashing.php	D 配置	未修改	沿用	FULL_REVIEWED	第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/config/hidden_features.php	D 配置	未修改	沿用	FULL_REVIEWED	第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/config/horizon.php	D 配置	已修改	第二轮编辑	FULL_REVIEWED	核对私用版相关配置、页面或插件入口与依赖数据，剩余路径沿用既有状态 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/config/logging.php	D 配置	未修改	沿用	FULL_REVIEWED	第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/config/mail.php	D 配置	未修改	沿用	FULL_REVIEWED	第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/config/octane.php	D 配置	未修改	沿用	FULL_REVIEWED	核对私用版路由、角色、调度和遗留功能消费路径 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/config/queue.php	D 配置	未修改	沿用	FULL_REVIEWED	第二轮核对配置的安全缺省值及消费来源 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/config/sanctum.php	D 配置	未修改	沿用	FULL_REVIEWED	第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/config/scribe.php	D 配置	已删除	沿用	NOT_APPLICABLE	历史删除状态保留
-panel/config/services.php	D 配置	未修改	沿用	FULL_REVIEWED	第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/config/session.php	D 配置	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/config/theme/.gitignore	D 配置	未修改	沿用	FULL_REVIEWED	第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记
-panel/config/vasmax.php	D 配置	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/config/view.php	D 配置	未修改	沿用	FULL_REVIEWED	第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/.gitignore	C 数据库与迁移	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/database/factories/UserFactory.php	L 测试残留	已删除	沿用	NOT_APPLICABLE	历史删除状态保留
-panel/database/migrations/2019_08_19_000000_create_failed_jobs_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2019_12_14_000001_create_personal_access_tokens_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2023_03_19_000000_create_v2_tables.php	C 数据库与迁移	未修改	沿用	PARTIAL_REVIEWED	第二轮仅复核本次相关入口、分支或数据结构 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2023_08_14_221234_create_v2_settings_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2023_09_04_190923_add_column_excludes_to_server_table.php	C 数据库与迁移	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2023_09_06_195956_add_column_ips_to_server_table.php	C 数据库与迁移	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2023_09_14_013244_add_column_alpn_to_server_hysteria_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2023_09_24_040317_add_column_network_and_network_settings_to_v2_server_trojan.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2023_09_29_044957_add_column_version_and_is_obfs_to_server_hysteria_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2023_11_19_205026_change_column_value_to_v2_settings_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2023_12_12_212239_add_index_to_v2_user_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2024_03_19_103149_modify_icon_column_to_v2_payment_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_01_01_130644_modify_commission_status_in_v2_order_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_01_04_optimize_plan_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_01_05_131425_create_v2_server_table.php	C 数据库与迁移	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_01_10_152139_add_device_limit_column.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_01_12_190315_add_sort_to_v2_notice_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_01_12_200936_modify_commission_status_in_v2_order_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_01_13_000000_convert_order_period_fields.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_01_15_000002_add_stat_performance_indexes.php	C 数据库与迁移	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_01_16_142320_add_updated_at_index_to_v2_order_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_01_18_140511_create_plugins_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_06_21_000001_optimize_v2_settings_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_06_21_000002_create_traffic_reset_logs_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_06_21_000003_add_traffic_reset_fields_to_users.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_07_01_081556_add_tags_to_v2_plan_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_07_01_122908_create_gift_card_tables.php	C 数据库与迁移	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_07_13_224539_add_column_rate_time_ranges_to_v2_server_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_07_26_000001_add_type_to_plugins_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2025_07_27_000001_create_v2_subscribe_templates_table.php	C 数据库与迁移	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_03_11_000001_replace_v2_log_with_admin_audit_log.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_03_11_000002_add_stat_user_record_at_index.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_03_15_060035_add_custom_config_and_cert_to_v2_server_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_03_19_000001_create_security_card_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000001_add_managed_accounts.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000002_create_vasma_x_node_heartbeat_tables.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000003_create_vasma_x_devices.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000004_create_vasma_x_access_events.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000005_create_vasmax_traffic_ledger.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000006_create_vasmax_node_apply_state.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000007_extend_vasma_x_access_attribution.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000008_add_vasmax_account_policy.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000009_create_vasmax_connection_control.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000010_create_vasmax_flow_policy.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000011_create_vasmax_flow_journal.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000012_add_vasmax_connection_source.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000020_encrypt_system_credentials.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000021_add_administrator_role.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000022_add_node_maintenance.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000023_encrypt_payment_config_and_log_callbacks.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	历史支付适配器复核，生产入口已关闭 · 加密迁移支付记录和历史数据保护，历史已审查不重复计数 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000030_add_plan_policy_and_archive.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000031_encrypt_plugin_configuration.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000032_add_ephemeral_device_peer.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000033_preserve_acknowledged_flow_leases.php	C 数据库与迁移	未跟踪	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/database/migrations/2026_12_02_000034_create_vasmax_legacy_traffic_receipts.php	C 数据库与迁移	未跟踪	第二轮编辑	FULL_REVIEWED	第二轮阅读迁移正向、回退、字段与已有部署边界
-panel/database/seeders/DatabaseSeeder.php	C 数据库与迁移	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/database/seeders/OriginV2bMigrationsTableSeeder.php	C 数据库与迁移	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/docs/en/development/device-limit.md	I 文档	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/en/development/performance.md	I 文档	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/en/development/plugin-development-guide.md	I 文档	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/en/installation/1panel.md	I 文档	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/en/installation/aapanel-docker.md	I 文档	已修改	沿用	FULL_REVIEWED	人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/en/installation/aapanel.md	I 文档	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/en/installation/docker-compose.md	I 文档	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/en/migration/config.md	I 文档	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/en/migration/v2board-1.7.3.md	I 文档	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/en/migration/v2board-1.7.4.md	I 文档	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/en/migration/v2board-dev.md	I 文档	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/images/admin.png	I 文档	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 静态专项，待人工 · 路径与敏感标记 · 资源文件头
-panel/docs/images/back-end-login.png	I 文档	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 静态专项，待人工 · 路径与敏感标记 · 资源文件头
-panel/docs/images/cn_admin.png	I 文档	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 静态专项，待人工 · 路径与敏感标记 · 资源文件头
-panel/docs/images/cn_user.png	I 文档	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 静态专项，待人工 · 路径与敏感标记 · 资源文件头
-panel/docs/images/front-desk-login.png	I 文档	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 静态专项，待人工 · 路径与敏感标记 · 资源文件头
-panel/docs/images/one-click-node-addition.png	I 文档	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 静态专项，待人工 · 路径与敏感标记 · 资源文件头
-panel/docs/images/user.png	I 文档	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 静态专项，待人工 · 路径与敏感标记 · 资源文件头
-panel/docs/images/verification-code-security-card.png	I 文档	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 静态专项，待人工 · 路径与敏感标记 · 资源文件头
-panel/docs/vasmax-flow-journal.md	I 文档	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/vasmax/architecture.md	I 文档	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/vasmax/billing.md	I 文档	已修改	第二轮编辑	FULL_REVIEWED	第二轮结合源码与证据核对运维、账务、版本、许可与逐行清单 · 人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/vasmax/delivery.md	I 文档	已修改	第二轮编辑	FULL_REVIEWED	人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/vasmax/deployment.md	I 文档	未修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · Markdown 相对链接
-panel/docs/vasmax/subscription-center.md	I 文档	已修改	沿用	FULL_REVIEWED	人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
-panel/frontend/admin/AdminRoles.tsx	B 前端源码	已修改	第二轮编辑	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · 无输出类型检查
-panel/frontend/admin/Commerce.tsx	B 前端源码	已删除	第二轮编辑	NOT_APPLICABLE	第二轮删除，静态追踪生产引用
-panel/frontend/admin/NodeDetails.tsx	B 前端源码	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · 无输出类型检查
-panel/frontend/admin/NoticesPage.tsx	B 前端源码	未跟踪	沿用	FULL_REVIEWED	第二轮核对前端表单、管理权限、实际数据和反馈 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · 无输出类型检查
-panel/frontend/admin/PlansPage.tsx	B 前端源码	未跟踪	第二轮编辑	FULL_REVIEWED	核对私用版路由、角色、调度和遗留功能消费路径
-panel/frontend/admin/SettingsPages.tsx	B 前端源码	已修改	第二轮编辑	FULL_REVIEWED	核对私用版路由、角色、调度和遗留功能消费路径 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · 无输出类型检查
-panel/frontend/admin/admin.css	B 前端源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/frontend/admin/components/ui/button.tsx	B 前端源码	未修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · 无输出类型检查
-panel/frontend/admin/main.tsx	B 前端源码	已修改	第二轮编辑	PARTIAL_REVIEWED	部分人工审查 · Web 与运维链路重点路径 · 路径与敏感标记 · 无输出类型检查
-panel/frontend/admin/settings-pages.css	B 前端源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/frontend/admin/settings/controls.tsx	B 前端源码	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · 无输出类型检查
-panel/frontend/admin/settings/payment-activity.tsx	B 前端源码	已删除	第二轮编辑	NOT_APPLICABLE	第二轮删除，静态追踪生产引用
-panel/frontend/admin/settings/payments.tsx	B 前端源码	已删除	第二轮编辑	NOT_APPLICABLE	第二轮删除，静态追踪生产引用
-panel/frontend/admin/settings/plugins.tsx	B 前端源码	已修改	第二轮编辑	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · 无输出类型检查
-panel/frontend/admin/settings/system-fields.ts	B 前端源码	已修改	第二轮编辑	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · 无输出类型检查
-panel/frontend/admin/settings/system.tsx	B 前端源码	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · 无输出类型检查
-panel/frontend/user/App.vue	B 前端源码	已修改	第二轮编辑	PARTIAL_REVIEWED	部分人工审查 · Web 与运维链路重点路径 · 路径与敏感标记 · 无输出类型检查
-panel/frontend/user/main.ts	B 前端源码	未修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · 无输出类型检查
-panel/frontend/user/user.css	B 前端源码	已修改	第二轮编辑	PARTIAL_REVIEWED	核对私用版相关配置、页面或插件入口与依赖数据，剩余路径沿用既有状态 · 静态专项，待人工 · 路径与敏感标记
-panel/init.sh	E 部署与工作流	未修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · Bash 语法
-panel/package-lock.json	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	清单版本、摘要、已加载依赖路径与上轮公开公告记录，未逐行复核第三方源码 · 依赖或资源专项 · 路径与敏感标记 · JSON 语法 · 依赖声明与锁文件 · 锁版本与公告元数据
-panel/package.json	G 第三方依赖与清单	未修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · JSON 语法 · 依赖声明与锁文件
-panel/phpstan.neon	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/plugins/.gitignore	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/plugins/AlipayF2f/Plugin.php	A 核心源码	未修改	沿用	FULL_REVIEWED	历史支付适配器复核，生产入口已关闭 · 支付下单与通知验签金额及配置 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/plugins/AlipayF2f/config.json	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	历史支付适配器复核，生产入口已关闭 · 插件声明 · 静态专项，待人工 · 路径与敏感标记 · JSON 语法
-panel/plugins/AlipayF2f/library/AlipayF2F.php	A 核心源码	未修改	沿用	FULL_REVIEWED	历史支付适配器复核，生产入口已关闭 · 签名验签请求与响应处理 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/plugins/Btcpay/Plugin.php	A 核心源码	未修改	沿用	FULL_REVIEWED	历史支付适配器复核，生产入口已关闭 · 下单通知查单和渠道状态 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/plugins/Btcpay/config.json	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	历史支付适配器复核，生产入口已关闭 · 插件声明 · 静态专项，待人工 · 路径与敏感标记 · JSON 语法
-panel/plugins/CoinPayments/Plugin.php	A 核心源码	未修改	沿用	FULL_REVIEWED	历史支付适配器复核，生产入口已关闭 · 下单和通知验签金额 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/plugins/CoinPayments/config.json	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	历史支付适配器复核，生产入口已关闭 · 插件声明 · 静态专项，待人工 · 路径与敏感标记 · JSON 语法
-panel/plugins/Coinbase/Plugin.php	A 核心源码	未修改	沿用	FULL_REVIEWED	历史支付适配器复核，生产入口已关闭 · 下单和通知验签金额 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/plugins/Coinbase/config.json	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	历史支付适配器复核，生产入口已关闭 · 插件声明 · 静态专项，待人工 · 路径与敏感标记 · JSON 语法
-panel/plugins/Epay/Plugin.php	A 核心源码	未修改	沿用	FULL_REVIEWED	历史支付适配器复核，生产入口已关闭 · 下单和通知验签金额 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/plugins/Epay/config.json	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	历史支付适配器复核，生产入口已关闭 · 插件声明 · 静态专项，待人工 · 路径与敏感标记 · JSON 语法
-panel/plugins/Mgate/Plugin.php	A 核心源码	未修改	沿用	FULL_REVIEWED	历史支付适配器复核，生产入口已关闭 · 下单通知签名及缺少支付状态与金额的风险 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/plugins/Mgate/config.json	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	历史支付适配器复核，生产入口已关闭 · 插件声明 · 静态专项，待人工 · 路径与敏感标记 · JSON 语法
-panel/plugins/Telegram/Plugin.php	A 核心源码	已修改	第二轮编辑	PARTIAL_REVIEWED	核对私用版相关配置、页面或插件入口与依赖数据，剩余路径沿用既有状态 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/plugins/Telegram/README.md	I 文档	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · Markdown 相对链接
-panel/plugins/Telegram/config.json	M 仓库元数据与其他	已修改	第二轮编辑	FULL_REVIEWED	核对私用版路由、角色、调度和遗留功能消费路径 · 静态专项，待人工 · 路径与敏感标记 · JSON 语法
-panel/public/assets/vasmax-legacy.css	K 历史兼容资源	已修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/public/assets/vasmax-legacy.js	K 历史兼容资源	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · JavaScript 语法
-panel/public/index.php	A 核心源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/public/robots.txt	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/public/theme/.gitignore	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/public/web.config	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/resources/js/app.js	B 前端源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · JavaScript 语法
-panel/resources/js/bootstrap.js	B 前端源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · JavaScript 语法
-panel/resources/lang/en-US.json	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · JSON 语法
-panel/resources/lang/zh-CN.json	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · JSON 语法
-panel/resources/lang/zh-TW.json	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · JSON 语法
-panel/resources/rules/.gitignore	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/resources/rules/app.clash.yaml	D 配置	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · YAML 语法
-panel/resources/rules/default.clash.yaml	D 配置	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · YAML 语法
-panel/resources/rules/default.sing-box.json	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · JSON 语法
-panel/resources/rules/default.surfboard.conf	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/resources/rules/default.surge.conf	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/resources/sass/app.scss	B 前端源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/resources/views/admin.blade.php	B 前端源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/resources/views/client/subscribe.blade.php	B 前端源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/resources/views/errors/500.blade.php	B 前端源码	已修改	第二轮编辑	FULL_REVIEWED	核对私用版路由、角色、调度和遗留功能消费路径 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/resources/views/mail/classic/mailLogin.blade.php	B 前端源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/resources/views/mail/classic/notify.blade.php	B 前端源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/resources/views/mail/classic/remindExpire.blade.php	B 前端源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/resources/views/mail/classic/remindTraffic.blade.php	B 前端源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/resources/views/mail/classic/verify.blade.php	B 前端源码	已修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/resources/views/mail/default/mailLogin.blade.php	B 前端源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/resources/views/mail/default/notify.blade.php	B 前端源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/resources/views/mail/default/remindExpire.blade.php	B 前端源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/resources/views/mail/default/remindTraffic.blade.php	B 前端源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/resources/views/mail/default/verify.blade.php	B 前端源码	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记 · PHP AST
-panel/resources/views/vasmax.blade.php	B 前端源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
-panel/routes/channels.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对路径、权限或前端编译边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/routes/console.php	A 核心源码	未修改	沿用	FULL_REVIEWED	第二轮核对路径、权限或前端编译边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/routes/web.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST · 控制器引用解析
-panel/storage/backup/.gitignore	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/storage/debugbar/.gitignore	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/storage/framework/cache/.gitignore	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/storage/framework/sessions/.gitignore	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/storage/framework/views/.gitignore	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/storage/logs/.gitignore	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/storage/theme/.gitignore	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/storage/tmp/.gitignore	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/storage/views/.gitignore	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-panel/theme/.gitignore	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/theme/Xboard/assets/images/background.svg	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/theme/Xboard/assets/umi.js	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JavaScript 语法 · 历史分发压缩内容一致 · 历史分发，完整源码与依赖证明待核对
-panel/theme/Xboard/assets/umi.js.br	H 生成和分发资源	未修改	沿用	GENERATED_REVIEWED	核对已有压缩件展开后和对照发布件摘要一致，完整生成环境与授权留单独跟踪 · 依赖或资源专项 · 路径与敏感标记 · 历史分发压缩内容一致 · 历史分发，完整源码与依赖证明待核对
-panel/theme/Xboard/assets/umi.js.gz	H 生成和分发资源	未修改	沿用	GENERATED_REVIEWED	核对已有压缩件展开后和对照发布件摘要一致，完整生成环境与授权留单独跟踪 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 历史分发压缩内容一致 · 历史分发，完整源码与依赖证明待核对
-panel/theme/Xboard/config.json	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JSON 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/Xboard/dashboard.blade.php	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · PHP AST · 历史分发，完整源码与依赖证明待核对
-panel/theme/Xboard/env.example.js	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JavaScript 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/Xboard/env.js	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JavaScript 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/Xboard/index.html	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/components.async.js	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JavaScript 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/components.chunk.css	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/env.example.js	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JavaScript 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/i18n/en-US.js	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JavaScript 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/i18n/fa-IR.js	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JavaScript 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/i18n/ja-JP.js	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JavaScript 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/i18n/ko-KR.js	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JavaScript 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/i18n/vi-VN.js	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JavaScript 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/i18n/zh-CN.js	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JavaScript 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/i18n/zh-TW.js	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JavaScript 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/images/icon/Clash For Android.png	K 历史兼容资源	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/images/icon/Clash For Windows.png	K 历史兼容资源	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/images/icon/Clash Meta For Android.png	K 历史兼容资源	已修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/images/icon/Clash Verge.png	K 历史兼容资源	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/images/icon/ClashX.png	K 历史兼容资源	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/images/icon/Clashx Meta.png	K 历史兼容资源	已修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/images/icon/Hysteria2.svg	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/images/icon/NekoBox.png	K 历史兼容资源	已修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/images/icon/QuantumultX.png	K 历史兼容资源	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/images/icon/Shadowrocket.png	K 历史兼容资源	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/images/icon/Stash.png	K 历史兼容资源	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/images/icon/Surfboard.png	K 历史兼容资源	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/images/icon/Surge.png	K 历史兼容资源	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/images/icon/Vless.png	K 历史兼容资源	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/static/Simple-Line-Icons.0cb0b9c5.woff2	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 第三方字体，交付件许可与源版本待补证
-panel/theme/v2board/assets/static/Simple-Line-Icons.78f07e2c.woff	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 第三方字体，交付件许可与源版本待补证
-panel/theme/v2board/assets/static/Simple-Line-Icons.d2285965.ttf	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记
-panel/theme/v2board/assets/static/Simple-Line-Icons.ed67e5a3.svg	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/static/Simple-Line-Icons.f33df365.eot	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记
-panel/theme/v2board/assets/static/fa-brands-400.14c590d1.eot	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记
-panel/theme/v2board/assets/static/fa-brands-400.3e1b2a65.woff2	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 第三方字体，交付件许可与源版本待补证
-panel/theme/v2board/assets/static/fa-brands-400.5e8aa9ea.ttf	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记
-panel/theme/v2board/assets/static/fa-brands-400.91fd86e5.svg	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/static/fa-brands-400.df02c782.woff	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 第三方字体，交付件许可与源版本待补证
-panel/theme/v2board/assets/static/fa-regular-400.285a9d2a.ttf	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记
-panel/theme/v2board/assets/static/fa-regular-400.5623624d.woff	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 第三方字体，交付件许可与源版本待补证
-panel/theme/v2board/assets/static/fa-regular-400.6b5ed912.svg	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/static/fa-regular-400.aa66d0e0.eot	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记
-panel/theme/v2board/assets/static/fa-regular-400.ac21cac3.woff2	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 第三方字体，交付件许可与源版本待补证
-panel/theme/v2board/assets/static/fa-solid-900.3ded831d.woff	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 第三方字体，交付件许可与源版本待补证
-panel/theme/v2board/assets/static/fa-solid-900.42e1fbd2.eot	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记
-panel/theme/v2board/assets/static/fa-solid-900.649208f1.svg	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/static/fa-solid-900.896e20e2.ttf	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记
-panel/theme/v2board/assets/static/fa-solid-900.d6d8d5da.woff2	G 第三方依赖与清单	未修改	沿用	PARTIAL_REVIEWED	核对资源文件类型和 SHA256 摘要，完整生成方式或单件授权待补证 · 依赖或资源专项 · 路径与敏感标记 · 资源文件头 · 第三方字体，交付件许可与源版本待补证
-panel/theme/v2board/assets/theme/black.css	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/theme/darkblue.css	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/theme/default.css	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/theme/green.css	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/umi.css	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/umi.js	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JavaScript 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/assets/vendors.async.js	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JavaScript 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/config.json	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · JSON 语法 · 历史分发，完整源码与依赖证明待核对
-panel/theme/v2board/dashboard.blade.php	K 历史兼容资源	未修改	沿用	NOT_REVIEWED	依赖或资源专项 · 路径与敏感标记 · PHP AST · 历史分发，完整源码与依赖证明待核对
-panel/tsconfig.json	D 配置	未修改	沿用	FULL_REVIEWED	第二轮核对路径、权限或前端编译边界 · 静态专项，待人工 · 路径与敏感标记 · JSON 语法
-panel/update.sh	E 部署与工作流	未修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · Bash 语法
-panel/vite.config.ts	D 配置	未修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记
-pkg/downloader/.gitkeep	M 仓库元数据与其他	未修改	沿用	NOT_REVIEWED	静态专项，待人工 · 路径与敏感标记
-pkg/downloader/downloader.go	A 核心源码	已修改	沿用	FULL_REVIEWED	人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
-scripts/build-flow-core.sh	E 部署与工作流	已修改	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · Bash 语法
-scripts/flow-core-provenance.sh	E 部署与工作流	未跟踪	沿用	FULL_REVIEWED	人工审查 · Web 与运维链路 · 路径与敏感标记 · Bash 语法
+.gitattributes	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对路径、权限或前端编译边界 · 静态专项，待人工 · 路径与敏感标记
+.github/workflows/manual-flow-build.yml	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · YAML 语法 · 内联 Bash 与 Action 引用
+.github/workflows/manual-node-build.yml	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · YAML 语法 · 内联 Bash 与 Action 引用
+.github/workflows/manual-panel-build.yml	E 部署与工作流	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 手工复核触发权限、原生双架构、锁定 Action、镜像入口和工件摘要。
+.github/workflows/release.yml	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · YAML 语法 · 内联 Bash 与 Action 引用
+.gitignore	M 仓库元数据与其他	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 检查所有排除规则、样例例外与当前盘点，无现存忽略文件。
+.goreleaser.yaml	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · YAML 语法
+AUDIT.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 2026-12-04 · 补记重置竞争、证书有效期、断连回执与新版签名配置闭环。 · 2026-12-05 · 记录 F-06 本轮范围及 F-55 至 F-64。 · 候选发布 · 核对 P1 历史密保卡证据和 P2 周期用量、备份整改。
+CHANGELOG.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	本轮核对对应的源码入口、兼容范围和静态验收表述。 · 候选发布 · 核对本轮改动对应实际入口。 · 发布轮核对部署打包边界和文档引用。
+cmd/vasmax/main.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 逐段核对命令入口、兼容缓存、节点模式、配置来源、签名工作进程和退出流水。签名节点禁用旧启动配置读取。
+cores/sing-box.dependencies.patch	F 核心补丁	未修改	沿用	FULL_REVIEWED	2026-12-04 · 重新核对锁定提交、SHA256 和补丁适用性。模块升级及校验和沿用前序证据。
+cores/sing-box.patch	F 核心补丁	未修改	沿用	FULL_REVIEWED	2026-12-04 · 二次复核 Hysteria2/TUIC 认证防护、SOCKS/Naive 标签、域名归属、连接取消、首包与短写，锁定源码适用性通过。
+cores/versions.tsv	G 第三方依赖与清单	未修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对两行上游来源、标签、固定提交、工具链和许可证索引及其工件消费入口。
+cores/xray.dependencies.patch	F 核心补丁	未修改	沿用	FULL_REVIEWED	2026-12-04 · 重新核对锁定提交、SHA256 和补丁适用性。模块升级及校验和沿用前序证据。
+cores/xray.patch	F 核心补丁	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 增加托管 Blackhole UDP 丢弃分支，核对身份绑定、旧客户端、Freedom 回程、Vision、VMess、Mux、XUDP 和 ACK。
+deploy/github-credential.sh	E 部署与工作流	未跟踪	本轮新增	FULL_REVIEWED	候选发布 · 复核 HTTPS、主机和仓库路径约束，限定读取，PAT 仅发送给 Git 凭据接口。
+deploy/nginx/panel.conf.example	E 部署与工作流	已修改	沿用	FULL_REVIEWED	本轮人工核对配置、证书、UFW 限定范围、反代资源或资源档位，执行适用的静态解析。
+deploy/nginx/renew-certificate.sh	E 部署与工作流	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对续期、到期告警、证书摘要、仅 Nginx reload 及写入顺序。
+deploy/nginx/vasmax2-panel-renew.service	E 部署与工作流	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对 ConditionPathExists、服务权限、确切续期脚本及安装路径。
+deploy/nginx/vasmax2-panel-renew.timer	E 部署与工作流	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对触发周期、持久计时、安装启用入口和同名服务。
+deploy/node-ops.sh	E 部署与工作流	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 顺序复核 1–495 行及 vps.sh 的预检、候选制品、服务状态、水位归档、切换和恢复调用；同内容配置可重试，差异拒绝覆盖。 · 候选发布 · 复核默认协议、入站端口、自定义节点身份和签名登记。
+deploy/panel-ops.sh	E 部署与工作流	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 逐段核对环境生成、自管和托管站点、Nginx、数据库转储、停写、水位及配套清单校验。 · 候选发布 · 复核地址预检、容器挂载、备份清单、运维摘要及设置码输出。
+deploy/panel-web.sh	E 部署与工作流	未跟踪	本轮编辑	FULL_REVIEWED	本轮人工核对配置、证书、UFW 限定范围、反代资源或资源档位，执行适用的静态解析。 · 候选发布 · 复核本机地址和 DNS、Nginx 证书、备份封存及失败清理。
+deploy/panel.compose.yaml	E 部署与工作流	已修改	本轮编辑	FULL_REVIEWED	本轮人工复核 · 检查存储网络隔离和回环发布、健康条件、日志及资源限制，核对 Linux 双架构 OCI 索引。 · 候选发布 · 复核运维状态的只读挂载、网络隔离和 MySQL TempTable 限制。
+deploy/README.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 本轮核对对应的源码入口、兼容范围和静态验收表述。 · 2026-12-05 · 升级次序与下行 WAL 兼容。 · 候选发布 · 核对托管面板访问及运维边界。 · 发布轮核对部署打包边界和文档引用。
+deploy/systemd/core-managed.conf.example	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 静态核对权限样例与适用说明；未加载服务
+deploy/vpn-firewall.sh	E 部署与工作流	未跟踪	本轮编辑	FULL_REVIEWED	本轮人工核对配置、证书、UFW 限定范围、反代资源或资源档位，执行适用的静态解析。 · 候选发布 · 复核独立 UFW 档案、授权、网站和 VPN 端口及清理。
+deploy/VPS.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 2026-12-04 · 复核恢复清单规则、面板与签名节点的升级次序和现场回执。 · 2026-12-05 · 注明摘要校验信任范围和版本配对升级。 · 候选发布 · 核对只读凭据、版本确认、自动域名、备份和恢复命令。
+deploy/vps.sh	E 部署与工作流	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 逐段核对三种模式、版本候选、共享锁、失败回退、恢复校验与暂存。 · 候选发布 · 复核 GitHub 凭据、固化引用、恢复记录、归档和失败引导。
+docs/AUDIT_COVERAGE.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 2026-12-04 · 按台账状态核对现存路径、覆盖统计和静态检查边界。 · 2026-12-05 · 按当前清单重算覆盖与静态检查。 · 候选发布 · 复核候选工作区状态、覆盖总数和静态核验记录。 · 发布轮核对部署打包边界和文档引用。
+docs/AUDIT_FILES.tsv	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 2026-12-04 · 按 Git 实际路径和已读取文件逐项核对，保留部分审查原因。 · 2026-12-05 · 核对存量工作区状态及新增源码。 · 候选发布 · 核对所有现存与删除路径，沿用前轮有证据的审查记录。
+docs/CAPABILITIES.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 本轮核对对应的源码入口、兼容范围和静态验收表述。 · 2026-12-05 · 更新 Xray 口径、作用范围与补丁 SHA256。
+docs/FRONTEND_ARCHITECTURE.md	I 文档	未跟踪	沿用	FULL_REVIEWED	本轮核对 Blade、Alpine CSP、React 路由与兼容主题退役说明。
+docs/FULL_PROJECT_REVIEW.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 2026-12-04 · 复核端点计量、历史归属依据、验证码、签名回执及业务边界。 · 2026-12-05 · 更新 Xray 已覆盖方向、跨版本协议和剩余帧级计量边界。
+docs/LOW_RESOURCE_VPS.md	I 文档	未跟踪	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 本轮核对对应的源码入口、兼容范围和静态验收表述。 · 候选发布 · 复核低配参数、性能取舍、WAL 与运行验证边界。
+docs/NON_COMMERCIAL_ARCHITECTURE.md	I 文档	未跟踪	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 本轮核对对应的源码入口、兼容范围和静态验收表述。
+docs/PERSONAL_VPN_SETUP.md	I 文档	未跟踪	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 本轮核对对应的源码入口、兼容范围和静态验收表述。 · 候选发布 · 复核部署准备、地址自动检测、首次设置及终端运维。
+docs/RELEASE_CANDIDATE.md	I 文档	未跟踪	本轮新增	FULL_REVIEWED	候选发布 · 记录部署、源代码安全审查、计量口径、验证证据和发布前遗留项。 · 发布轮核对部署打包边界和文档引用。
+docs/REPOSITORY_SIZE_REPORT.md	I 文档	未跟踪	发布轮新增	FULL_REVIEWED	实测 Git、源码和部署上下文体积，记录最大文件和安全保留理由。
+docs/upstream/vasmax/README.md	I 文档	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接 · 链接指向在原上游基线核对过的文件
+docs/UPSTREAMS.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 本轮核对对应的源码入口、兼容范围和静态验收表述。 · 2026-12-05 · 复核同一锁定上游的写入路径，更新变更记录。
+docs/VPS_ACCEPTANCE.md	I 文档	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 复核三种安装路径、同机登记、备份恢复与实际运行证据要求。
+docs/WEB_ACCESS_SETUP.md	I 文档	未跟踪	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 本轮核对对应的源码入口、兼容范围和静态验收表述。 · 候选发布 · 复核双栈、ACME、续期、反代和浏览器入口。
+flowcore/control.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 复核本机日志读取和确认的序号边界，旧客户端不能消去带新标记的记录。 前序证据 · 2026-12-04 · 核对私有 Unix socket、控制请求上限、代次、租约、断连选择与收据 ACK 对应日志标识。 · 2026-12-05 · 上行与下行标记的读取和 ACK 分别协商，兼容旧账本。
+flowcore/engine.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对实际写前 WAL 预留、按 n 结算、短写退款、关闭等待、方向及目标标记。 前序证据 · 2026-12-04 · 核对连接、设备和账号索引，预留、写入返回、退款、未确认记录、最后写入和关闭顺序。 · 2026-12-05 · 双向 TCP 端点复用预留、配额和实际长度结算。
+flowcore/go.mod	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	沿用既有审查 · 清单版本、摘要、已加载依赖路径与上轮公开公告记录，未逐行复核第三方源码 · 依赖或资源专项 · 路径与敏感标记 · 锁版本与公告元数据
+flowcore/journal.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对续写、意向结算一致性、ACK 截断、检查点和新旧计量字段兼容。 前序证据 · 本轮人工审查累计采样、批次、回执和持久化顺序。Go 格式及包图已检查。
+flowcore/LICENSE	J 许可证	未修改	沿用	THIRD_PARTY_REVIEWED	沿用既有审查 · 核对与上游许可声明及基线摘要，覆盖许可文本 · 静态专项，待人工 · 路径与敏感标记 · 内容摘要与许可证索引
+flowcore/README.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 本轮核对对应的源码入口、兼容范围和静态验收表述。 · 2026-12-05 · 注明上下行事件读取与确认能力。
+go.mod	G 第三方依赖与清单	未修改	本轮复核	FULL_REVIEWED	本轮核对清单与锁定版本、公告或包图。第三方内部实现不属于全量人工源审。 · 2026-12-05 · 完整核对模块约束、本地 FlowCore replace 与 Linux 双架构包图。传递依赖历史证据见 UPSTREAMS。
+go.sum	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 全部 628 条模块校验和格式和去重，核对 Go 模块清单及两架构离线依赖图。
+install-flow-core.sh	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 静态核对核心工件校验、服务停机和备份恢复；未运行安装器
+install.sh	E 部署与工作流	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 顺序复核 1–700 行，追踪系统与架构、工件摘要、systemd 归属、安装锁、升级和回滚。全程静态。
+internal/alive/.gitkeep	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+internal/alive/tracker.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/api/api.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对包文档与 Go 导入，无运行逻辑。
+internal/api/client.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/api/endpoints.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 复核配置的 ETag 和校验顺序，格式不合法时保持上一个水位。
+internal/api/push.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/api/retry.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/api/types.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 复核旧与新节点共同的配置字段、端口和定时器边界。
+internal/audit/logger.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/audit/rotate.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/bbr/bbr.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 拥塞算法、sysctl 与 qdisc 变更路径；系统级共享设置需操作者审阅
+internal/bbr/distro.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · root 与内核检测
+internal/bbr/optimize.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 显式 sysctl 调优写入与应用
+internal/config/config.go	A 核心源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 读取配置结构、可选字段默认值、Reality 目标推导、ALPN、Load／Save 和调用方。核对 ENC 兼容和配置原子写入。 前序证据 · 本轮部分复核 · 核对凭据读取、克隆及恢复、加密标记落盘；所有历史默认值分支仍待复核。
+internal/config/graceful.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/config/logger.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/config/reference.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对引用配置模板、字段类型、配置校验和 CLI 写入入口。
+internal/config/server_dns.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/config/tls.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对证书 PEM 读取、时间窗口、历史路径选择及密钥权限。证书有效时间和剩余天数分别计算。
+internal/config/validator.go	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 人工核对参数边界、模式特殊规则和配置加载及校验调用方。
+internal/core/.gitkeep	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+internal/core/geodata.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/core/maintenance.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/core/manager.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 顺序阅读全文，追踪菜单、后台策略重启、安装锁、发行资产校验、systemd 归属、暂存替换及故障恢复。
+internal/core/release_download.go	A 核心源码	未跟踪	本轮新增	FULL_REVIEWED	2026-12-05 · 复核官方 Release API、固定仓库路径、架构文件匹配、无跳转、有界响应和强制 SHA256。只读源码和官方契约。
+internal/core/singbox.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法 · 2026-12-05 · 移除已由发行资产元数据替换的 latest 重定向解析和 URL。
+internal/core/xray.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法 · 2026-12-05 · 移除已由发行资产元数据替换的未校验下载 URL。
+internal/firewall/firewalld.go	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 检查已有规则识别及托管操作与运维提示边界。
+internal/firewall/iptables.go	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 检查独立规则标识、IPv4 和 IPv6 执行、回退和失败传播。
+internal/firewall/manager.go	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 检查后端选择、已有规则归属、按目标修改及失败恢复。
+internal/firewall/porthop.go	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 检查端口范围、持久规则与维护入口、已有规则处理。
+internal/firewall/ufw.go	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 检查状态检测、独立规则和语系不依赖实际环境。
+internal/flowcontrol/client.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 复核本机套接字身份、日志事件标记转发和确认协商。 前序证据 · 沿用既有审查 · 第二轮核对连接归属、实际关闭、持续计量与账本生命周期 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法 · 2026-12-05 · 新节点在读取与确认同时声明上下行能力，旧核心仍接受上行参数。
+internal/flowcontrol/gate.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/flowcontrol/peer_linux.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对连接归属、实际关闭、持续计量与账本生命周期 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/flowcontrol/peer_other.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对连接归属、实际关闭、持续计量与账本生命周期 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/i18n/en.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 逐词条核对英文翻译、占位符与中文键集合。
+internal/i18n/i18n.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对磁盘统计、语言读写、订阅轨迹和 Nginx 安装与配置路径 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
+internal/i18n/zh.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 逐词条核对中文翻译、占位符与英文键集合。
+internal/menu/account.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 已检查函数入口及相关引用，尚未逐行完成审查
+internal/menu/alpn_menu.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · ALPN 保存、配置再生成、重启及失败恢复
+internal/menu/core.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 逐行检查核心操作菜单及结果反馈
+internal/menu/display.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 逐行检查输入扫描、选择及确认
+internal/menu/install.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 顺序阅读全文，追踪组合安装、用户与订阅、Nginx 事务、ACME、服务生命周期和端口迁移；核对外部调用及死代码。
+internal/menu/main.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 复核证书检查消费者，按真实时间显示尚未生效和已失效。
+internal/menu/menu.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对包说明及菜单入口，无运行逻辑。
+internal/menu/monitor.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对 Xray 只读 Stats 命令及回环地址、超时、标签归属和 TCP 套接字显示。TCP 套接字计数与真实代理连接分开。
+internal/menu/port_menu.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 读取列表、增删、编号和状态分支。核对防火墙规则所有权、配置保存及失败回退。多协议重试仍受各底层规则执行结果约束。 前序证据 · 沿用此前审查。当前文件含本地改动，尚未重新完整核对。
+internal/menu/protocol_menus.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 逐读 Reality、Hysteria2、TUIC、端口服务、配置和回退。移除私钥输出，调整仅重启所属核心。 前序证据 · 沿用此前审查。当前文件含本地改动，尚未重新完整核对。
+internal/menu/reality_prompt.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 目标验证、探测、配置保存与订阅恢复
+internal/menu/reality_sync.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · Reality 配置快照、重写、失败恢复和重启
+internal/menu/routing.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 复核规则菜单输入、核心适用性、执行和回读提示。
+internal/menu/runtime_regenerate.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 已检查函数入口及相关引用，尚未逐行完成审查
+internal/menu/subscription_menu.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 全读链接展示、实际静态生成、远程列表存储、DNS 和测速入口。核对 HTTPS 及 root 私有的旧路径兼容。 前序证据 · 沿用既有审查 · 本轮 · 已检查函数入口及相关引用，尚未逐行完成审查
+internal/menu/tls.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对签发、手动续期、证书检测、TLS 版本保存及失败分支。DNS 凭据仅附加至签发子进程，签发未运行。
+internal/menu/tools.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 静态资源部署只报告目录实际更新，保留站点路径核对。 前序证据 · 沿用既有审查 · 本轮 · DNS、CDN、伪站和系统优化菜单调用与反馈
+internal/menu/xboard.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 读取启停、修改及连接检查。签名配置和统一 ID 绑定，使用实际签名快照。旧号保留兼容 API 路径。 前序证据 · 沿用此前审查。当前文件含本地改动，尚未重新完整核对。
+internal/nginx/fakesite.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 逐读下载、大小、解包路径和类型、发布回退。核对 Nginx 生成调用和独立目录。素材内容及授权由部署者核对。 前序证据 · 沿用此前审查。当前文件含本地改动，尚未重新完整核对。
+internal/nginx/manager.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 复核新生成站点的自有目录与旧配置保留。 前序证据 · 沿用既有审查 · 第二轮核对磁盘统计、语言读写、订阅轨迹和 Nginx 安装与配置路径 · 部分人工审查 · 变更及相关调用路径 · 路径与敏感标记 · Go 格式与语法
+internal/nginx/redirect.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对磁盘统计、语言读写、订阅轨迹和 Nginx 安装与配置路径 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
+internal/nginx/template.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · Go 格式与语法
+internal/nodeheartbeat/audit.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/nodeheartbeat/client.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/nodeheartbeat/connections.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/nodeheartbeat/desired.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 复核认证快照、新能力参数、服务器 ID、配置校验、账号设备归属以及同版本签名回执。
+internal/nodeheartbeat/flow.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 复核签名、WAL 进位、回执单次派发、有界读取及父目录同步。文件失败保留内存重试。 前序证据 · 2026-12-04 · 核对策略的请求与响应签名、WAL 水位、核心身份和断连回执替换。回执落盘风险保留在专题说明。
+internal/protocol/alpn.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/defaults.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/inbound_expand.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/keepalive.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/protocol.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/registry.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/singbox_anytls.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/singbox_base.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/singbox_hysteria2.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/singbox_naive.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/singbox_socks5.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/singbox_stats.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/singbox_tls.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/singbox_tuic.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/xray_base.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/xray_stats.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/xray_trojan.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/xray_vless.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/protocol/xray_vmess.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/rollback/.gitkeep	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+internal/rollback/manager.go	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对私有锁、快照、文件类型、同步顺序、服务恢复和安装菜单清理失败路径。
+internal/rollback/rollback.go	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对快照和回滚调用、失败返回与目录归属。
+internal/route/blacklist.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对域名校验、两套核心的后缀规则、旧规则替换和保存入口。
+internal/route/bt.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 复核 Xray 禁止 BitTorrent 的配置读写、校验和回滚。
+internal/route/manager.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对两套核心配置格式、所属标签替换、文件权限、失败回退和保留其他规则。
+internal/route/panel.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 复核签名节点的路由转换，sing-box 写入前拒绝无效旧 GeoIP 与 GeoSite。
+internal/route/warp.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 系统包安装与卸载命令，未运行
+internal/security/atomic.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/security/crypto.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/security/harden.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/security/input.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/security/reality.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/security/selfcert.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/security/x25519.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/singboxconn/client.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对磁盘统计、语言读写、订阅轨迹和 Nginx 安装与配置路径 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
+internal/subscription/clash.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/subscription/clash_profiles.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/subscription/dns_options.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/subscription/manager.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮仅复核本次相关入口、分支或数据结构 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/subscription/qrcode.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/subscription/remote.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对节点 API、出站队列、采集水位、刷新及启动状态 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/subscription/salt.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/subscription/singbox_profiles.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/subscription/subscription.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对包说明及入口引用，无运行逻辑。
+internal/subscription/uri.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/sync/desired.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 复核签名配置、版本、基础配置变更、设备撤销、核心确认及签名回执。
+internal/sync/loop.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 逐段核对版本配置、旧缓存、用户差异、限速与统计模式、规则生成和写入回滚。签名节点仅从认证快照读取基础配置。
+internal/sysinfo/.gitkeep	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+internal/sysinfo/detect.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 收敛健康和资源的实际公网采样，核对 HTTP 响应限额与地址族。移除无调用的旧系统探测。
+internal/sysinfo/health.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对健康 CLI、进程监听、IPv4/IPv6、DNS、证书、BBR 及信号状态。修复公网地址与证书状态实现。
+internal/sysinfo/resource.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	本轮人工复核 · 核对 /proc 和文件系统样本的数值边界、失败传播与独立状态上报调用。
+internal/sysinfo/resource_disk.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 逐行检查 Linux 磁盘采样
+internal/sysinfo/resource_disk_other.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 逐行检查非 Linux 明确不支持返回
+internal/sysinfo/sysinfo.go	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对包入口和实际能力分布。
+internal/traffic/.gitkeep	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+internal/traffic/persistence.go	A 核心源码	未修改	沿用	FULL_REVIEWED	本轮人工审查累计采样、批次、回执和持久化顺序。Go 格式及包图已检查。
+internal/traffic/reporter.go	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工审查累计采样、批次、回执和持久化顺序。Go 格式及包图已检查。
+internal/traffic/xray_stats.go	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工审查累计采样、批次、回执和持久化顺序。Go 格式及包图已检查。
+internal/user/.gitkeep	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+internal/user/manager.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法
+internal/xaudit/bridge.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对游标打开、源文件轮换、批次留存、重试和描述符关闭。源日志漏写不会伪造为流量数据。
+internal/xaudit/checkpoint.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对磁盘统计、语言读写、订阅轨迹和 Nginx 安装与配置路径 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
+internal/xaudit/parser.go	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对磁盘统计、语言读写、订阅轨迹和 Nginx 安装与配置路径 · 静态专项，待人工 · 路径与敏感标记 · Go 格式与语法
+LICENSE	J 许可证	未修改	沿用	THIRD_PARTY_REVIEWED	沿用既有审查 · 核对与上游许可声明及基线摘要，覆盖许可文本 · 静态专项，待人工 · 路径与敏感标记 · 内容摘要与原 VasmaX 基线相同
+LICENSES.md	J 许可证	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 逐组件比对仓库许可文件和固定核心提交；保留历史字体来源线索，Simple Line Icons 的具体历史发行件未证实。
+Makefile	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记
+panel/.docker/.data/.gitignore	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记
+panel/.docker/.data/redis/.gitignore	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记
+panel/.docker/octane-start.sh	E 部署与工作流	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 复核默认、Low、Standard、Custom Worker、轮换参数和 Supervisor 入口。
+panel/.docker/supervisor/supervisord-nonroot.conf	E 部署与工作流	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对运行用户、私有 socket、启用进程、关停信号和托管 Compose。
+panel/.docker/supervisor/supervisord.conf	E 部署与工作流	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对兼容入口、进程用户、Redis 回环与停止配置。
+panel/.dockerignore	E 部署与工作流	已修改	发布轮编辑	FULL_REVIEWED	核对 Docker 构建入口。排除历史文档、截图、局部环境文件和云存储密钥。
+panel/.editorconfig	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对换行、缩进与格式例外规则。
+panel/.env.example	D 配置	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对环境默认值、仅样例字段、资源档位、HTTPS 和会话。
+panel/.gitattributes	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对归档策略与文件类型处理。
+panel/.github/ISSUE_TEMPLATE/bug-report.md	I 文档	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对旧上游问题模板与根工作流位置，复核日志的凭据与隐私提示。
+panel/.github/ISSUE_TEMPLATE/feature-request.md	I 文档	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对需求、场景和预期字段，无当前版本功能或发布承诺
+panel/.github/workflows/docker-publish.yml	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · YAML 语法 · 内联 Bash 与 Action 引用
+panel/.gitignore	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对运行配置、资源发布、会话及依赖排除。
+panel/app/Console/Commands/BackupDatabase.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对 Laravel 已解析配置、私有目录、MySQL 客户端选项、SQLite 限内存数据流、失败保留与云端可选上传。
+panel/app/Console/Commands/CheckServer.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 复核管理命令获取状态、筛选和反馈。
+panel/app/Console/Commands/CleanupExpiredOnlineStatus.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对超时计算、主键分块和写入时的最后活动条件。
+panel/app/Console/Commands/ClearUser.php	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对历史清理命令、可用权限、只读候选计数以及流量记录关联。
+panel/app/Console/Commands/HookList.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对命令输出与事件查找。
+panel/app/Console/Commands/IssueInitialSetupCode.php	A 核心源码	未跟踪	本轮新增	FULL_REVIEWED	候选发布 · 复核命令注册、根终端入口、一次性代码及未初始化状态。
+panel/app/Console/Commands/MigrateFromV2b.php	A 核心源码	已修改	本轮复核	FULL_REVIEWED	沿用此前审查。当前文件含本地改动，尚未重新完整核对。 · 2026-12-05 · 逐段核对历史 DDL、已升级保护、种子记录和 update 执行状态。历史原地转换仅保留兼容入口，无数据库运行证据。
+panel/app/Console/Commands/NodeWebSocketServer.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对服务入口和地址配置，未运行进程。
+panel/app/Console/Commands/ProvisionLocalNode.php	A 核心源码	未跟踪	本轮编辑	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。 · 候选发布 · 复核节点、签名凭证、访问策略和首次设置记录共用事务。
+panel/app/Console/Commands/PruneVasmaXAccessEvents.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对保留期、批次删除和记录反馈，数据库未操作。
+panel/app/Console/Commands/ResetLog.php	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对调度调用和保留范围，移除账户及节点长期聚合的删除。
+panel/app/Console/Commands/ResetPassword.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对交互重置、密码验证、事务与会话撤销
+panel/app/Console/Commands/ResetTraffic.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对定时、修正、强制三条入口和旧迁移调用。定时遍历按主键分块，数据库失败计入退出结果。
+panel/app/Console/Commands/ResetUser.php	A 核心源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 只读核对指定账号和批量输入确认，核对统计重置、旧 UUID 与订阅令牌作用范围。保留现有兼容行为。
+panel/app/Console/Commands/SendRemindMail.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对提醒任务入口、服务交接、返回值和调度。
+panel/app/Console/Commands/XboardInstall.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对初始管理员创建与安装密码输入；安装其他路径未逐项审完 · 2026-12-05 · 复核初始化入口、三个数据库空库检查、环境与密钥写入、用户名和旧邮箱身份、Argon2id、默认插件。保留半途失败的保护与恢复要求。
+panel/app/Console/Commands/XboardRollback.php	A 核心源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对 CLI 委托、兼容入口及实际 VPS 回滚分离，未执行命令。
+panel/app/Console/Commands/XboardStatistics.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对日期窗口、统计持久化、失败退出和调度锁。
+panel/app/Console/Commands/XboardUpdate.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对版本迁移服务和返回值，未触发命令。
+panel/app/Console/Kernel.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 复核定时任务注册、重复执行锁和失败经命令退出反馈。
+panel/app/Contracts/PaymentInterface.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/app/Exceptions/ApiException.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Exceptions/BusinessException.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Exceptions/Handler.php	A 核心源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对密码与验证码缺省闪存排除、生产错误内容、429/CSRF 表单和插件终止响应。
+panel/app/Helpers/ApiResponse.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Helpers/Functions.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对各全局帮助函数和实际调用。保留暂无仓库调用的 source_base_url 兼容函数。
+panel/app/Helpers/ResponseEnum.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对 PHP 响应码定义与 API 使用范围。
+panel/app/Http/Controllers/Controller.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Controllers/PluginController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Controllers/Portal/DashboardController.php	A 核心源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对各页面分支、分页、角色会话、模板密钥过滤及真实统计。
+panel/app/Http/Controllers/Portal/DeviceController.php	A 核心源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对设备各项操作、会话归属、幂等键、校验和异常反馈。
+panel/app/Http/Controllers/Portal/SessionController.php	A 核心源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对账号登录、手动验证、改密重登录、退出及旧登录链接换票。
+panel/app/Http/Controllers/Portal/SubscriptionController.php	A 核心源码	未跟踪	本轮编辑	FULL_REVIEWED	2026-12-04 · 复核订阅轮换后的反馈、设备凭证适用范围和进入个人中心的会话条件。
+panel/app/Http/Controllers/V1/Client/AppController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对客户端凭证和隐私中间件、配置模板、协议出站及客户端版本条件。
+panel/app/Http/Controllers/V1/Client/ClientController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 复核通用及设备订阅导出的两套凭证确认路径。 前序证据 · 2026-12-04 · 复核目录与真实下载使用同一混淆导出资格，按实际选择格式过滤。
+panel/app/Http/Controllers/V1/Guest/CommController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对公开配置字段、插件过滤后固定 registration_enabled=false。
+panel/app/Http/Controllers/V1/Guest/PaymentController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Controllers/V1/Guest/PlanController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Controllers/V1/Guest/TelegramController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对请求认证、请求体上限、消息归属和处理路径。
+panel/app/Http/Controllers/V1/Passport/AuthController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对公开注册拒绝、两种登录凭证、验证码、邮件换票和找回绑定。
+panel/app/Http/Controllers/V1/Passport/CommController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对 HTTPS、验证码限速、账号状态、版本绑定和邮件投递失败状态。
+panel/app/Http/Controllers/V1/Server/LegacyTrafficBatchController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮追踪节点入口、权限、采集投影及账务事务
+panel/app/Http/Controllers/V1/Server/ShadowsocksTidalabController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对节点鉴权、缓存标记、用户分组和旧统计转发。
+panel/app/Http/Controllers/V1/Server/TrojanTidalabController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对节点鉴权、缓存标记、本地端口约束和统计转发。
+panel/app/Http/Controllers/V1/Server/UniProxyController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 逐读账号列表、ETag、兼容计量、负载与在线上报。核对节点鉴权、流量服务和队列接口。 前序证据 · 2026-12-04 · 复核旧轮询和签名快照的配置组装共用来源，旧节点身份、缓存和流量入账的历史边界仍待补证。
+panel/app/Http/Controllers/V1/User/CommController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 核对私用版路由、角色、调度和遗留功能消费路径 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Controllers/V1/User/CouponController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Controllers/V1/User/GiftCardController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Controllers/V1/User/InviteController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Controllers/V1/User/NoticeController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Controllers/V1/User/OrderController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Controllers/V1/User/PlanController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Controllers/V1/User/ServerController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Controllers/V1/User/StatController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮追踪节点入口、权限、采集投影及账务事务 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Controllers/V1/User/SubscriptionController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 复核设备分享的所有权、独立回执和 URI 生成。 前序证据 · 2026-12-04 · 核对旧订阅兼容路由及账户、设备、CSRF、格式、二维码和下载。
+panel/app/Http/Controllers/V1/User/TelegramController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Controllers/V1/User/TicketController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Controllers/V1/User/UserController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对账号归属、改密、会话列表、兼容订阅、历史读取和快捷登录。旧订阅链接共用安全 URL。
+panel/app/Http/Controllers/V2/Admin/AdminRoleController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对分页转义、全权限制、密保卡锁、目标资格及角色变更撤销会话。 · 候选发布 · 复核首次设置仅在完整管理员会话中宣布。
+panel/app/Http/Controllers/V2/Admin/ConfigController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对管理员令牌路由、查询掩码、模板和密保卡切换、邮件及 Webhook 真实反馈。
+panel/app/Http/Controllers/V2/Admin/CouponController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Controllers/V2/Admin/GiftCardController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Controllers/V2/Admin/InitialSetupController.php	A 核心源码	未跟踪	本轮新增	FULL_REVIEWED	候选发布 · 复核 HTTPS 管理员路由、同源 JSON、无缓存及一次性代码验证。
+panel/app/Http/Controllers/V2/Admin/ManagedAccountController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对无邮箱建号、权限、首次改密、停用会话撤销、订阅令牌独立与落盘审计。
+panel/app/Http/Controllers/V2/Admin/NoticeController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对公告读写、切换锁及排序事务和输入约束
+panel/app/Http/Controllers/V2/Admin/OrderController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Controllers/V2/Admin/PaymentController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Controllers/V2/Admin/PlanController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/app/Http/Controllers/V2/Admin/PluginController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对管理权限、已部署清单、生命周期锁、配置与上传删除限制
+panel/app/Http/Controllers/V2/Admin/SecurityCardController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · Terra 静态核对登录挑战、一次性消费、卡片管理和授权边界。
+panel/app/Http/Controllers/V2/Admin/Server/GroupController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对组读写及删除前节点、套餐和用户引用；并发约束未验证
+panel/app/Http/Controllers/V2/Admin/Server/ManageController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对旧节点排序、编辑、复制和删除，禁止删除仍需历史身份的签名节点。
+panel/app/Http/Controllers/V2/Admin/Server/ParseShareLinkController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 逐读六个协议解析、Base64、IPv6 与请求参数。受限管理路由只预览节点配置，无网络和写入动作。 前序证据 · 沿用此前审查。当前文件含本地改动，尚未重新完整核对。
+panel/app/Http/Controllers/V2/Admin/Server/RouteController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对路由输入列表、容量与删除路径；节点引用和并发行为未验证
+panel/app/Http/Controllers/V2/Admin/Server/VasmaXAuditController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 保持权限、HTTPS、行数和最大时段；取实际保留期交集用于分页和导出。
+panel/app/Http/Controllers/V2/Admin/Server/VasmaXCredentialController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对加密凭据注册、撤销、Nonce 和回执失效条件。
+panel/app/Http/Controllers/V2/Admin/Server/VasmaXMaintenanceController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 节点维度保留签名、托管、历史归属，新增未确认金额上界。
+panel/app/Http/Controllers/V2/Admin/StatController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对历史归属、报表限额、用户名优先与旧分页边界。
+panel/app/Http/Controllers/V2/Admin/SystemController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对服务状态、队列、审计查询分页及脱敏字段 · 候选发布 · 复核有界只读运维摘要、证书期限和真实运行状态字段。
+panel/app/Http/Controllers/V2/Admin/ThemeController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对兼容主题配置接口、严格输入和已禁用的上传控制器移除。 前序证据 · 沿用既有审查 · 本轮 · 核对主题管理参数与服务调用，上传路由实际禁用
+panel/app/Http/Controllers/V2/Admin/TicketController.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Controllers/V2/Admin/TrafficResetController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对管理员授权、分页、日期边界、历史返回和人工重置的账号代次条件。
+panel/app/Http/Controllers/V2/Admin/UpdateController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对两个更新委托，当前后台路由被注释
+panel/app/Http/Controllers/V2/Admin/UserController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 逐段核对兼容列表、筛选、角色限制、账号、凭证、批量邮件和 CSV 流程。表格和 CSV 复用生产订阅 URL 校验。
+panel/app/Http/Controllers/V2/Admin/VasmaXDashboardController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 检查 UTC 预设选择、原面板时区历史数据、未确认专列及适配器混合聚合。
+panel/app/Http/Controllers/V2/Admin/VasmaXFlowPolicyController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对账号和设备速率端点、账号设备行锁与操作记录。
+panel/app/Http/Controllers/V2/Admin/VasmaXOperationsController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 复核账号同步状态比较与节点实际回执。 前序证据 · 2026-12-04 · 核对管理角色入口、账号查询和写入、流量重置、设备、节点和安全审计。保留查询过滤 0。
+panel/app/Http/Controllers/V2/LocalCaptchaController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对字符和算术模式的生成、校验、缓存结果、单次使用和防缓存。
+panel/app/Http/Controllers/V2/Server/FlowJournalController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对方向、事件类型、序号和已确认目标计量字段。旧事件哈希不变。 前序证据 · 沿用既有审查 · 本轮 · 核对请求体、节点签名、序列与计量状态校验。 · 2026-12-05 · 仅接受 Xray TCP 下行的端点标记，保留上传和历史事件散列兼容。
+panel/app/Http/Controllers/V2/Server/FlowStateController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对策略和回执格式、HMAC 输入及 body 边界。
+panel/app/Http/Controllers/V2/Server/ServerController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 逐读握手及聚合报告。核对授权、缓存写入、兼容计量、队列和负载形态。 前序证据 · 2026-12-04 · 关注兼容节点列表、握手地址和流量验证，旧接口字段边界仍待复核。
+panel/app/Http/Controllers/V2/Server/VasmaXAuditController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对签名、最小数据结构、节点归属、设备和留存边界。
+panel/app/Http/Controllers/V2/Server/VasmaXDesiredStateController.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对签名快照、回执与账号凭证摘要，旧节点请求格式保持可读。 前序证据 · 2026-12-04 · 复核新版与旧版快照请求、节点绑定、操作代次和匹配最新快照的确认。保留旧请求形态。
+panel/app/Http/Controllers/V2/Server/VasmaXHeartbeatController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对签名、节点归属及接收版本能力。
+panel/app/Http/Controllers/V2/Server/VasmaXTrafficController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对兼容上报格式、批次与签名要求。
+panel/app/Http/Controllers/V2/VasmaXConnectionController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对连接覆盖统计、归属、命令路由、时窗与实际回执。
+panel/app/Http/Controllers/V2/VasmaXDeviceController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/app/Http/Controllers/V2/VasmaXFlowStatisticsController.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对用户和管理端查询范围及统计分类。
+panel/app/Http/Controllers/VasmaXWebController.php	A 核心源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对 Web 路由、Manifest、Vite nonce、CSP 验证码源和生产无开发热入口。
+panel/app/Http/Kernel.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对用户、管理、节点和 Web 中间件栈，追踪代理、会话及 CSRF。
+panel/app/Http/Middleware/Admin.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/app/Http/Middleware/Authenticate.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Middleware/CheckForMaintenanceMode.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Middleware/Client.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对账号 token 与设备 HMAC、撤销状态及生产 HTTPS 入口
+panel/app/Http/Middleware/EncryptCookies.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Middleware/EnsureTransactionState.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Middleware/ForceJson.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Middleware/InitializePlugins.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/app/Http/Middleware/Language.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Middleware/PortalSession.php	A 核心源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 复核 HTTPS、服务器端会话、能力验证、首次改密与敏感响应头。
+panel/app/Http/Middleware/RedirectIfAuthenticated.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Middleware/RequestLog.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	沿用既有审查 · 第二轮追踪节点入口、权限、采集投影及账务事务 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 候选发布 · 核对首次设置验证写操作日志仅保留元数据，排除请求正文。
+panel/app/Http/Middleware/SecurityResponseHeaders.php	A 核心源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对统一响应头、页面专项 CSP、生产 HSTS 开启条件。
+panel/app/Http/Middleware/Server.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/app/Http/Middleware/Staff.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/app/Http/Middleware/SubscriptionPrivacy.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对订阅响应禁止缓存和来源泄露策略
+panel/app/Http/Middleware/TrimStrings.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Middleware/TrustProxies.php	A 核心源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对配置 CIDR 与反代来源、过滤全信任并排除转发 Host。
+panel/app/Http/Middleware/User.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/app/Http/Middleware/ValidateWebOrigin.php	A 核心源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 复核域名白名单、生产 HTTPS 与代理链生效条件。
+panel/app/Http/Middleware/VerifyCsrfToken.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/app/Http/Requests/Admin/ConfigSave.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对配置表单、类型边界、数字范围与消费方，其他运维兼容配置保留。
+panel/app/Http/Requests/Admin/CouponGenerate.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Requests/Admin/MailSend.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Requests/Admin/NoticeSave.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对公告字段、长度、图片与标签验证
+panel/app/Http/Requests/Admin/OrderAssign.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Requests/Admin/OrderUpdate.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Requests/Admin/PlanSave.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/app/Http/Requests/Admin/ServerSave.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 逐读基础和各协议验证、提示及模型配置写入。动态端口仍保留旧格式。 前序证据 · 沿用既有审查 · 本轮 · 检查协议字段、速率、数据类型与管理路由，全部历史自定义配置形态待复核。
+panel/app/Http/Requests/Admin/UserFetch.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Requests/Admin/UserGenerate.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对批量账号邮箱、密码、数量与套餐输入约束
+panel/app/Http/Requests/Admin/UserSendMail.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对权限入口、目标用户和有界文本字段。
+panel/app/Http/Requests/Admin/UserUpdate.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/app/Http/Requests/Passport/AuthForget.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Requests/Passport/AuthLogin.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对登录标识和二次验证输入约束
+panel/app/Http/Requests/Passport/CommSendEmailVerify.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Requests/Staff/UserUpdate.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Requests/User/GiftCardCheckRequest.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Requests/User/GiftCardRedeemRequest.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Requests/User/OrderSave.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Requests/User/TicketSave.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Requests/User/TicketWithdraw.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Requests/User/UserChangePassword.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对新旧密码及确认规则
+panel/app/Http/Requests/User/UserTransfer.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Requests/User/UserUpdate.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核验证规则、路由和调用者 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Resources/ComissionLogResource.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Resources/CouponResource.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Resources/InviteCodeResource.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Resources/MessageResource.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Resources/NodeResource.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Resources/OrderResource.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Resources/PlanResource.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Resources/TicketResource.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Http/Resources/TrafficLogResource.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Http/Routes/V1/ClientRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
+panel/app/Http/Routes/V1/GuestRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/app/Http/Routes/V1/PassportRoute.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/app/Http/Routes/V1/ServerRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST · 控制器引用解析
+panel/app/Http/Routes/V1/SubscriptionRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对用户认证、隐私头与各操作限流
+panel/app/Http/Routes/V1/UserRoute.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/app/Http/Routes/V2/AdminRoute.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 逐读管理路由分组、权限、日志、限流、会话及管理服务入口。去除重复的节点排序路由。 前序证据 · 本轮人工复核主要账号、节点、订阅、配置或旧主题发布路径。其余分支沿用既有审查，尚待复核。 · 候选发布 · 复核运维摘要权限及读取限速。
+panel/app/Http/Routes/V2/ClientRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
+panel/app/Http/Routes/V2/PassportRoute.php	A 核心源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对版本兼容入口的登录、注册拒绝、退登、邮件兑换和密保卡限速。
+panel/app/Http/Routes/V2/ServerRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
+panel/app/Http/Routes/V2/UserRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
+panel/app/Http/Routes/V2/VasmaXDashboardRoute.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	沿用既有审查 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST · 控制器引用解析 · 候选发布 · 核对首次设置操作的角色、限速和脱敏审计。
+panel/app/Http/Routes/V2/VasmaXDeviceRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对用户与管理员路由、参数约束和限流
+panel/app/Http/Routes/V2/VasmaXFlowPolicyRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
+panel/app/Http/Routes/V2/VasmaXFlowRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST · 控制器引用解析
+panel/app/Http/Routes/V2/VasmaXNodeRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST · 控制器引用解析
+panel/app/Http/Routes/V2/VasmaXOperationsRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对授权、限频与各操作到控制器的绑定。
+panel/app/Jobs/NodeUserSyncJob.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/app/Jobs/OrderHandleJob.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 核对私用版路由、角色、调度和遗留功能消费路径 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/app/Jobs/SendEmailJob.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对该作业所有投递入口、新 Laravel 加密契约、重试与旧消息格式兼容。
+panel/app/Jobs/SendTelegramJob.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Jobs/StatServerJob.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST
+panel/app/Jobs/StatUserJob.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST
+panel/app/Jobs/TrafficFetchJob.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST
+panel/app/Jobs/UserAliveSyncJob.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/app/Models/AdminAuditLog.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Models/CommissionLog.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Models/Coupon.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Models/GiftCardCode.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Models/GiftCardTemplate.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Models/GiftCardUsage.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Models/InviteCode.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Models/MailLog.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Models/Notice.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Models/Order.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Models/Payment.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/app/Models/Plan.php	A 核心源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对模型隐藏字段、策略写入、默认限制和用户分配调用方。
+panel/app/Models/Plugin.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 核对私用版路由、角色、调度和遗留功能消费路径 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Models/Server.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 逐读协议序列化、旧 Trojan、分组、双方凭证及统计属性。核对旧与新节点归属和跨午夜倍率。 前序证据 · 2026-12-04 · 核对旧统计关系、协议归并和签名节点新查询，整个模型的序列化和调用方仍待核。 前序证据 · 本轮部分复核 · 复核历史 Trojan 网络设置的模型读路径。其他协议类型和折叠规则仍待完整复核。
+panel/app/Models/ServerGroup.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Models/ServerLog.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Models/ServerRoute.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Models/ServerStat.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Models/Setting.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Models/Stat.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对统计模型表、转换、可写字段与日报落库。
+panel/app/Models/StatServer.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对历史表、日聚合、协议和原始 ID、数据库关系及排行投影。
+panel/app/Models/StatUser.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Models/SubscribeTemplate.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对按名称缓存、失效与读取范围。 · 2026-12-05 · 空模板复用对应内置文件，保留已有自定义和缓存失效流程。
+panel/app/Models/Ticket.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Models/TicketMessage.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Models/TrafficResetLog.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对模型归属、字节统计、历史来源枚举与格式。
+panel/app/Models/User.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对账号状态、有效期、流量域、凭证隐藏和关系。
+panel/app/Models/VasmaXAccessEvent.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Models/VasmaXDevice.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对凭证隐藏、加密转换和注册信息输出
+panel/app/Models/VasmaXNodeCredential.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/app/Observers/PlanObserver.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/app/Observers/ServerObserver.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Observers/ServerRouteObserver.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Observers/UserObserver.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/app/Protocols/Clash.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 关注模板、代理组、实际导出与混淆选项复用，全部旧传输组合待复核。 · 2026-12-05 · 逐段核对格式限制、设备身份、节点序列化、模板代理组及规则、订阅响应头。目录与实际下载使用同一客户端能力。
+panel/app/Protocols/ClashMeta.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	本轮复核 · 核对模板占位符、规则处理、实际导出资格及节点序列化。全部传输组合待复核。 · 2026-12-05 · 逐段核对设备订阅字段、客户端版本、核心传输映射、模板组和响应头。目录与下载共同拒绝未实现的传输。
+panel/app/Protocols/General.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 逐读各协议通用 URI、IPv6、TLS、客户端版本和调用方。兼容 TCP 传输字段标量和空列表。 前序证据 · 沿用既有审查 · 本轮 · 进一步核对 URI 凭证、传输及 IPv6，完整多协议兼容与值转义仍需复核
+panel/app/Protocols/Loon.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对支持的入站类型、传输字段、混淆选择、分组和导出。
+panel/app/Protocols/QuantumultX.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对各导出协议、IPv6、混淆格式、头部和模板路径。
+panel/app/Protocols/Shadowrocket.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 逐读流量状态头、各协议客户端格式及版本。验证 TCP 参数类型兼容。真实客户端未运行。 前序证据 · 沿用此前审查。当前文件含本地改动，尚未重新完整核对。
+panel/app/Protocols/Shadowsocks.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 逐方法核对 cipher 资格、SIP008 字段与流量数据；客户端运行未验证
+panel/app/Protocols/SingBox.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	沿用既有审查 · 本轮 · 进一步核对网络生成与资格映射，补齐 http/h2 一致性；其余版本适配和协议参数仍需逐项复核，客户端未运行 · 2026-12-05 · 逐段核对节点凭证、模板版本适配、传输与 TLS、订阅返回和组引用。修复标量/空 HTTP 路径和不支持的传输，移除不可达 Mieru 调用。
+panel/app/Protocols/Stash.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 关注模板和无可选混淆主机的兼容，全部旧传输组合待复核。 · 2026-12-05 · 逐段核对设备身份、版本过滤、各节点序列化、YAML 规则和订阅头。Vision flow 覆盖普通 TLS 与 Reality。
+panel/app/Protocols/Surfboard.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对格式、TLS、混淆、规则模板和单次替换。
+panel/app/Protocols/Surge.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对格式、TLS、混淆、规则模板和单次替换。
+panel/app/Providers/AuthServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对管理员密码重置授权
+panel/app/Providers/BroadcastServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Providers/EventServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/app/Providers/HorizonServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Providers/OctaneServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Providers/PluginServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/app/Providers/ProtocolServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Providers/RouteServiceProvider.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 人工审查 · 主智能体源码复核 · 路径与敏感标记 · PHP AST
+panel/app/Providers/SettingServiceProvider.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对配置服务绑定、辅助函数加载和应用生命周期。
+panel/app/Services/Auth/AdminAccess.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/app/Services/Auth/LoginService.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对登录风控锁、账号状态、密保卡消费、改密恢复与邮件码会话代次。
+panel/app/Services/Auth/MailLinkService.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/app/Services/Auth/RegisterService.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/app/Services/Auth/SecurityCardGuard.php	A 核心源码	未跟踪	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对 Redis 锁、数据库直读、管理员卡片登记和状态修改路径。
+panel/app/Services/Auth/WebCredentials.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对密码规则、验证、修改、会话撤销和安全事件
+panel/app/Services/AuthService.php	A 核心源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对认证时锁内重查状态、会话撤销、令牌权限、有效期与兼容调用。
+panel/app/Services/CaptchaService.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对各类验证码、预检例外、外部端点和配置可用性。
+panel/app/Services/CouponService.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Services/GiftCardService.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Services/LegacyAdminAssets.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对旧入口和发布清单、哈希与路径限制；新路由不调用加载器。
+panel/app/Services/MailService.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 复核提醒查询的主键游标、投递异常和认证邮件禁止日志正文。
+panel/app/Services/NodeRegistry.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对签名节点查询及回执状态。
+panel/app/Services/NodeSyncService.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对节点快照、验证、状态和账号配额分流路径。
+panel/app/Services/OrderService.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Services/PaymentGatewayHttp.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Services/PaymentService.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Services/PlanService.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Services/Plugin/AbstractPlugin.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对插件生命周期、可执行服务、命令注册和 Hook 派发。
+panel/app/Services/Plugin/HookManager.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对 Hook 注册、优先级、调用、撤销和异常边界。
+panel/app/Services/Plugin/InterceptResponseException.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Services/Plugin/PluginConfigService.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对配置白名单、敏感字段脱敏保留、类型验证与事务
+panel/app/Services/Plugin/PluginManager.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	本轮人工复核主要账号、节点、订阅、配置或旧主题发布路径。其余分支沿用既有审查，尚待复核。 · 2026-12-05 · 默认插件安装和启用在同一记录事务提交，保留既有手动禁用。· 完整复核包发现、路径和文件验证、启停、升级、迁移、后台生命周期、私有配置及已部署插件信任边界，运行态未执行。
+panel/app/Services/ServerService.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 逐读订阅、用户策略、旧配置和监控路由。核对 signed 与旧共享令牌的节点身份边界及当前统计。 前序证据 · 2026-12-04 · 复核轮询参数、节点配置字段与规则的稳定顺序，同步与订阅的历史兼容分支仍待补证。
+panel/app/Services/SettingService.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Services/StatisticalService.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对 Redis 聚合、日统计存储、旧节点归属和用户查询。
+panel/app/Services/SubscriptionCatalog.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对当前账号与节点回执摘要、设备独立回执、Socks 用户名和格式导出。 前序证据 · 2026-12-04 · 核对设备归属和状态、格式资格、真实节点可用性、凭证派生和下载。
+panel/app/Services/TelegramService.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对 Bot API、Webhook 密钥、错误脱敏及消息体改由 POST 发送。
+panel/app/Services/ThemeService.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 逐读来源目录、配置、静态发布、开关与删除。移除无法访问的上传写入，核对符号链接和实际删除结果。 前序证据 · 本轮人工复核主要账号、节点、订阅、配置或旧主题发布路径。其余分支沿用既有审查，尚待复核。
+panel/app/Services/TicketService.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/app/Services/TrafficResetService.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 复核定时、旧用户访问来源和手动重置锁、月和年边界、事件日志及失败传播。
+panel/app/Services/UpdateService.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Services/UserOnlineService.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对心跳、状态聚合及失效窗口。
+panel/app/Services/UserService.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对账号构造、权限策略继承、兼容流量的鉴权、数据约束、调度和旧统计。订阅倒计时按存储水位。
+panel/app/Services/VasmaX/AccountPolicy.php	A 核心源码	未修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/app/Services/VasmaX/DeviceRegistry.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对账户行锁、幂等键、设备上限、撤销及版本检查
+panel/app/Services/VasmaX/DeviceTelemetry.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对设备归属、节点回执、独立采样和旧来源。一次构建目标节点集合。
+panel/app/Services/VasmaX/FlowJournal.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对事件幂等持久化、归属、字节和确认流程。
+panel/app/Services/VasmaX/FlowPolicy.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对账号锁、跨节点配额预留、速率分片、租约版本、凭证应用及 UTC 边界。
+panel/app/Services/VasmaX/FlowStatistics.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 连接事件不新建设备字节行。兼容旧空行，只有未确认字节时确认量留空。
+panel/app/Services/VasmaX/InitialSetup.php	A 核心源码	未跟踪	本轮新增	FULL_REVIEWED	候选发布 · 复核领取、会话和 IP 绑定、过期、签名回执、设备订阅与完成门槛。
+panel/app/Services/VasmaX/LegacyTrafficLedger.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮追踪节点入口、权限、采集投影及账务事务
+panel/app/Services/VasmaX/NodeDesiredState.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 复核用户、设备和节点版本，快照 UUID 与实际策略账号一致。 前序证据 · 2026-12-04 · 复核节点、用户、设备、额度、配置字段与版本摘要。新版签名快照纳入基础配置。
+panel/app/Services/VasmaX/NodeSignature.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮复核身份、路由和业务数据字段 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Services/VasmaX/SignedNodeRequest.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮追踪节点入口、权限、采集投影及账务事务 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/app/Services/VasmaX/TrafficLedger.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 使用原有入账额度，仅在观测数据有证据时展示方向计量。 · 候选发布 · 复核周期余额、未知计量、耗尽逻辑与原授权控制。
+panel/app/Support/AbstractProtocol.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对导出资格、固定的客户端功能版本及历史传输参数的标量和列表兼容。 前序证据 · 2026-12-04 · 复核导出资格和混淆选项解析的公共逻辑。
+panel/app/Support/PortalDisplay.php	A 核心源码	未跟踪	沿用	FULL_REVIEWED	本轮人工核对字节单位、未知值、UTC 时间和状态映射及各 Blade 调用处。
+panel/app/Support/ProtocolManager.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对本地类发现、标识优先和容器装载。
+panel/app/Support/SafeZip.php	A 核心源码	已删除	本轮删除	NOT_APPLICABLE	2026-12-04 · 原主题上传退役，仓库无其他实际引用。兼容 URL 保留 HTTP 403。
+panel/app/Support/Setting.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对作用域缓存、加密值、数据库版本、异常状态和失效。
+panel/app/Traits/HasPluginConfig.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对插件模型解密、启用状态、对象内缓存和旧缓存失效。保留外部插件继承入口。
+panel/app/Traits/QueryOperators.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对服务生命周期、模型、权限及配置来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/app/Utils/CacheKey.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对缓存键与节点和用户的参数绑定。
+panel/app/Utils/Dict.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对兼容字典常量实际引用。
+panel/app/Utils/Helper.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对订阅 URL、认证标识、时间处理和辅助转换。
+panel/artisan	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对 Artisan 入口、异常和退出状态，未启动应用。
+panel/bootstrap/app.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/bootstrap/cache/.gitignore	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+panel/compose.sample.yaml	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · YAML 语法
+panel/compose.vasmax.sample.yaml	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · YAML 语法
+panel/composer.json	G 第三方依赖与清单	已修改	本轮复核	FULL_REVIEWED	2026-12-04 · 本轮只移除未使用的 db-dumper，Composer 校验和授权公告查询通过。依赖内部实现未全部复核。 前序证据 · 本轮核对清单与锁定版本、公告或包图。第三方内部实现不属于全量人工源审。 · 2026-12-05 · 核对依赖、开发依赖、自动加载与发布安装边界。Composer 离线校验清单和锁文件一致。
+panel/composer.lock	G 第三方依赖与清单	已修改	本轮编辑	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 完整解析 112 个生产和 13 个开发锁定包，核对分发来源、生产清单、PHP 平台与锁文件内容哈希。
+panel/config/app.php	D 配置	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对生产默认、域名、代理信任、密钥和各服务提供器注册。
+panel/config/auth.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/config/broadcasting.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/config/cache.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/config/cloud_storage.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/config/cors.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/config/database.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/config/debugbar.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 核对私用版路由、角色、调度和遗留功能消费路径 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/config/filesystems.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/config/hashing.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/config/hidden_features.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/config/horizon.php	D 配置	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 复核队列来源、重试和消费项、三个资源档位及无档位兼容。
+panel/config/logging.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/config/mail.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/config/octane.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 核对私用版路由、角色、调度和遗留功能消费路径 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/config/queue.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对配置的安全缺省值及消费来源 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/config/sanctum.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/config/services.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/config/session.php	D 配置	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对存储、加密、会话 Cookie 生产缺省、作用域和 CSRF 入口。
+panel/config/theme/.gitignore	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对 API 校验、数据库字段或安全配置引用 · 静态专项，待人工 · 路径与敏感标记
+panel/config/vasmax.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/config/view.php	D 配置	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对配置的安全缺省值及消费来源 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/.gitignore	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+panel/database/migrations/2019_08_19_000000_create_failed_jobs_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2019_12_14_000001_create_personal_access_tokens_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2023_03_19_000000_create_v2_tables.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对完整建表和 down 顺序、统计索引、账号字段、节点历史引用及后续迁移。
+panel/database/migrations/2023_08_14_221234_create_v2_settings_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2023_09_04_190923_add_column_excludes_to_server_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对历史节点排除字段及回滚定义，未执行迁移。
+panel/database/migrations/2023_09_06_195956_add_column_ips_to_server_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对旧节点 IP 栏位与迁移顺序，未执行迁移。
+panel/database/migrations/2023_09_14_013244_add_column_alpn_to_server_hysteria_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2023_09_24_040317_add_column_network_and_network_settings_to_v2_server_trojan.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2023_09_29_044957_add_column_version_and_is_obfs_to_server_hysteria_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2023_11_19_205026_change_column_value_to_v2_settings_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2023_12_12_212239_add_index_to_v2_user_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2024_03_19_103149_modify_icon_column_to_v2_payment_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_01_01_130644_modify_commission_status_in_v2_order_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_01_04_optimize_plan_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_01_05_131425_create_v2_server_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对五协议的 up/down、父节点、旧资源丢失及历史统计归属。已识别 P1 数据边界，未迁移。
+panel/database/migrations/2025_01_10_152139_add_device_limit_column.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_01_12_190315_add_sort_to_v2_notice_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_01_12_200936_modify_commission_status_in_v2_order_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_01_13_000000_convert_order_period_fields.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_01_15_000002_add_stat_performance_indexes.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对历史统计及业务索引与回滚对应关系。
+panel/database/migrations/2025_01_16_142320_add_updated_at_index_to_v2_order_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_01_18_140511_create_plugins_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_06_21_000001_optimize_v2_settings_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_06_21_000002_create_traffic_reset_logs_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_06_21_000003_add_traffic_reset_fields_to_users.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_07_01_081556_add_tags_to_v2_plan_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_07_01_122908_create_gift_card_tables.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对三张历史表与记录依赖，保留原迁移。
+panel/database/migrations/2025_07_13_224539_add_column_rate_time_ranges_to_v2_server_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_07_26_000001_add_type_to_plugins_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2025_07_27_000001_create_v2_subscribe_templates_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对模板迁移顺序、名称约束与旧设置清理。
+panel/database/migrations/2026_03_11_000001_replace_v2_log_with_admin_audit_log.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_03_11_000002_add_stat_user_record_at_index.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_03_15_060035_add_custom_config_and_cert_to_v2_server_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_03_19_000001_create_security_card_table.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000001_add_managed_accounts.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对账号字段、安全事件及回退保护
+panel/database/migrations/2026_12_02_000002_create_vasma_x_node_heartbeat_tables.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000003_create_vasma_x_devices.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对设备主键、账户外键、幂等唯一键和状态索引；未执行迁移
+panel/database/migrations/2026_12_02_000004_create_vasma_x_access_events.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000005_create_vasmax_traffic_ledger.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000006_create_vasmax_node_apply_state.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000007_extend_vasma_x_access_attribution.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000008_add_vasmax_account_policy.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000009_create_vasmax_connection_control.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000010_create_vasmax_flow_policy.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000011_create_vasmax_flow_journal.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000012_add_vasmax_connection_source.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000020_encrypt_system_credentials.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000021_add_administrator_role.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000022_add_node_maintenance.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000023_encrypt_payment_config_and_log_callbacks.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 历史支付适配器复核，生产入口已关闭 · 加密迁移支付记录和历史数据保护，历史已审查不重复计数 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000030_add_plan_policy_and_archive.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000031_encrypt_plugin_configuration.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000032_add_ephemeral_device_peer.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000033_preserve_acknowledged_flow_leases.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/database/migrations/2026_12_02_000034_create_vasmax_legacy_traffic_receipts.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮阅读迁移正向、回退、字段与已有部署边界
+panel/database/migrations/2026_12_04_000001_add_access_policy_defaults.php	C 数据库与迁移	未跟踪	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/database/migrations/2026_12_04_000002_add_account_credential_hash_to_node_receipts.php	C 数据库与迁移	未跟踪	本轮新增	FULL_REVIEWED	2026-12-04 · 本轮 · 新增可空摘要、保留旧回执，核对部分迁移后重入与回滚声明。迁移未执行。
+panel/database/migrations/2026_12_04_000003_add_xray_endpoint_upload_to_flow_statistics.php	C 数据库与迁移	未跟踪	本轮新增	FULL_REVIEWED	2026-12-04 · 本轮 · 新增独立设备与域名目标上行子集，保留原数字和账本。核对两表部分 DDL 后重入。迁移未执行。
+panel/database/migrations/2026_12_05_000001_add_xray_endpoint_download_to_flow_statistics.php	C 数据库与迁移	未跟踪	本轮新增	FULL_REVIEWED	2026-12-05 · 新增独立下行端点子集字段，核对原数据默认值和部分 DDL 后重入。迁移未执行。
+panel/database/migrations/2026_12_05_000002_create_vasmax_initial_setup.php	C 数据库与迁移	未跟踪	本轮新增	FULL_REVIEWED	候选发布 · 复核独立单行状态、字段类型和空值，以及新增迁移的发布门槛。
+panel/database/seeders/DatabaseSeeder.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对生产种子定义，未执行。
+panel/database/seeders/OriginV2bMigrationsTableSeeder.php	C 数据库与迁移	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对历史迁移名称、批次与固定 ID，此入口不适合已有迁移记录的数据库。
+panel/Dockerfile	E 部署与工作流	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对静态资源入口、两个运行目标、非 root 启动及三份固定双架构 OCI 索引；镜像内包待核对。
+panel/docs/en/development/device-limit.md	I 文档	已修改	沿用	FULL_REVIEWED	2026-12-04 · 通读历史文档的伪设备识别、Redis 计量与迁移范围，其声明已标识为上游历史方案。
+panel/docs/en/development/performance.md	I 文档	已修改	沿用	FULL_REVIEWED	2026-12-04 · 阅读原始测量条件和结论，核对顶部声明排除作为本版的运行性能证据。
+panel/docs/en/development/plugin-development-guide.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 顺序复核 693 行示例、路由、钩子、命令与调度，保留上游历史文档说明；删除示例中的敏感配置回传和日志整包输出。
+panel/docs/en/installation/1panel.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 逐读历史步骤、容器监听、数据库权限和反代，明确旧示例与当前私网部署不同。 前序证据 · 沿用既有审查 · 本轮 · 核对历史命令及部署入口，标注面板版本和新源码路径边界。
+panel/docs/en/installation/aapanel-docker.md	I 文档	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · 说明与当前源码交叉核对 · 路径与敏感标记 · Markdown 相对链接
+panel/docs/en/installation/aapanel.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 逐读历史安装、反代、计划任务和更新。标明旧命令包含证书校验绕过及破坏性操作。 前序证据 · 沿用既有审查 · 本轮 · 核对历史命令和目录风险，标注现有安装说明的入口。
+panel/docs/en/installation/docker-compose.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 通读上游历史部署指令，保留单一历史说明并链接当前部署。 · 2026-12-05 · 安装命令样例使用无邮箱管理员。
+panel/docs/en/migration/config.md	I 文档	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 逐项阅读历史步骤与数据风险。明确适用于前代面板及隔离迁移，核对当前备份文档引用。
+panel/docs/en/migration/v2board-1.7.3.md	I 文档	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 逐项阅读历史步骤与数据风险。明确适用于前代面板及隔离迁移，核对当前备份文档引用。
+panel/docs/en/migration/v2board-1.7.4.md	I 文档	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 逐项阅读历史步骤与数据风险。明确适用于前代面板及隔离迁移，核对当前备份文档引用。
+panel/docs/en/migration/v2board-dev.md	I 文档	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 逐项阅读历史步骤与数据风险。明确适用于前代面板及隔离迁移，核对当前备份文档引用。
+panel/docs/images/admin.png	I 文档	未修改	沿用	GENERATED_REVIEWED	2026-12-05 工程收尾 · 查阅图片画面及双语历史文档引用，核对全部 PNG 块的 CRC、内容范围和尺寸 3840×1987。
+panel/docs/images/back-end-login.png	I 文档	未修改	沿用	GENERATED_REVIEWED	2026-12-05 工程收尾 · 查阅图片画面及双语历史文档引用，核对全部 PNG 块的 CRC、内容范围和尺寸 566×770。
+panel/docs/images/cn_admin.png	I 文档	未修改	沿用	GENERATED_REVIEWED	2026-12-05 工程收尾 · 查阅图片画面及双语历史文档引用，核对全部 PNG 块的 CRC、内容范围和尺寸 2470×1211。
+panel/docs/images/cn_user.png	I 文档	未修改	沿用	GENERATED_REVIEWED	2026-12-05 工程收尾 · 查阅图片画面及双语历史文档引用，核对全部 PNG 块的 CRC、内容范围和尺寸 2149×959。
+panel/docs/images/front-desk-login.png	I 文档	未修改	沿用	GENERATED_REVIEWED	2026-12-05 工程收尾 · 查阅图片画面及双语历史文档引用，核对全部 PNG 块的 CRC、内容范围和尺寸 467×517。
+panel/docs/images/one-click-node-addition.png	I 文档	未修改	沿用	GENERATED_REVIEWED	2026-12-05 工程收尾 · 查阅图片画面及双语历史文档引用，核对全部 PNG 块的 CRC、内容范围和尺寸 580×1075。
+panel/docs/images/user.png	I 文档	未修改	沿用	GENERATED_REVIEWED	2026-12-05 工程收尾 · 查阅图片画面及双语历史文档引用，核对全部 PNG 块的 CRC、内容范围和尺寸 3840×1938。
+panel/docs/images/verification-code-security-card.png	I 文档	已删除	本轮编辑	NOT_APPLICABLE	2026-12-05 工程收尾 · 完整看图确认可读密保卡格值，移除工作区文件及两个文档引用。旧 Git 历史保留。
+panel/docs/vasmax-flow-journal.md	I 文档	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对签名流水、事件状态、统计范围、去重和 Xray 内部 pipe 口径。
+panel/docs/vasmax/architecture.md	I 文档	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对导入来源和当时的数据流，保留历史记录身份。
+panel/docs/vasmax/billing.md	I 文档	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对纯自用现行策略、旧网关拒绝和归档入口。
+panel/docs/vasmax/delivery.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 本轮核对对应的源码入口、兼容范围和静态验收表述。 · 2026-12-05 · 同步双方向端点计量说明。 · 候选发布 · 复核首次设置、签名订阅与宿主机运维范围。
+panel/docs/vasmax/deployment.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 复核节点升级次序及版本不匹配时签名配置的行为。 · 2026-12-05 · 说明首次管理员用户名及历史环境变量兼容。
+panel/docs/vasmax/subscription-center.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 上行整改轮 · 核对目标上行计量、账号回执或其本文件涉及的审查与运维边界，更新当前工作树对应说明。 前序证据 · 2026-12-04 · 核对凭证轮换关联及各实际入口说明。 · 2026-12-05 · 说明管理员清空模板时的内置默认行为。
+panel/frontend/admin/admin.css	B 前端源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 逐组核对基础组件、响应式、交互焦点、弹窗、输入和触控目标。PostCSS 解析通过，实际浏览器布局待验。
+panel/frontend/admin/AdminRoles.tsx	B 前端源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对权限来源、受限角色、提交及反馈交互。
+panel/frontend/admin/components/ui/button.tsx	B 前端源码	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 复核按钮语义、样式变体和禁用状态。
+panel/frontend/admin/InitialSetup.tsx	B 前端源码	未跟踪	本轮新增	FULL_REVIEWED	候选发布 · 复核设置状态、失败反馈、代码仅存在组件内存、建号入口及订阅复核。
+panel/frontend/admin/main.tsx	B 前端源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 顺序复核原 3834 行并补读截断段，追踪 admin 会话、建号改密、设备、节点、日志和流量请求。复核新增分页、ACL 和过期处理。 · 候选发布 · 复核两个新增页面、原有建号表单及周期计量状态。
+panel/frontend/admin/NodeDetails.tsx	B 前端源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 节点核心适配器合计及未确认上界与实际 API 对齐。
+panel/frontend/admin/NoticesPage.tsx	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对前端表单、管理权限、实际数据和反馈 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · 无输出类型检查
+panel/frontend/admin/PlansPage.tsx	B 前端源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对管理真实 API、表单允许列表、保存和归档条件、读请求及错误状态。
+panel/frontend/admin/settings-pages.css	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对设置表单、密钥输入、模板文本域与窄屏样式；未作浏览器验证
+panel/frontend/admin/settings/controls.tsx	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · 无输出类型检查
+panel/frontend/admin/settings/plugins.tsx	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · 无输出类型检查
+panel/frontend/admin/settings/system-fields.ts	B 前端源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 逐字段对照配置 fetch/save、凭据掩码及站点和订阅路由类型。
+panel/frontend/admin/settings/system.tsx	B 前端源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 复核分类、变更筛选、序列化、敏感配置、异步反馈及后台路径重载提示。
+panel/frontend/admin/SettingsPages.tsx	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 核对私用版路由、角色、调度和遗留功能消费路径 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · 无输出类型检查
+panel/frontend/admin/VpsMaintenance.tsx	B 前端源码	未跟踪	本轮新增	FULL_REVIEWED	候选发布 · 复核运维摘要、队列状态、时间戳、真实 CLI 命令与错误反馈。
+panel/frontend/portal/alpine.d.ts	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对 Alpine CSP 包的最小类型声明及两个实际调用。
+panel/frontend/portal/LUCIDE-LICENSE.txt	J 许可证	未跟踪	沿用	THIRD_PARTY_REVIEWED	保留上游 ISC/MIT 授权文本和 LICENSES.md 来源索引。
+panel/frontend/portal/main.ts	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对实际表单、CSRF、会话失效、设备状态、二维码及复制反馈。
+panel/frontend/portal/portal.css	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对表单、窄屏布局、明暗模式、对话框和可见反馈的静态样式。
+panel/frontend/shared/tokens.css	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对两端共同令牌及主题引用。
+panel/frontend/user/App.vue	B 前端源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/frontend/user/main.ts	B 前端源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/frontend/user/user.css	B 前端源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/init.sh	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · Bash 语法
+panel/LICENSE	J 许可证	未修改	沿用	THIRD_PARTY_REVIEWED	沿用既有审查 · 核对与上游许可声明及基线摘要，覆盖许可文本 · 静态专项，待人工 · 路径与敏感标记 · 内容摘要与原 Xboard-Plus 基线相同
+panel/package-lock.json	G 第三方依赖与清单	已修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 完整解析 199 个依赖记录，193 个独立完整性摘要，6 个属于带摘要的可选 WASI 包内嵌依赖；核对 16 个直接依赖和引擎。
+panel/package.json	G 第三方依赖与清单	已修改	本轮复核	FULL_REVIEWED	2026-12-04 · 核对构建入口及依赖锁，追踪 React、Alpine、二维码及资产发布，包内源码未逐行检查。 前序证据 · 本轮核对清单与锁定版本、公告或包图。第三方内部实现不属于全量人工源审。 · 2026-12-05 · 逐项核对 16 个直接依赖、Node 范围、唯一构建入口、锁版本和完整性字段、生产与开发用途。
+panel/phpstan.neon	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对 Laravel 静态分析输入和排除项，未运行 PHPStan。
+panel/plugins/.gitignore	M 仓库元数据与其他	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对内置 Telegram 与外部插件部署边界，确认通配符例外。
+panel/plugins/AlipayF2f/config.json	M 仓库元数据与其他	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/plugins/AlipayF2f/library/AlipayF2F.php	A 核心源码	已删除	发布轮删除	NOT_APPLICABLE	最后调用方和插件清单已移除。全仓无存活引用，保留原迁移和历史数据。
+panel/plugins/AlipayF2f/Plugin.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/plugins/Btcpay/config.json	M 仓库元数据与其他	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/plugins/Btcpay/Plugin.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/plugins/Coinbase/config.json	M 仓库元数据与其他	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/plugins/Coinbase/Plugin.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/plugins/CoinPayments/config.json	M 仓库元数据与其他	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/plugins/CoinPayments/Plugin.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/plugins/Epay/config.json	M 仓库元数据与其他	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/plugins/Epay/Plugin.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/plugins/Mgate/config.json	M 仓库元数据与其他	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/plugins/Mgate/Plugin.php	A 核心源码	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/plugins/Telegram/config.json	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 核对私用版路由、角色、调度和遗留功能消费路径 · 静态专项，待人工 · 路径与敏感标记 · JSON 语法
+panel/plugins/Telegram/Plugin.php	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对 Webhook、绑定集合、聊天锁和数据库行锁、查阅订阅权限及日志边界。
+panel/plugins/Telegram/README.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对插件实际指令、绑定条件、历史重复和订阅隐私说明。
+panel/public/assets/vasmax-legacy.css	K 历史兼容资源	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对旧主题样式、焦点和当前路由引用。
+panel/public/assets/vasmax-legacy.js	K 历史兼容资源	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · JavaScript 语法
+panel/public/index.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对 Laravel 引导、维护模式和请求生命周期。
+panel/public/robots.txt	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对爬虫指令，爬虫配置与认证无关。
+panel/public/theme/.gitignore	K 历史兼容资源	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对主题发布资源目录的忽略规则。
+panel/public/web.config	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对历史 IIS 路由重写与静态文件匹配规则。
+panel/README.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 逐张查看历史图像并移除公开密保卡图，标明其他截图的上游用途。
+panel/resources/js/app.js	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对旧 Laravel Mix 入口并确认当前 Vite 不引用。
+panel/resources/js/bootstrap.js	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对历史 Axios 和 Lodash 引用及当前打包边界。
+panel/resources/lang/en-US.json	M 仓库元数据与其他	已修改	沿用	FULL_REVIEWED	2026-12-05 工程收尾 · 完整解析 146 条翻译，检查重复键、占位符、HTML 和加载位置；旧商业词条没有恢复接口。
+panel/resources/lang/zh-CN.json	M 仓库元数据与其他	已修改	沿用	FULL_REVIEWED	2026-12-05 工程收尾 · 完整解析 146 条翻译，检查重复键、占位符、HTML 和加载位置；旧商业词条没有恢复接口。
+panel/resources/lang/zh-TW.json	M 仓库元数据与其他	已修改	沿用	FULL_REVIEWED	2026-12-05 工程收尾 · 完整解析 146 条翻译，检查重复键、占位符、HTML 和加载位置；旧商业词条没有恢复接口。
+panel/resources/rules/.gitignore	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+panel/resources/rules/app.clash.yaml	D 配置	已修改	沿用	FULL_REVIEWED	本轮复核 · 核对旧 App 入口、3 个代理组、513 条规则目标与 IP 网段格式、回环控制和 LAN 缺省。外部目的地与客户端行为待确认。
+panel/resources/rules/default.clash.yaml	D 配置	已修改	沿用	FULL_REVIEWED	本轮复核 · 核对三个导出器、3 个代理组、187 条规则目标与 DNS 配置、IP 网段格式、模板占位符和回环控制。真实客户端待确认。
+panel/resources/rules/default.sing-box.json	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	2026-12-05 工程收尾 · 读取完整 JSON，检查 DNS、TUN/SOCKS、出站和规则集标签引用；对照 SingBox.php 的内置模板转换与锁定 sing-box schema。
+panel/resources/rules/default.surfboard.conf	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	2026-12-05 工程收尾 · 按段读取，解析 520 条规则及 CIDR、占位符、策略引用及末尾规则；edgekey.net 旧重复规则先匹配 DIRECT，保留现有次序与模板客户端兼容。
+panel/resources/rules/default.surge.conf	M 仓库元数据与其他	已修改	沿用	FULL_REVIEWED	2026-12-05 工程收尾 · 按段读取，解析 506 条规则及 CIDR、占位符、策略引用、URL rewrite 和末尾规则；保留同历史客户端的模板行为。
+panel/resources/sass/app.scss	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对未进入当前 Vite 入口的历史样式占位。
+panel/resources/views/admin.blade.php	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
+panel/resources/views/client/subscribe.blade.php	B 前端源码	已删除	本轮编辑	NOT_APPLICABLE	2026-12-04 · 删除无渲染调用方的旧订阅展示模板，保留同名订阅路由及全部当前界面。
+panel/resources/views/components/portal/feedback.blade.php	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 复核成功、失败及表单消息输出。
+panel/resources/views/components/portal/icon.blade.php	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对静态图标调用及外部授权来源。
+panel/resources/views/components/portal/link-actions.blade.php	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对 CSRF、隐藏请求字段、复制与二维码反馈的 form 契约。
+panel/resources/views/components/portal/pagination.blade.php	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对分页路由、边界与无结果分支。
+panel/resources/views/components/portal/password.blade.php	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对可访问的显隐、自动填充和密码输入约束。
+panel/resources/views/errors/500.blade.php	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 核对私用版路由、角色、调度和遗留功能消费路径 · 静态专项，待人工 · 路径与敏感标记 · PHP AST
+panel/resources/views/mail/classic/mailLogin.blade.php	B 前端源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对验证链接与站点地址输出、模板变量、引用地址及邮件兼容布局。
+panel/resources/views/mail/classic/notify.blade.php	B 前端源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对通知正文先转义再保留换行、模板变量与通用邮件配置。
+panel/resources/views/mail/classic/remindExpire.blade.php	B 前端源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对 MailService 即将到期提醒参数、站点链接及模板转义。
+panel/resources/views/mail/classic/remindTraffic.blade.php	B 前端源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对 80% 流量提醒、模板参数与链接转义。
+panel/resources/views/mail/classic/verify.blade.php	B 前端源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对恢复验证码调用方、短期码展示、模板参数及 HTML 转义。
+panel/resources/views/mail/default/mailLogin.blade.php	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对模板声明、渲染字段和链接；通知内容转义，旧订阅链接导航到个人中心。
+panel/resources/views/mail/default/notify.blade.php	B 前端源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对默认通知模板长度、内容转义、URL 来源和 SMTP 调用方。
+panel/resources/views/mail/default/remindExpire.blade.php	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对模板声明、渲染字段和链接；通知内容转义，旧订阅链接导航到个人中心。
+panel/resources/views/mail/default/remindTraffic.blade.php	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对模板声明、渲染字段和链接；通知内容转义，旧订阅链接导航到个人中心。
+panel/resources/views/mail/default/verify.blade.php	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对模板声明、渲染字段和链接；通知内容转义，旧订阅链接导航到个人中心。
+panel/resources/views/portal/dashboard.blade.php	B 前端源码	未跟踪	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 分期已入账与数据平面实际可用额度说明。 · 候选发布 · 复核未知及未确认额度的输出与会话渲染。
+panel/resources/views/portal/devices.blade.php	B 前端源码	未跟踪	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 未知与纯未确认周期分别显示。
+panel/resources/views/portal/layout.blade.php	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工阅读，静态追踪路由、表单、会话、设备状态及凭证获取，或核对兼容主题入口。未启动浏览器。
+panel/resources/views/portal/login.blade.php	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工阅读，静态追踪路由、表单、会话、设备状态及凭证获取，或核对兼容主题入口。未启动浏览器。
+panel/resources/views/portal/notices.blade.php	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对公告可见性、转义、时间与安全图片来源。
+panel/resources/views/portal/rate-limit.blade.php	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对独立限流响应、等待时间以及返回入口。
+panel/resources/views/portal/security.blade.php	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 核对首次改密、服务器验证、历史查询及会话反馈。
+panel/resources/views/portal/subscriptions.blade.php	B 前端源码	未跟踪	本轮编辑	FULL_REVIEWED	2026-12-04 · 核对订阅令牌轮换说明、刷新、复制和设备链接反馈。
+panel/resources/views/vasmax.blade.php	B 前端源码	已修改	沿用	FULL_REVIEWED	2026-12-04 · 核对 /admin/、Vite entry、CSP nonce、路径 JSON 转义及无 JS 提示。
+panel/routes/channels.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对路径、权限或前端编译边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
+panel/routes/console.php	A 核心源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 第二轮核对路径、权限或前端编译边界 · 静态专项，待人工 · 路径与敏感标记 · PHP AST · 控制器引用解析
+panel/routes/web.php	A 核心源码	已修改	沿用	FULL_REVIEWED	人工核对相应的账号、策略、鉴权、设备、签名注册或商业退役执行路径。语法通过，未执行 Laravel。
+panel/storage/backup/.gitignore	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+panel/storage/debugbar/.gitignore	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+panel/storage/framework/cache/.gitignore	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+panel/storage/framework/sessions/.gitignore	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+panel/storage/framework/views/.gitignore	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+panel/storage/logs/.gitignore	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+panel/storage/theme/.gitignore	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+panel/storage/tmp/.gitignore	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+panel/storage/views/.gitignore	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+panel/theme/.gitignore	K 历史兼容资源	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对历史主题跟踪范围与忽略规则。
+panel/theme/v2board/assets/components.async.js	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	退役主题应用资产，其引用由兼容模板移除。
+panel/theme/v2board/assets/components.chunk.css	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	退役主题应用资产，其引用由兼容模板移除。
+panel/theme/v2board/assets/env.example.js	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	退役主题应用资产，其引用由兼容模板移除。
+panel/theme/v2board/assets/i18n/en-US.js	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	退役主题应用资产，其引用由兼容模板移除。
+panel/theme/v2board/assets/i18n/fa-IR.js	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	退役主题应用资产，其引用由兼容模板移除。
+panel/theme/v2board/assets/i18n/ja-JP.js	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	退役主题应用资产，其引用由兼容模板移除。
+panel/theme/v2board/assets/i18n/ko-KR.js	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	退役主题应用资产，其引用由兼容模板移除。
+panel/theme/v2board/assets/i18n/vi-VN.js	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	退役主题应用资产，其引用由兼容模板移除。
+panel/theme/v2board/assets/i18n/zh-CN.js	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	退役主题应用资产，其引用由兼容模板移除。
+panel/theme/v2board/assets/i18n/zh-TW.js	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	退役主题应用资产，其引用由兼容模板移除。
+panel/theme/v2board/assets/images/icon/Clash For Android.png	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 校验全部 PNG 块边界和 CRC，尺寸 100×100，核对历史主题发布目录。上游图标分发权独立于本项目。
+panel/theme/v2board/assets/images/icon/Clash For Windows.png	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 校验全部 PNG 块边界和 CRC，尺寸 100×100，核对历史主题发布目录。上游图标分发权独立于本项目。
+panel/theme/v2board/assets/images/icon/Clash Meta For Android.png	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 校验全部 PNG 块边界和 CRC，尺寸 80×80，核对历史主题发布目录。上游图标分发权独立于本项目。
+panel/theme/v2board/assets/images/icon/Clash Verge.png	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 校验全部 PNG 块边界和 CRC，尺寸 128×128，核对历史主题发布目录。上游图标分发权独立于本项目。
+panel/theme/v2board/assets/images/icon/Clashx Meta.png	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 校验全部 PNG 块边界和 CRC，尺寸 80×80，核对历史主题发布目录。上游图标分发权独立于本项目。
+panel/theme/v2board/assets/images/icon/ClashX.png	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 校验全部 PNG 块边界和 CRC，尺寸 100×100，核对历史主题发布目录。上游图标分发权独立于本项目。
+panel/theme/v2board/assets/images/icon/Hysteria2.svg	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 遍历 XML 元素与资源引用，核对历史主题发布范围，未发现脚本、外部资源或可执行事件属性。
+panel/theme/v2board/assets/images/icon/NekoBox.png	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 校验全部 PNG 块边界和 CRC，尺寸 92×92，核对历史主题发布目录。上游图标分发权独立于本项目。
+panel/theme/v2board/assets/images/icon/QuantumultX.png	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 校验全部 PNG 块边界和 CRC，尺寸 100×100，核对历史主题发布目录。上游图标分发权独立于本项目。
+panel/theme/v2board/assets/images/icon/Shadowrocket.png	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 校验全部 PNG 块边界和 CRC，尺寸 100×100，核对历史主题发布目录。上游图标分发权独立于本项目。
+panel/theme/v2board/assets/images/icon/Stash.png	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 校验全部 PNG 块边界和 CRC，尺寸 100×100，核对历史主题发布目录。上游图标分发权独立于本项目。
+panel/theme/v2board/assets/images/icon/Surfboard.png	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 校验全部 PNG 块边界和 CRC，尺寸 100×100，核对历史主题发布目录。上游图标分发权独立于本项目。
+panel/theme/v2board/assets/images/icon/Surge.png	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 校验全部 PNG 块边界和 CRC，尺寸 100×100，核对历史主题发布目录。上游图标分发权独立于本项目。
+panel/theme/v2board/assets/images/icon/Vless.png	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 校验全部 PNG 块边界和 CRC，尺寸 200×200，核对历史主题发布目录。上游图标分发权独立于本项目。
+panel/theme/v2board/assets/static/fa-brands-400.14c590d1.eot	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 核对 EOT 文件头、封装字节长度和内部 SFNT 表。与同名 TTF 的字形、映射和名称表一致；Font Awesome 仅 head 表不同。
+panel/theme/v2board/assets/static/fa-brands-400.3e1b2a65.woff2	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-04 · 嵌入字体族和版本相符，关联 Font Awesome 5.10.2 上游授权。SVG 检查 XML 和主动内容。未做发行件逐字节比对。 核对资源文件、静态引用及 SHA256 975714c6cb70ba105bfa87d2415df2fddde4a46c1d3ab9d0cf45465e56cba97d。原始分发件来源或完整授权仍待核对。
+panel/theme/v2board/assets/static/fa-brands-400.5e8aa9ea.ttf	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-04 · 嵌入字体族和版本相符，关联 Font Awesome 5.10.2 上游授权。SVG 检查 XML 和主动内容。未做发行件逐字节比对。 核对资源文件、静态引用及 SHA256 7fc88295dbb8337fcf84c0d4fec815e08f68a22f19346b93a0455ce44796b307。原始分发件来源或完整授权仍待核对。
+panel/theme/v2board/assets/static/fa-brands-400.91fd86e5.svg	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-04 · 嵌入字体族和版本相符，关联 Font Awesome 5.10.2 上游授权。SVG 检查 XML 和主动内容。未做发行件逐字节比对。 沿用既有审查 · 本轮 · 已检查 SVG 结构、内嵌脚本检查和外部引用；历史来源版本及单件授权尚不完整。
+panel/theme/v2board/assets/static/fa-brands-400.df02c782.woff	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-04 · 嵌入字体族和版本相符，关联 Font Awesome 5.10.2 上游授权。SVG 检查 XML 和主动内容。未做发行件逐字节比对。 核对资源文件、静态引用及 SHA256 4ad88e6a32db51a41cff1741970ca95b3e433fbfb8be269c72f881a42f2b88c6。原始分发件来源或完整授权仍待核对。
+panel/theme/v2board/assets/static/fa-regular-400.285a9d2a.ttf	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-04 · 嵌入字体族和版本相符，关联 Font Awesome 5.10.2 上游授权。SVG 检查 XML 和主动内容。未做发行件逐字节比对。 核对资源文件、静态引用及 SHA256 06d6366971f9115743335d4f6eff39d94243bf071d44aa996c45ae58388be376。原始分发件来源或完整授权仍待核对。
+panel/theme/v2board/assets/static/fa-regular-400.5623624d.woff	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-04 · 嵌入字体族和版本相符，关联 Font Awesome 5.10.2 上游授权。SVG 检查 XML 和主动内容。未做发行件逐字节比对。 核对资源文件、静态引用及 SHA256 a678c242b35b014c6eb26a824a5a1602c030d86d871f96f593f318ac3848d52c。原始分发件来源或完整授权仍待核对。
+panel/theme/v2board/assets/static/fa-regular-400.6b5ed912.svg	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-04 · 嵌入字体族和版本相符，关联 Font Awesome 5.10.2 上游授权。SVG 检查 XML 和主动内容。未做发行件逐字节比对。 沿用既有审查 · 本轮 · 已检查 SVG 结构、内嵌脚本检查和外部引用；历史来源版本及单件授权尚不完整。
+panel/theme/v2board/assets/static/fa-regular-400.aa66d0e0.eot	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 核对 EOT 文件头、封装字节长度和内部 SFNT 表。与同名 TTF 的字形、映射和名称表一致；Font Awesome 仅 head 表不同。
+panel/theme/v2board/assets/static/fa-regular-400.ac21cac3.woff2	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-04 · 嵌入字体族和版本相符，关联 Font Awesome 5.10.2 上游授权。SVG 检查 XML 和主动内容。未做发行件逐字节比对。 核对资源文件、静态引用及 SHA256 4c061a302d3aad80e5d04a7608f20a26cb6ca995f3e36bfb65500e17552debeb。原始分发件来源或完整授权仍待核对。
+panel/theme/v2board/assets/static/fa-solid-900.3ded831d.woff	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-04 · 嵌入字体族和版本相符，关联 Font Awesome 5.10.2 上游授权。SVG 检查 XML 和主动内容。未做发行件逐字节比对。 核对资源文件、静态引用及 SHA256 00bca6a9271b5e1cbb3965a74f48c1ce0b72bcbf08790aa2cab95f8dc5362153。原始分发件来源或完整授权仍待核对。
+panel/theme/v2board/assets/static/fa-solid-900.42e1fbd2.eot	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 核对 EOT 文件头、封装字节长度和内部 SFNT 表。与同名 TTF 的字形、映射和名称表一致；Font Awesome 仅 head 表不同。
+panel/theme/v2board/assets/static/fa-solid-900.649208f1.svg	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-04 · 嵌入字体族和版本相符，关联 Font Awesome 5.10.2 上游授权。SVG 检查 XML 和主动内容。未做发行件逐字节比对。 沿用既有审查 · 本轮 · 已检查 SVG 结构、内嵌脚本检查和外部引用；历史来源版本及单件授权尚不完整。
+panel/theme/v2board/assets/static/fa-solid-900.896e20e2.ttf	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-04 · 嵌入字体族和版本相符，关联 Font Awesome 5.10.2 上游授权。SVG 检查 XML 和主动内容。未做发行件逐字节比对。 核对资源文件、静态引用及 SHA256 b6db775363c9cd745cb789d67c3bb3e472f55eee7ab46df6f4798e6c9cbf49f4。原始分发件来源或完整授权仍待核对。
+panel/theme/v2board/assets/static/fa-solid-900.d6d8d5da.woff2	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-04 · 嵌入字体族和版本相符，关联 Font Awesome 5.10.2 上游授权。SVG 检查 XML 和主动内容。未做发行件逐字节比对。 核对资源文件、静态引用及 SHA256 80fe90cb559538158bc235f4e539d9bcae203e19fab7c6970aad37b0154348ff。原始分发件来源或完整授权仍待核对。
+panel/theme/v2board/assets/static/Simple-Line-Icons.0cb0b9c5.woff2	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 核对字体文件格式、字体族和版本字段，校验历史主题发布路径。Simple Line Icons 的具体上游分发件未证实。
+panel/theme/v2board/assets/static/Simple-Line-Icons.78f07e2c.woff	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 核对字体文件格式、字体族和版本字段，校验历史主题发布路径。Simple Line Icons 的具体上游分发件未证实。
+panel/theme/v2board/assets/static/Simple-Line-Icons.d2285965.ttf	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 核对字体文件格式、字体族和版本字段，校验历史主题发布路径。Simple Line Icons 的具体上游分发件未证实。
+panel/theme/v2board/assets/static/Simple-Line-Icons.ed67e5a3.svg	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 遍历 XML 元素与资源引用，核对历史主题发布范围，未发现脚本、外部资源或可执行事件属性。
+panel/theme/v2board/assets/static/Simple-Line-Icons.f33df365.eot	G 第三方依赖与清单	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 核对 EOT 文件头、封装字节长度和内部 SFNT 表。与同名 TTF 的字形、映射和名称表一致；Font Awesome 仅 head 表不同。
+panel/theme/v2board/assets/theme/black.css	K 历史兼容资源	未修改	沿用	GENERATED_REVIEWED	2026-12-05 工程收尾 · 用 PostCSS 解析全部样式、媒体规则和声明，检查 URL、外部导入与旧表达式。当前模板无直接调用，历史分发路径保留。
+panel/theme/v2board/assets/theme/darkblue.css	K 历史兼容资源	未修改	沿用	GENERATED_REVIEWED	2026-12-05 工程收尾 · 用 PostCSS 解析全部样式、媒体规则和声明，检查 URL、外部导入与旧表达式。当前模板无直接调用，历史分发路径保留。
+panel/theme/v2board/assets/theme/default.css	K 历史兼容资源	未修改	沿用	GENERATED_REVIEWED	2026-12-05 工程收尾 · 用 PostCSS 解析全部样式、媒体规则和声明，检查 URL、外部导入与旧表达式。当前模板无直接调用，历史分发路径保留。
+panel/theme/v2board/assets/theme/green.css	K 历史兼容资源	未修改	沿用	GENERATED_REVIEWED	2026-12-05 工程收尾 · 用 PostCSS 解析全部样式、媒体规则和声明，检查 URL、外部导入与旧表达式。当前模板无直接调用，历史分发路径保留。
+panel/theme/v2board/assets/umi.css	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	退役主题应用资产，其引用由兼容模板移除。
+panel/theme/v2board/assets/umi.js	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	退役主题应用资产，其引用由兼容模板移除。
+panel/theme/v2board/assets/vendors.async.js	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	退役主题应用资产，其引用由兼容模板移除。
+panel/theme/v2board/config.json	K 历史兼容资源	未修改	沿用	FULL_REVIEWED	2026-12-05 工程收尾 · 完整解析主题字段、默认项、预览 URL 和配置读取调用；兼容 Blade 模板保留用户中心跳转。
+panel/theme/v2board/dashboard.blade.php	K 历史兼容资源	已修改	沿用	FULL_REVIEWED	本轮人工阅读，静态追踪路由、表单、会话、设备状态及凭证获取，或核对兼容主题入口。未启动浏览器。
+panel/theme/Xboard/assets/images/background.svg	K 历史兼容资源	未修改	沿用	THIRD_PARTY_REVIEWED	2026-12-05 工程收尾 · 遍历 XML 元素与资源引用，核对历史主题发布范围，未发现脚本、外部资源或可执行事件属性。
+panel/theme/Xboard/assets/umi.js	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/theme/Xboard/assets/umi.js.br	H 生成和分发资源	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/theme/Xboard/assets/umi.js.gz	H 生成和分发资源	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/theme/Xboard/config.json	K 历史兼容资源	未修改	沿用	FULL_REVIEWED	2026-12-05 工程收尾 · 完整解析主题字段、默认项和配置读取调用；现有兼容 Blade 模板指向用户中心。
+panel/theme/Xboard/dashboard.blade.php	K 历史兼容资源	已修改	沿用	FULL_REVIEWED	本轮人工阅读，静态追踪路由、表单、会话、设备状态及凭证获取，或核对兼容主题入口。未启动浏览器。
+panel/theme/Xboard/env.example.js	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/theme/Xboard/env.js	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/theme/Xboard/index.html	K 历史兼容资源	已删除	沿用	NOT_APPLICABLE	工作区已删除，不计入现存覆盖。
+panel/tsconfig.json	D 配置	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对两端编译输入、严格 TS 和无输出配置。
+panel/update.sh	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · Bash 语法
+panel/vite.config.ts	D 配置	已修改	沿用	FULL_REVIEWED	本轮人工复核 · 核对构建清单、两个实际入口、静态路径及 Docker 消费。
+pkg/downloader/.gitkeep	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对占位或者排除规则、受版本管理内容及目录用途。
+pkg/downloader/downloader.go	A 核心源码	已修改	本轮编辑	FULL_REVIEWED	沿用既有审查 · 人工审查 · Go 与核心链路 · 路径与敏感标记 · Go 格式与语法 · 2026-12-05 · 在临时归档发布前校验发行元数据摘要。核对旧摘要 URL 调用兼容。
+README.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	本轮核对对应的源码入口、兼容范围和静态验收表述。 · 2026-12-05 · 明确按方向显示已确认端点写入和管道口径。 · 候选发布 · 复核一键入口、模式、站点、归档及文档链接。 · 发布轮核对部署打包边界和文档引用。
+scripts/build-flow-core.sh	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · Bash 语法
+scripts/flow-core-provenance.sh	E 部署与工作流	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Web 与运维链路 · 路径与敏感标记 · Bash 语法
+VERSION	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对产品版本来源及手动工作流和部署的语义版本格式。

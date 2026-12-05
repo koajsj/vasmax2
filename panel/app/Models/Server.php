@@ -5,7 +5,6 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Cache;
 use App\Utils\CacheKey;
 use App\Utils\Helper;
@@ -334,7 +333,15 @@ class Server extends Model
 
     public function getProtocolSettingsAttribute($value)
     {
-        $settings = json_decode($value, true) ?? [];
+        $settings = $value === null ? [] : json_decode($value, true);
+        $settings = is_array($settings) ? $settings : [];
+        // The 2025 consolidation migration copied legacy Trojan JSON as a string.
+        if ($this->type === self::TYPE_TROJAN && is_string($settings['network_settings'] ?? null)) {
+            $networkSettings = json_decode($settings['network_settings'], true);
+            if (is_array($networkSettings)) {
+                $settings['network_settings'] = $networkSettings;
+            }
+        }
         $configs = self::PROTOCOL_CONFIGURATIONS[$this->type] ?? [];
         return $this->castSettingsWithConfig($settings, $configs);
     }
@@ -373,7 +380,8 @@ class Server extends Model
 
     public static function normalizeType(?string $type): string | null
     {
-        return $type ? strtolower(self::TYPE_ALIASES[$type] ?? $type) : null;
+        $type = strtolower((string) $type);
+        return $type === '' ? null : (self::TYPE_ALIASES[$type] ?? $type);
     }
     
     public static function isValidType(?string $type): bool
@@ -396,11 +404,6 @@ class Server extends Model
     public function parent(): BelongsTo
     {
         return $this->belongsTo(self::class, 'parent_id', 'id');
-    }
-
-    public function stats(): HasMany
-    {
-        return $this->hasMany(StatServer::class, 'server_id', 'id');
     }
 
     public function groups()
@@ -462,7 +465,7 @@ class Server extends Model
     {
         return Attribute::make(
             get: function () {
-                return (time() - 300 > $this->last_check_at) ? 0 : 1;
+                return (int) ($this->last_check_at > time() - self::CHECK_INTERVAL);
             }
         );
     }
@@ -543,7 +546,11 @@ class Server extends Model
         $now = ($at === null ? now() : now()->setTimestamp($at))->format('H:i');
         $ranges = $this->rate_time_ranges ?? [];
         $matchedRange = collect($ranges)
-            ->first(fn($range) => $now >= $range['start'] && $now <= $range['end']);
+            ->first(function (array $range) use ($now): bool {
+                $start = $range['start'];
+                $end = $range['end'];
+                return $start <= $end ? ($now >= $start && $now <= $end) : ($now >= $start || $now <= $end);
+            });
         
         return $matchedRange ? (float) $matchedRange['rate'] : (float) $this->rate;
     }

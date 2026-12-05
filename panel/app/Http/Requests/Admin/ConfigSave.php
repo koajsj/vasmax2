@@ -8,26 +8,22 @@ class ConfigSave extends FormRequest
 {
     const RULES = [
         // site
-        'logo' => 'nullable|url',
-        'force_https' => '',
-        'app_name' => '',
-        'app_description' => '',
+        'logo' => 'nullable|url:http,https|max:2048',
+        'force_https' => 'boolean',
+        'app_name' => 'sometimes|required|string|max:255',
+        'app_description' => 'nullable|string|max:4000',
         'app_url' => 'nullable|url:http,https|max:2048',
         'subscribe_url' => 'nullable|string|max:4096',
-        'try_out_enable' => '',
-        'try_out_plan_id' => 'integer',
-        'try_out_hour' => 'numeric',
-        'tos_url' => 'nullable|url',
+        'tos_url' => 'nullable|url:http,https|max:2048',
         // subscribe
         'reset_traffic_method' => 'in:0,1,2,3,4',
-        'show_info_to_server_enable' => '',
         'show_protocol_to_server_enable' => '',
         'subscribe_path' => 'sometimes|required|string|max:64|regex:/\A[A-Za-z0-9_-]+\z/i',
         // server
         'server_token' => 'nullable|string|min:16|max:512',
         'server_api_prefix' => 'nullable|regex:/^[a-zA-Z0-9_\-\/]+$/',
-        'server_pull_interval' => 'integer',
-        'server_push_interval' => 'integer',
+        'server_pull_interval' => 'integer|between:1,86400',
+        'server_push_interval' => 'integer|between:1,86400',
         'device_limit_mode' => 'integer',
         'server_ws_enable' => 'boolean',
         'server_ws_url' => 'nullable|url',
@@ -41,7 +37,7 @@ class ConfigSave extends FormRequest
         'email_template' => 'sometimes|required|string|max:64|regex:/\A[A-Za-z0-9_-]+\z/',
         'email_host' => 'nullable|string|max:253|regex:/\A[A-Za-z0-9.:-]+\z/',
         'email_port' => 'nullable|integer|between:1,65535',
-        'email_username' => '',
+        'email_username' => 'nullable|string|max:254',
         'email_password' => 'nullable|string|max:4096',
         'email_encryption' => 'nullable|in:ssl,tls',
         'email_from_address' => 'nullable|email:strict|max:254',
@@ -55,11 +51,11 @@ class ConfigSave extends FormRequest
         'telegram_discuss_link' => 'nullable|url',
         // app
         'windows_version' => '',
-        'windows_download_url' => '',
+        'windows_download_url' => 'nullable|url:http,https|max:2048',
         'macos_version' => '',
-        'macos_download_url' => '',
+        'macos_download_url' => 'nullable|url:http,https|max:2048',
         'android_version' => '',
-        'android_download_url' => '',
+        'android_download_url' => 'nullable|url:http,https|max:2048',
         // safe
         'email_whitelist_enable' => 'boolean',
         'email_whitelist_suffix' => 'nullable|array',
@@ -88,16 +84,16 @@ class ConfigSave extends FormRequest
         'register_limit_expire' => 'integer',
         'secure_path' => 'sometimes|required|string|min:8|max:80|regex:/\A[A-Za-z0-9_-]+\z/',
         'password_limit_enable' => 'boolean',
-        'password_limit_count' => 'integer',
-        'password_limit_expire' => 'integer',
+        'password_limit_count' => 'integer|between:1,1000',
+        'password_limit_expire' => 'integer|between:1,10080',
         'default_remind_expire' => 'boolean',
         'default_remind_traffic' => 'boolean',
-        'subscribe_template_singbox' => 'nullable',
-        'subscribe_template_clash' => 'nullable',
-        'subscribe_template_clashmeta' => 'nullable',
-        'subscribe_template_stash' => 'nullable',
-        'subscribe_template_surge' => 'nullable',
-        'subscribe_template_surfboard' => 'nullable'
+        'subscribe_template_singbox' => 'nullable|string|max:262144|json',
+        'subscribe_template_clash' => 'nullable|string|max:262144',
+        'subscribe_template_clashmeta' => 'nullable|string|max:262144',
+        'subscribe_template_stash' => 'nullable|string|max:262144',
+        'subscribe_template_surge' => 'nullable|string|max:262144',
+        'subscribe_template_surfboard' => 'nullable|string|max:262144'
     ];
     /**
      * Get the validation rules that apply to the request.

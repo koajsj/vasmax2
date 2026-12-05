@@ -95,12 +95,18 @@ final class TrafficLedger
         foreach ($current as $key => $period) {
             $row = $periods->get($period);
             $used = $this->usedBytes($row);
+            $hasMeasuredUsage = $row !== null && ($used > 0 || (int) $row->uncertain_events === 0);
             $limit = $user->{$key . '_quota_bytes'};
             $warning = $limit !== null && ($limit === 0 || $used >= $limit * .8);
             $result[$key] = [
-                'period' => $period, 'used_bytes' => $used, 'quota_bytes' => $limit, 'warning' => $warning,
-                'remaining_bytes' => $limit === null ? null : max(0, (int) $limit - $used),
-                'uncertain_events' => $row ? (int) $row->uncertain_events : 0,
+                'period' => $period, 'used_bytes' => $hasMeasuredUsage ? $used : null, 'quota_bytes' => $limit, 'warning' => $warning,
+                'measurement_status' => $row === null ? 'unknown' : ($hasMeasuredUsage ? 'recorded' : 'uncertain'),
+                'upload_bytes' => $hasMeasuredUsage ? (string) $row->upload_bytes : null,
+                'download_bytes' => $hasMeasuredUsage ? (string) $row->download_bytes : null,
+                'remaining_bytes' => $limit === null || (!$hasMeasuredUsage && $limit !== 0)
+                    ? null : max(0, (int) $limit - $used),
+                'uncertain_events' => $row ? (int) $row->uncertain_events : null,
+                'exhausted' => $limit !== null && $used >= $limit,
             ];
         }
         return $result;
@@ -113,7 +119,7 @@ final class TrafficLedger
         }
         $summary = $this->summary($user);
         foreach (['daily', 'monthly'] as $period) {
-            if ($summary[$period]['remaining_bytes'] === 0) {
+            if ($summary[$period]['exhausted']) {
                 return false;
             }
         }

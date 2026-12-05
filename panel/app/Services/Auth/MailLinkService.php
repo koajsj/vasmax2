@@ -26,7 +26,7 @@ class MailLinkService
             SendEmailJob::dispatch([
                 'email' => $user->email,
                 'subject' => __('Login to :name', ['name' => admin_setting('app_name', 'XBoard')]),
-                'template_name' => 'login',
+                'template_name' => 'mailLogin',
                 'template_value' => [
                     'name' => admin_setting('app_name', 'XBoard'),
                     'link' => $link,
@@ -55,7 +55,7 @@ class MailLinkService
 
     public function loginUrl(string $code, ?string $redirect): string
     {
-        $path = '/#/login?verify=' . rawurlencode($code) . '&redirect=' . rawurlencode($this->safeRedirect($redirect));
+        $path = '/account#verify=' . rawurlencode($code) . '&redirect=' . rawurlencode($this->safeRedirect($redirect));
         $baseUrl = admin_setting('app_url');
         return $baseUrl ? rtrim($baseUrl, '/') . $path : url($path);
     }

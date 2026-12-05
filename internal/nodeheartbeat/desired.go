@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 
 	"vasmax/internal/api"
@@ -21,16 +22,18 @@ type DesiredDevice struct {
 }
 
 type DesiredState struct {
-	Version string          `json:"version"`
-	Users   []api.User      `json:"users"`
-	Devices []DesiredDevice `json:"devices"`
+	Version    string          `json:"version"`
+	ServerID   int             `json:"server_id"`
+	NodeConfig *api.NodeConfig `json:"node_config"`
+	Users      []api.User      `json:"users"`
+	Devices    []DesiredDevice `json:"devices"`
 }
 
 // Desired retrieves the complete, authenticated node configuration snapshot.
-func (c *Client) Desired(ctx context.Context, flowControl bool) (DesiredState, error) {
-	body := []byte(`{}`)
+func (c *Client) Desired(ctx context.Context, serverID int, flowControl bool) (DesiredState, error) {
+	body := []byte(`{"node_config":true}`)
 	if flowControl {
-		body = []byte(`{"flow_control":true}`)
+		body = []byte(`{"flow_control":true,"node_config":true}`)
 	}
 	response, err := c.post(ctx, "desired-state", body)
 	if err != nil {
@@ -41,6 +44,12 @@ func (c *Client) Desired(ctx context.Context, flowControl bool) (DesiredState, e
 	}
 	if json.Unmarshal(response, &envelope) != nil || !versionPattern.MatchString(envelope.Data.Version) || envelope.Data.Users == nil || envelope.Data.Devices == nil {
 		return DesiredState{}, errors.New("invalid desired node state")
+	}
+	if envelope.Data.ServerID != serverID || envelope.Data.NodeConfig == nil {
+		return DesiredState{}, errors.New("signed configuration missing or assigned to a different node ID")
+	}
+	if err := envelope.Data.NodeConfig.Validate(); err != nil {
+		return DesiredState{}, fmt.Errorf("invalid signed node configuration: %w", err)
 	}
 	users := make(map[int]bool, len(envelope.Data.Users))
 	uuids := make(map[string]bool)
@@ -64,7 +73,7 @@ func (c *Client) Acknowledge(ctx context.Context, version, status string) error 
 	if !versionPattern.MatchString(version) || (status != "applied" && status != "failed") {
 		return errors.New("invalid apply acknowledgement")
 	}
-	body, err := json.Marshal(map[string]string{"version": version, "status": status})
+	body, err := json.Marshal(map[string]any{"version": version, "status": status, "node_config": true})
 	if err != nil {
 		return err
 	}

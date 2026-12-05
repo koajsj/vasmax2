@@ -5,6 +5,8 @@ namespace App\Exceptions;
 use App\Helpers\ApiResponse;
 use App\Services\Plugin\InterceptResponseException;
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
+use Illuminate\Session\TokenMismatchException;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Support\Arr;
 use Illuminate\View\ViewException;
 use Throwable;
@@ -35,6 +37,16 @@ class Handler extends ExceptionHandler
         'new_password',
         'new_password_confirmation',
         'current_password',
+        'security_card_answers',
+        'security_card_challenge_id',
+        'char_captcha_input',
+        'math_captcha_input',
+        'recaptcha_data',
+        'g-recaptcha-response',
+        'cf-turnstile-response',
+        'recaptcha_v3_token',
+        'turnstile_token',
+        'verify',
         'email_password',
         'server_token',
         'telegram_bot_token',
@@ -72,6 +84,19 @@ class Handler extends ExceptionHandler
      */
     public function render($request, Throwable $exception)
     {
+        if ($request->routeIs('portal.*') && !$request->expectsJson()) {
+            if ($exception instanceof TokenMismatchException) {
+                return redirect()->route('portal.account')->withErrors(['portal' => '登录状态或页面已过期，请重新打开后再操作。'])
+                    ->header('Cache-Control', 'no-store');
+            }
+
+            if ($exception instanceof ThrottleRequestsException) {
+                $seconds = (int) ($exception->getHeaders()['Retry-After'] ?? 60);
+                return response()->view('portal.rate-limit', ['seconds' => $seconds], 429, $exception->getHeaders())
+                    ->header('Cache-Control', 'no-store');
+            }
+        }
+
         if ($exception instanceof \Illuminate\Database\QueryException) {
             return $this->fail([500, __('Database operation failed')]);
         }

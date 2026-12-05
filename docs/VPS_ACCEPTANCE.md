@@ -7,8 +7,8 @@
 | 范围 | 系统与启动参数 | 网络 | 服务与数据 |
 | --- | --- | --- | --- |
 | 仅节点 | 支持的 systemd Linux、amd64 或 arm64、Go 引导工具链。`install.sh vps install --mode node --commit SHA --node-config /root/node.yaml`。 | 可达 GitHub、Go 工具链与模块源、隔离面板 HTTPS。入站只开实际代理协议端口。 | `VasmaX.service` 和启用协议对应的 Xray／sing-box。默认配置、WAL 在 `/etc/vasmax`，应用日志在 `/var/log/vasmax`，另查 systemd 日志。 |
-| 仅面板 | 同一 Linux 范围，Docker Engine ≥ 28.3.3、支持 `up --wait-timeout` 的 Compose。`install.sh vps install --mode panel --commit SHA --panel-domain panel.example.com --allow-panel-migrations`。 | 入口 Nginx TCP 443，使用跳转或 ACME 时开放 80。面板端口 7001 绑定 127.0.0.1，MySQL 和 Redis 只在专用网络内。 | `vasmax2-panel` 下的 `panel`、`database`、`redis`。环境与反代样例在 `/etc/vasmax2/panel`，应用 storage 在 `/var/lib/vasmax2/panel/storage`，数据库和 Redis 使用独立命名卷。 |
-| 同机 | 同时满足两组条件。`install.sh vps install --mode all --commit SHA --panel-domain panel.example.com --allow-panel-migrations`。 | 联合上述端口和出口规则，确保代理端口与 HTTPS、SSH 及其他站点互不冲突。 | 先完成面板初始化，再用面板登记独立节点并导入签名配置。分别核对面板、节点、核心及回执。 |
+| 仅面板 | 同一 Linux 范围，Docker Engine ≥ 28.3.3、支持 `up --wait-timeout` 的 Compose。`install.sh vps install --mode panel --commit SHA --panel-domain panel.example.com --panel-ipv4 IP --panel-acme-email EMAIL --allow-panel-migrations`。 | 入口 Nginx TCP 443，使用跳转或 ACME 时开放 80。面板端口 7001 绑定 127.0.0.1，MySQL 和 Redis 只在专用网络内。 | `vasmax2-panel` 下的 `panel`、`database`、`redis`。环境在 `/etc/vasmax2/panel`，托管 Nginx 站点在 `/etc/nginx/conf.d/vasmax2-panel.conf`，应用 storage 在 `/var/lib/vasmax2/panel/storage`，数据库和 Redis 使用独立命名卷。 |
+| 同机 | 同时满足两组条件。`install.sh vps install --mode all --commit SHA --panel-domain panel.example.com --panel-ipv4 IP --panel-acme-email EMAIL --allow-panel-migrations`。 | 联合上述端口和出口规则，确保代理端口与 HTTPS、SSH 及其他站点互不冲突。 | 首次自动部署在面板就绪后登记本机签名节点。提供现有 `--node-config` 时使用该配置。分别核对面板、节点、核心及回执。 |
 
 三个模式均使用 `/var/lib/vasmax2/releases`、`current`、`logs`、`backups` 和 `restore-points`。初次安装从已审阅的源码入口执行。GitHub 主机公钥通过独立可信渠道核对。SSH Deploy Key 为单仓库只读，也可选择 HTTPS 凭据助手。面板初始管理员可只用用户名，非交互密码用 root 私有文件传入。保留隔离 VPS 的系统快照和与版本配套的恢复件。 [命令、目录及权限](../deploy/VPS.md)
 

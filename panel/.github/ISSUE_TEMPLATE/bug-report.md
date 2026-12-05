@@ -33,7 +33,8 @@ PHP版本 | Version:
 <!-- 拖拽图片到这里（请注意隐藏敏感信息）-->
 
 **日志信息 | Logs**
-<!-- storage/logs 目录下的日志 -->
+<!-- storage/logs 目录下的日志：提交前删除令牌、密码、订阅链接、邮箱等敏感信息 -->
+<!-- Remove tokens, passwords, subscription URLs, email addresses and other sensitive data before posting logs. -->
 ```log
 // 粘贴日志内容到这里
 ```

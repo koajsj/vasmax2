@@ -12,7 +12,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -228,15 +230,12 @@ func (c *Client) refreshFlowPolicy(ctx context.Context, logger *logrus.Logger, c
 }
 
 // RunFlowConnections aggregates all selected cores in one panel inventory.
-func (c *Client) RunFlowConnections(ctx context.Context, logger *logrus.Logger, engines []*flowcontrol.Client, receiptPath string) {
-	ticker := time.NewTicker(10 * time.Second)
+func (c *Client) RunFlowConnections(ctx context.Context, logger *logrus.Logger, engines []*flowcontrol.Client, receiptPath string, pollInterval time.Duration) {
+	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
-	var receipt *connectionReceipt
-	if data, err := os.ReadFile(receiptPath); err == nil && len(data) <= 4096 {
-		var saved connectionReceipt
-		if json.Unmarshal(data, &saved) == nil {
-			receipt = &saved
-		}
+	receipt, err := loadFlowReceipt(receiptPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		logger.WithError(err).Warn("无法恢复断连回执，面板将保留未确认状态")
 	}
 	for ctx.Err() == nil {
 		rows := make([]flowcontrol.Connection, 0)
@@ -277,17 +276,17 @@ func (c *Client) RunFlowConnections(ctx context.Context, logger *logrus.Logger, 
 			}
 		}
 		if err == nil {
-			if receipt != nil {
-				if removeErr := os.Remove(receiptPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-					err = removeErr
-				} else {
-					receipt = nil
-				}
-			}
-			if err == nil && response.Data.Command != nil {
-				receipt = executeFlowDisconnect(ctx, engines, *response.Data.Command)
-				if writeErr := security.AtomicWriteJSON(receiptPath, receipt, 0600); writeErr != nil {
+			if command := response.Data.Command; command != nil {
+				// The panel only dispatches a command once. Replace the accepted
+				// receipt directly so a stale local file cannot block execution.
+				receipt = executeFlowDisconnect(ctx, engines, *command)
+				if writeErr := saveFlowReceipt(receiptPath, receipt); writeErr != nil {
 					logger.WithError(writeErr).Warn("无法持久化断连回执")
+				}
+			} else if receipt != nil {
+				receipt = nil
+				if removeErr := os.Remove(receiptPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+					logger.WithError(removeErr).Warn("无法删除已完成上报的断连回执")
 				}
 			}
 		}
@@ -301,6 +300,68 @@ func (c *Client) RunFlowConnections(ctx context.Context, logger *logrus.Logger, 
 		}
 	}
 }
+
+func saveFlowReceipt(path string, receipt *connectionReceipt) error {
+	if err := security.AtomicWriteJSON(path, receipt, 0600); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+func loadFlowReceipt(path string) (*connectionReceipt, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("disconnect receipt is not a regular file")
+	}
+	const maxReceiptSize = 4096
+	data, err := io.ReadAll(io.LimitReader(file, maxReceiptSize+1))
+	if err != nil {
+		return nil, err
+	}
+	var receipt connectionReceipt
+	if len(data) > maxReceiptSize || json.Unmarshal(data, &receipt) != nil || !validFlowReceipt(receipt) {
+		return nil, errors.New("invalid saved disconnect receipt")
+	}
+	return &receipt, nil
+}
+
+func validFlowReceipt(receipt connectionReceipt) bool {
+	const maxCount = 250000
+	if !keyIDPattern.MatchString(receipt.ID) || receipt.Matched < 0 || receipt.Matched > maxCount ||
+		receipt.Confirmed < 0 || receipt.Confirmed > receipt.Matched {
+		return false
+	}
+	if receipt.Status == "failed" {
+		return receipt.Confirmed == 0 && receipt.Remaining == nil
+	}
+	if receipt.Remaining == nil || *receipt.Remaining < 0 || *receipt.Remaining > maxCount {
+		return false
+	}
+	switch receipt.Status {
+	case "no_match":
+		return receipt.Matched == 0 && *receipt.Remaining == 0
+	case "observed_absent":
+		return receipt.Matched > 0 && receipt.Confirmed == receipt.Matched && *receipt.Remaining == 0
+	case "partial":
+		return receipt.Matched > 0 && (receipt.Confirmed < receipt.Matched || *receipt.Remaining > 0)
+	default:
+		return false
+	}
+}
+
 func executeFlowDisconnect(ctx context.Context, engines []*flowcontrol.Client, command connectionCommand) *connectionReceipt {
 	result := &connectionReceipt{ID: command.ID, Status: "failed"}
 	if !keyIDPattern.MatchString(command.ID) || command.UserID <= 0 || command.TTLSeconds < 20 || command.TTLSeconds > 25 {

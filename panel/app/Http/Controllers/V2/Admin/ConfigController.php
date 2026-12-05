@@ -7,6 +7,7 @@ use App\Http\Requests\Admin\ConfigSave;
 use App\Models\SubscribeTemplate;
 use App\Models\Setting;
 use App\Services\MailService;
+use App\Services\Auth\SecurityCardGuard;
 use App\Services\TelegramService;
 use App\Services\ThemeService;
 use App\Utils\Dict;
@@ -103,14 +104,12 @@ class ConfigController extends Controller
                 'app_name' => admin_setting('app_name', 'XBoard'),
                 'app_description' => admin_setting('app_description', 'XBoard is best!'),
                 'app_url' => admin_setting('app_url'),
+                'domain_configured' => (bool) config('app.web_domain'),
                 'subscribe_url' => admin_setting('subscribe_url'),
-                'try_out_plan_id' => (int) admin_setting('try_out_plan_id', 0),
-                'try_out_hour' => (int) admin_setting('try_out_hour', 1),
                 'tos_url' => admin_setting('tos_url'),
             ],
             'subscribe' => [
                 'reset_traffic_method' => (int) admin_setting('reset_traffic_method', 0),
-                'show_info_to_server_enable' => (bool) admin_setting('show_info_to_server_enable', 0),
                 'show_protocol_to_server_enable' => (bool) admin_setting('show_protocol_to_server_enable', 0),
                 'default_remind_expire' => (bool) admin_setting('default_remind_expire', 1),
                 'default_remind_traffic' => (bool) admin_setting('default_remind_traffic', 1),
@@ -128,7 +127,7 @@ class ConfigController extends Controller
                 'server_pull_interval' => admin_setting('server_pull_interval', 60),
                 'server_push_interval' => admin_setting('server_push_interval', 60),
                 'device_limit_mode' => (int) admin_setting('device_limit_mode', 0),
-                'server_ws_enable' => (bool) admin_setting('server_ws_enable', 1),
+                'server_ws_enable' => (bool) admin_setting('server_ws_enable', false),
                 'server_ws_url' => admin_setting('server_ws_url', ''),
             ],
             'email' => [
@@ -182,7 +181,7 @@ class ConfigController extends Controller
                 'local_captcha_math_enable' => (int) admin_setting('local_captcha_math_enable', 0),
                 'local_captcha_charset' => admin_setting('local_captcha_charset', 'mixed'),
                 'local_captcha_length' => (int) admin_setting('local_captcha_length', 4),
-                'security_card_enable' => (bool) admin_setting('security_card_enable', 0),
+                'security_card_enable' => SecurityCardGuard::required(),
                 // 保持向后兼容
                 'recaptcha_enable' => (bool) admin_setting('captcha_enable', 0)
             ],
@@ -203,9 +202,10 @@ class ConfigController extends Controller
     public function save(ConfigSave $request)
     {
         $data = $request->validated();
+        abort_if(config('app.web_domain') && array_key_exists('app_url', $data), 422, '站点主地址由部署环境配置。');
         $adminPath = $data['secure_path'] ?? admin_setting('secure_path', admin_setting('frontend_admin_path'));
         $subscribePath = $data['subscribe_path'] ?? admin_setting('subscribe_path', 's');
-        $reserved = ['account', 'register', 'build', 'assets', 'theme', 'plugins', 'api', 'horizon'];
+        $reserved = ['account', 'admin', 'register', 'build', 'assets', 'theme', 'plugins', 'api', 'horizon'];
         if (array_key_exists('secure_path', $data) || array_key_exists('subscribe_path', $data)) {
             abort_if($adminPath === $subscribePath || in_array(strtolower((string) $adminPath), $reserved, true)
                 || in_array(strtolower((string) $subscribePath), $reserved, true), 422, '管理路径和订阅路径必须独立且不能使用系统路由。');
@@ -225,6 +225,16 @@ class ConfigController extends Controller
                 elseif ($data[$bk] === false || $data[$bk] === 'false') $data[$bk] = 0;
                 else $data[$bk] = (int) $data[$bk];
             }
+        }
+
+        if (array_key_exists('security_card_enable', $data)) {
+            SecurityCardGuard::synchronized(function () use (&$data): void {
+                if ((bool) $data['security_card_enable']) {
+                    SecurityCardGuard::assertAllAdministratorsEnrolled();
+                }
+                admin_setting(['security_card_enable' => (int) $data['security_card_enable']]);
+                unset($data['security_card_enable']);
+            });
         }
 
         $templateKeys = [

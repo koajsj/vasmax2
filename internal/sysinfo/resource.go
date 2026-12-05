@@ -35,11 +35,7 @@ func InitStaticInfo() {
 	staticInfoOnce.Do(func() {
 		cachedStaticInfo.Hostname, _ = os.Hostname()
 		cachedStaticInfo.CPUModel = readCPUModel()
-		cachedStaticInfo.IPv4 = detectPublicIP([]string{
-			"https://api.ipify.org",
-			"https://ifconfig.me/ip",
-			"https://icanhazip.com",
-		})
+		cachedStaticInfo.IPv4 = detectPublicIPv4()
 		cachedStaticInfo.IPv6 = detectPublicIPv6()
 		log.Infof("静态信息采集完成: hostname=%s, cpu_model=%s, ipv4=%s, ipv6=%s",
 			cachedStaticInfo.Hostname, cachedStaticInfo.CPUModel,
@@ -48,56 +44,37 @@ func InitStaticInfo() {
 }
 
 // CollectStatus 采集节点负载状态（用于 xboard 上报）
-// 使用 recover() 保护，防止 panic 导致 goroutine 崩溃
-func CollectStatus() (status *api.NodeStatus, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			log.Errorf("CollectStatus panic recovered: %v", r)
-			status = nil
-			err = fmt.Errorf("CollectStatus panic: %v", r)
-		}
-	}()
-
-	status = &api.NodeStatus{}
-
-	// CPU 使用率
-	cpu, cpuErr := readCPUUsage()
-	if cpuErr == nil {
-		status.CPU = cpu
+func CollectStatus() (*api.NodeStatus, error) {
+	cpu, err := readCPUUsage()
+	if err != nil {
+		return nil, fmt.Errorf("读取 CPU 使用率: %w", err)
 	}
-
-	// 内存
-	mem, memErr := readMemInfo()
-	if memErr == nil {
-		status.Mem = mem.Mem
-		status.Swap = mem.Swap
+	mem, err := readMemInfo()
+	if err != nil {
+		return nil, fmt.Errorf("读取 /proc/meminfo: %w", err)
 	}
-
-	// 磁盘
-	disk, diskErr := readDiskUsage("/")
-	if diskErr == nil {
-		status.Disk = disk
+	disk, err := readDiskUsage("/")
+	if err != nil {
+		return nil, fmt.Errorf("读取根文件系统: %w", err)
 	}
-
-	// 网络流量
-	status.Network = readNetworkStats()
-
-	// 磁盘 IO
-	status.DiskIO = readDiskIOStats()
-
-	// 系统运行时间
-	status.Uptime = readUptime()
-
-	// Goroutine 数量
-	status.Goroutines = runtime.NumGoroutine()
-
-	// 静态信息（从缓存读取）
-	status.Hostname = cachedStaticInfo.Hostname
-	status.CPUModel = cachedStaticInfo.CPUModel
-	status.IPv4 = cachedStaticInfo.IPv4
-	status.IPv6 = cachedStaticInfo.IPv6
-
-	return status, nil
+	network, err := readNetworkStats()
+	if err != nil {
+		return nil, fmt.Errorf("读取 /proc/net/dev: %w", err)
+	}
+	diskIO, err := readDiskIOStats()
+	if err != nil {
+		return nil, fmt.Errorf("读取 /proc/diskstats: %w", err)
+	}
+	uptime, err := readUptime()
+	if err != nil {
+		return nil, fmt.Errorf("读取 /proc/uptime: %w", err)
+	}
+	return &api.NodeStatus{
+		CPU: cpu, Mem: mem.Mem, Swap: mem.Swap, Disk: disk,
+		Network: network, DiskIO: diskIO, Uptime: uptime, Goroutines: runtime.NumGoroutine(),
+		Hostname: cachedStaticInfo.Hostname, CPUModel: cachedStaticInfo.CPUModel,
+		IPv4: cachedStaticInfo.IPv4, IPv6: cachedStaticInfo.IPv6,
+	}, nil
 }
 
 type memResult struct {
@@ -113,7 +90,9 @@ func readMemInfo() (*memResult, error) {
 	}
 	defer f.Close()
 
-	result := &memResult{}
+	values := map[string]int64{
+		"MemTotal:": -1, "MemAvailable:": -1, "SwapTotal:": -1, "SwapFree:": -1,
+	}
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -121,21 +100,27 @@ func readMemInfo() (*memResult, error) {
 		if len(parts) < 2 {
 			continue
 		}
-		val, _ := strconv.ParseInt(parts[1], 10, 64)
-		val *= 1024 // kB -> bytes
-
-		switch parts[0] {
-		case "MemTotal:":
-			result.Mem.Total = val
-		case "MemAvailable:":
-			result.Mem.Used = result.Mem.Total - val
-		case "SwapTotal:":
-			result.Swap.Total = val
-		case "SwapFree:":
-			result.Swap.Used = result.Swap.Total - val
+		if _, needed := values[parts[0]]; !needed {
+			continue
+		}
+		value, err := strconv.ParseUint(parts[1], 10, 53)
+		if err != nil {
+			return nil, err
+		}
+		values[parts[0]] = int64(value) * 1024
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	for key, value := range values {
+		if value < 0 {
+			return nil, fmt.Errorf("缺少计量字段 %s", key)
 		}
 	}
-	return result, nil
+	return &memResult{
+		Mem:  api.ResourceUsage{Total: values["MemTotal:"], Used: values["MemTotal:"] - values["MemAvailable:"]},
+		Swap: api.ResourceUsage{Total: values["SwapTotal:"], Used: values["SwapTotal:"] - values["SwapFree:"]},
+	}, nil
 }
 
 // readCPUUsage 从 /proc/stat 读取 CPU 使用率（两次采样取差值）
@@ -154,8 +139,11 @@ func readCPUUsage() (float64, error) {
 		if len(fields) < 5 || fields[0] != "cpu" {
 			return 0, 0, fmt.Errorf("解析 /proc/stat 失败")
 		}
-		for i := 1; i < len(fields); i++ {
-			v, _ := strconv.ParseInt(fields[i], 10, 64)
+		for i := 1; i < min(len(fields), 9); i++ {
+			v, err := strconv.ParseInt(fields[i], 10, 64)
+			if err != nil {
+				return 0, 0, err
+			}
 			total += v
 			if i == 4 {
 				idle = v
@@ -178,18 +166,17 @@ func readCPUUsage() (float64, error) {
 
 	totalDelta := float64(total2 - total1)
 	idleDelta := float64(idle2 - idle1)
-	if totalDelta <= 0 {
-		return 0, nil
+	if totalDelta <= 0 || idleDelta < 0 || idleDelta > totalDelta {
+		return 0, fmt.Errorf("CPU 计数在采样期间没有有效增长")
 	}
 	return (totalDelta - idleDelta) / totalDelta * 100, nil
 }
 
 // readNetworkStats 从 /proc/net/dev 读取网络流量，汇总物理网卡（排除 lo/docker/veth/br-）
-func readNetworkStats() api.NetworkUsage {
+func readNetworkStats() (api.NetworkUsage, error) {
 	f, err := os.Open("/proc/net/dev")
 	if err != nil {
-		log.Warn("读取 /proc/net/dev 失败: ", err)
-		return api.NetworkUsage{}
+		return api.NetworkUsage{}, err
 	}
 	defer f.Close()
 	return parseNetworkStats(f)
@@ -204,7 +191,7 @@ func isVirtualInterface(name string) bool {
 }
 
 // parseNetworkStats 从 reader 解析 /proc/net/dev 格式内容，汇总物理网卡流量
-func parseNetworkStats(r io.Reader) api.NetworkUsage {
+func parseNetworkStats(r io.Reader) (api.NetworkUsage, error) {
 	var result api.NetworkUsage
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
@@ -223,26 +210,31 @@ func parseNetworkStats(r io.Reader) api.NetworkUsage {
 
 		fields := strings.Fields(line[idx+1:])
 		if len(fields) < 9 {
-			continue
+			return api.NetworkUsage{}, fmt.Errorf("网卡 %s 计数不完整", iface)
 		}
 
-		recv, _ := strconv.ParseInt(fields[0], 10, 64)
-		sent, _ := strconv.ParseInt(fields[8], 10, 64)
+		recv, err := strconv.ParseInt(fields[0], 10, 64)
+		if err != nil {
+			return api.NetworkUsage{}, err
+		}
+		sent, err := strconv.ParseInt(fields[8], 10, 64)
+		if err != nil {
+			return api.NetworkUsage{}, err
+		}
 		result.Recv += recv
 		result.Sent += sent
 	}
-	return result
+	return result, scanner.Err()
 }
 
 // physicalDiskRe 匹配物理磁盘设备名（sda/vda/nvme0n1 等，排除分区如 sda1）
 var physicalDiskRe = regexp.MustCompile(`^(sd|vd)[a-z]$|^nvme\d+n\d+$`)
 
 // readDiskIOStats 从 /proc/diskstats 读取磁盘 IO，仅统计物理磁盘
-func readDiskIOStats() api.DiskIOUsage {
+func readDiskIOStats() (api.DiskIOUsage, error) {
 	f, err := os.Open("/proc/diskstats")
 	if err != nil {
-		log.Warn("读取 /proc/diskstats 失败: ", err)
-		return api.DiskIOUsage{}
+		return api.DiskIOUsage{}, err
 	}
 	defer f.Close()
 
@@ -259,32 +251,35 @@ func readDiskIOStats() api.DiskIOUsage {
 		}
 
 		// field 6 = sectors read, field 10 = sectors written (512 bytes per sector)
-		readSectors, _ := strconv.ParseInt(fields[5], 10, 64)
-		writeSectors, _ := strconv.ParseInt(fields[9], 10, 64)
-		result.Read += readSectors * 512
-		result.Write += writeSectors * 512
+		readSectors, err := strconv.ParseUint(fields[5], 10, 54)
+		if err != nil {
+			return api.DiskIOUsage{}, err
+		}
+		writeSectors, err := strconv.ParseUint(fields[9], 10, 54)
+		if err != nil {
+			return api.DiskIOUsage{}, err
+		}
+		result.Read += int64(readSectors) * 512
+		result.Write += int64(writeSectors) * 512
 	}
-	return result
+	return result, scanner.Err()
 }
 
 // readUptime 从 /proc/uptime 读取系统运行时间（秒）
-func readUptime() int64 {
+func readUptime() (int64, error) {
 	data, err := os.ReadFile("/proc/uptime")
 	if err != nil {
-		log.Warn("读取 /proc/uptime 失败: ", err)
-		return 0
+		return 0, err
 	}
 	fields := strings.Fields(string(data))
 	if len(fields) < 1 {
-		log.Warn("解析 /proc/uptime 失败: 内容为空")
-		return 0
+		return 0, fmt.Errorf("缺少运行时间")
 	}
 	val, err := strconv.ParseFloat(fields[0], 64)
 	if err != nil {
-		log.Warn("解析 /proc/uptime 失败: ", err)
-		return 0
+		return 0, err
 	}
-	return int64(val)
+	return int64(val), nil
 }
 
 // readCPUModel 从 /proc/cpuinfo 读取 CPU 型号

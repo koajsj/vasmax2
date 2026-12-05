@@ -2,7 +2,6 @@
 namespace App\Protocols;
 
 use App\Utils\Helper;
-use Illuminate\Support\Arr;
 use App\Support\AbstractProtocol;
 use App\Models\Server;
 
@@ -66,8 +65,12 @@ class SingBox extends AbstractProtocol
 
     protected function canExportServer(array $server): bool
     {
-        return $server['type'] !== Server::TYPE_VLESS
-            || in_array(data_get($server, 'protocol_settings.network'), ['tcp', 'ws', 'grpc', 'http', 'quic', 'httpupgrade'], true);
+        $network = data_get($server, 'protocol_settings.network', 'tcp');
+        return match ($server['type']) {
+            Server::TYPE_VMESS, Server::TYPE_VLESS => in_array($network, ['tcp', 'ws', 'grpc', 'http', 'h2', 'quic', 'httpupgrade'], true),
+            Server::TYPE_TROJAN => in_array($network, ['tcp', 'ws', 'grpc'], true),
+            default => true,
+        };
     }
 
     public function handle()
@@ -137,10 +140,6 @@ class SingBox extends AbstractProtocol
             if ($item['type'] === Server::TYPE_HTTP) {
                 $httpConfig = $this->buildHttp($this->user['uuid'], $item);
                 $proxies[] = $httpConfig;
-            }
-            if ($item['type'] === Server::TYPE_MIERU) {
-                $mieruConfig = $this->buildMieru($this->user['uuid'], $item);
-                $proxies[] = $mieruConfig;
             }
         }
         foreach ($outbounds as &$outbound) {
@@ -291,7 +290,7 @@ class SingBox extends AbstractProtocol
             'alter_id' => 0,
         ];
 
-        if ($protocol_settings['tls']) {
+        if (data_get($protocol_settings, 'tls')) {
             $array['tls'] = [
                 'enabled' => true,
                 'insecure' => (bool) data_get($protocol_settings, 'tls_settings.allow_insecure'),
@@ -306,10 +305,10 @@ class SingBox extends AbstractProtocol
 
         $this->appendMultiplex($array, $protocol_settings);
 
-        $transport = match ($protocol_settings['network']) {
+        $transport = match (data_get($protocol_settings, 'network', 'tcp')) {
             'tcp' => data_get($protocol_settings, 'network_settings.header.type', 'none') !== 'none' ? [
                 'type' => 'http',
-                'path' => Arr::random(data_get($protocol_settings, 'network_settings.header.request.path', ['/'])),
+                'path' => self::transportOption(data_get($protocol_settings, 'network_settings.header.request.path'), '/'),
                 'host' => data_get($protocol_settings, 'network_settings.header.request.headers.Host', [])
             ] : null,
             'ws' => array_filter([
@@ -323,7 +322,7 @@ class SingBox extends AbstractProtocol
                 'type' => 'grpc',
                 'service_name' => data_get($protocol_settings, 'network_settings.serviceName')
             ],
-            'h2' => [
+            'http', 'h2' => [
                 'type' => 'http',
                 'host' => data_get($protocol_settings, 'network_settings.host'),
                 'path' => data_get($protocol_settings, 'network_settings.path')
@@ -359,7 +358,7 @@ class SingBox extends AbstractProtocol
             'flow' => data_get($protocol_settings, 'flow', ''),
         ];
 
-        if ($protocol_settings['tls']) {
+        if (data_get($protocol_settings, 'tls')) {
             $tlsConfig = [
                 'enabled' => true,
                 'insecure' => (bool) data_get($protocol_settings, 'tls_settings.allow_insecure'),
@@ -367,7 +366,7 @@ class SingBox extends AbstractProtocol
 
             $this->appendUtls($tlsConfig, $protocol_settings);
 
-            switch ($protocol_settings['tls']) {
+            switch (data_get($protocol_settings, 'tls')) {
                 case 1:
                     if ($serverName = data_get($protocol_settings, 'tls_settings.server_name')) {
                         $tlsConfig['server_name'] = $serverName;
@@ -388,10 +387,10 @@ class SingBox extends AbstractProtocol
 
         $this->appendMultiplex($array, $protocol_settings);
 
-        $transport = match ($protocol_settings['network']) {
+        $transport = match (data_get($protocol_settings, 'network', 'tcp')) {
             'tcp' => data_get($protocol_settings, 'network_settings.header.type') == 'http' ? [
                 'type' => 'http',
-                'path' => Arr::random(data_get($protocol_settings, 'network_settings.header.request.path', ['/']))
+                'path' => self::transportOption(data_get($protocol_settings, 'network_settings.header.request.path'), '/')
             ] : null,
             'ws' => array_filter([
                 'type' => 'ws',
@@ -404,7 +403,7 @@ class SingBox extends AbstractProtocol
                 'type' => 'grpc',
                 'service_name' => data_get($protocol_settings, 'network_settings.serviceName')
             ],
-            'h2' => [
+            'http', 'h2' => [
                 'type' => 'http',
                 'host' => data_get($protocol_settings, 'network_settings.host'),
                 'path' => data_get($protocol_settings, 'network_settings.path')

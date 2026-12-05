@@ -67,13 +67,6 @@ class AdminRoute
                 'prefix' => 'server/manage'
             ], function ($router) {
                 $router->get('/getNodes', [ManageController::class, 'getNodes']);
-                $router->post('/sort', [ManageController::class, 'sort']);
-            });
-
-            // 节点更新接口
-            $router->group([
-                'prefix' => 'server/manage'
-            ], function ($router) {
                 $router->post('/update', [ManageController::class, 'update']);
                 $router->post('/save', [ManageController::class, 'save']);
                 $router->post('/drop', [ManageController::class, 'drop']);
@@ -98,7 +91,7 @@ class AdminRoute
                 $router->post('/dumpCSV', [UserController::class, 'dumpCSV']);
                 $router->post('/sendMail', [UserController::class, 'sendMail']);
                 $router->post('/ban', [UserController::class, 'ban']);
-                $router->post('/resetSecret', [UserController::class, 'resetSecret']);
+                $router->post('/resetSecret', [UserController::class, 'resetSecret'])->middleware('throttle:5,1,admin-subscription-reset');
                 $router->post('/destroy', [UserController::class, 'destroy']);
             });
 
@@ -133,6 +126,8 @@ class AdminRoute
                 'prefix' => 'system'
             ], function ($router) {
                 $router->get('/getSystemStatus', [SystemController::class, 'getSystemStatus']);
+                $router->get('/maintenance-status', [SystemController::class, 'maintenanceStatus'])
+                    ->middleware('throttle:15,1,maintenance-status:');
                 $router->get('/getQueueStats', [SystemController::class, 'getQueueStats']);
                 $router->get('/getQueueWorkload', [SystemController::class, 'getQueueWorkload']);
                 $router->get('/getQueueMasters', '\\Laravel\\Horizon\\Http\\Controllers\\MasterSupervisorController@index');
@@ -193,7 +188,7 @@ class AdminRoute
             ], function ($router) {
                 $router->post('/generate', [SecurityCardController::class, 'generate']);
                 $router->get('/status', [SecurityCardController::class, 'status']);
-                $router->get('/view', [SecurityCardController::class, 'view']);
+                $router->post('/view', [SecurityCardController::class, 'view']);
                 $router->post('/disable', [SecurityCardController::class, 'disable']);
             });
         });

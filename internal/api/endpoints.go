@@ -33,6 +33,9 @@ func (c *Client) FetchConfig(ctx context.Context) (*NodeConfig, error) {
 	if err := decodeAPIResponse(resp, &cfg); err != nil {
 		return nil, fmt.Errorf("解析节点配置失败: %w", err)
 	}
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("节点配置校验失败: %w", err)
+	}
 
 	// 原样存储 ETag（含双引号，如 "abc123"）
 	c.configETag = resp.Header.Get("ETag")

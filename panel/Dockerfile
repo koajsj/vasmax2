@@ -1,14 +1,16 @@
-FROM node:22-bookworm-slim AS web
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web
 WORKDIR /source
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY vite.config.ts tsconfig.json ./
 COPY frontend ./frontend
+COPY resources/views/portal ./resources/views/portal
+COPY resources/views/components/portal ./resources/views/components/portal
 RUN npm run build
 
-FROM phpswoole/swoole:php8.2-alpine AS legacy
+FROM phpswoole/swoole:php8.2-alpine@sha256:611d529a26a38ec2a10dd99b53ac71c1698c8c64f125f61c7d36311891c2c39f AS legacy
 
-COPY --from=mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
+COPY --from=mlocati/php-extension-installer:latest@sha256:584fcc217b94a10187367552f6571cd8680ee4bf22bd752f1087a7d55e35e7de /usr/bin/install-php-extensions /usr/local/bin/
 
 # Install PHP extensions one by one with lower optimization level for ARM64 compatibility
 RUN CFLAGS="-O0" install-php-extensions pcntl && \
