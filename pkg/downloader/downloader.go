@@ -1,6 +1,7 @@
 package downloader
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,9 +9,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -18,18 +20,17 @@ import (
 
 // DownloadTask 下载任务
 type DownloadTask struct {
-	URL       string // 下载地址
-	DestPath  string // 目标路径
-	SHA256URL string // SHA256 校验文件 URL（可选）
-	SHA256    string // 已从发行元数据取得的摘要（可选）
-	Name      string // 显示名称
+	URL      string // 下载地址
+	DestPath string // 目标路径
+	SHA256   string // 从可信发行元数据取得的必需摘要
+	Name     string // 显示名称
 }
 
 const maxDownloadSize = 256 << 20
 
 var downloadClient = &http.Client{
 	CheckRedirect: func(next *http.Request, previous []*http.Request) error {
-		if len(previous) >= 5 || next.URL.Scheme != "https" || next.URL.User != nil {
+		if len(previous) >= 5 || !validAssetURL(next.URL, true) {
 			return http.ErrUseLastResponse
 		}
 		next.Header.Del("Referer")
@@ -37,10 +38,25 @@ var downloadClient = &http.Client{
 	},
 }
 
+func validAssetURL(u *url.URL, redirect bool) bool {
+	if u.Scheme != "https" || u.User != nil || u.Opaque != "" || u.Fragment != "" ||
+		u.Host != u.Hostname() || u.Path == "" {
+		return false
+	}
+	switch u.Host {
+	case "github.com":
+		return u.RawQuery == "" && !u.ForceQuery
+	case "release-assets.githubusercontent.com", "objects.githubusercontent.com":
+		return redirect
+	default:
+		return false
+	}
+}
+
 func fetchHTTPS(ctx context.Context, target string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil || req.URL.Scheme != "https" || req.URL.User != nil || req.URL.Hostname() == "" {
-		return nil, errors.New("下载地址必须使用 HTTPS 且不含凭证")
+	if err != nil || !validAssetURL(req.URL, false) {
+		return nil, errors.New("下载地址必须是无凭证的 GitHub HTTPS 资源")
 	}
 	response, err := downloadClient.Do(req)
 	if err != nil {
@@ -74,6 +90,10 @@ func DownloadAll(ctx context.Context, tasks []DownloadTask, progress func(name s
 
 // DownloadOne 单文件下载 + SHA256 校验
 func DownloadOne(ctx context.Context, task DownloadTask) error {
+	expected, err := hex.DecodeString(task.SHA256)
+	if err != nil || len(expected) != sha256.Size {
+		return errors.New("下载前需要有效的可信 SHA256")
+	}
 	// 确保目标目录存在
 	if err := os.MkdirAll(filepath.Dir(task.DestPath), 0755); err != nil {
 		return fmt.Errorf("创建目录失败: %w", err)
@@ -113,14 +133,7 @@ func DownloadOne(ctx context.Context, task DownloadTask) error {
 		return errors.New("下载文件为空或超出大小限制")
 	}
 
-	expectedHash := task.SHA256
-	if expectedHash == "" && task.SHA256URL != "" {
-		expectedHash, err = fetchExpectedHash(ctx, task.SHA256URL, filepath.Base(task.DestPath))
-		if err != nil {
-			return fmt.Errorf("获取 SHA256 校验值失败: %w", err)
-		}
-	}
-	if expectedHash != "" && !strings.EqualFold(hex.EncodeToString(hasher.Sum(nil)), expectedHash) {
+	if !bytes.Equal(hasher.Sum(nil), expected) {
 		return errors.New("SHA256 校验失败")
 	}
 	if err := tmpFile.Sync(); err != nil {
@@ -138,39 +151,31 @@ func DownloadOne(ctx context.Context, task DownloadTask) error {
 	return nil
 }
 
-// fetchExpectedHash 从 SHA256 校验文件获取期望的哈希值
-func fetchExpectedHash(ctx context.Context, sha256URL, filename string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	resp, err := fetchHTTPS(ctx, sha256URL)
+// VerifySHA256 checks an existing staged asset before a generation is reused.
+func VerifySHA256(path, digest string) error {
+	expected, err := hex.DecodeString(digest)
+	if err != nil || len(expected) != sha256.Size {
+		return errors.New("需要有效的可信 SHA256")
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return "", err
+		return err
 	}
-	defer resp.Body.Close()
-
-	const maxDigestSize = 64 << 10
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDigestSize+1))
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
-		return "", err
+		return err
 	}
-	if len(body) > maxDigestSize {
-		return "", errors.New("SHA256 文件超出大小限制")
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() <= 0 || info.Size() > maxDownloadSize {
+		return errors.New("现有资产类型、权限或大小无效")
 	}
-
-	// 解析 SHA256SUMS 格式: "hash  filename" 或纯 hash
-	lines := strings.Split(strings.TrimSpace(string(body)), "\n")
-	for _, line := range lines {
-		parts := strings.Fields(line)
-		if len(parts) == 0 || len(parts[0]) != 2*sha256.Size {
-			continue
-		}
-		if _, err := hex.DecodeString(parts[0]); err != nil {
-			continue
-		}
-		if (len(parts) == 2 && strings.TrimPrefix(parts[1], "*") == filename) || (len(parts) == 1 && len(lines) == 1) {
-			return parts[0], nil
-		}
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(f, maxDownloadSize+1))
+	if err != nil {
+		return err
 	}
-
-	return "", fmt.Errorf("未找到 %s 的校验值", filename)
+	if n == 0 || n > maxDownloadSize || !bytes.Equal(hash.Sum(nil), expected) {
+		return errors.New("现有资产大小或 SHA256 校验失败")
+	}
+	return nil
 }

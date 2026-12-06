@@ -60,6 +60,7 @@ type Section =
 const prefix = `/api/v2/${encodeURIComponent(window.VASMAX_ADMIN_PATH)}`;
 const sessionKey = "vasmax.admin.authorization";
 const sessionExpiredKey = "vasmax.admin.session-expired";
+const logoutResultKey = "vasmax.admin.logout-result";
 // The existing published admin stores its bearer in a JSON envelope under this key.
 try {
     const saved = JSON.parse(
@@ -476,6 +477,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
     const [error, setError] = useState(() => sessionStorage.getItem(sessionExpiredKey) ? "管理会话已失效，请重新登录。" : "");
     const [busy, setBusy] = useState(false);
     const [passwordSetup, setPasswordSetup] = useState(false);
+    const [logoutResult, setLogoutResult] = useState(() => sessionStorage.getItem(logoutResultKey));
     const captchaHost = useRef<HTMLDivElement>(null);
     const providerRef = useRef<any>(null);
     const siteKey = useRef("");
@@ -503,6 +505,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
     }, []);
     useEffect(() => {
         sessionStorage.removeItem(sessionExpiredKey);
+        sessionStorage.removeItem(logoutResultKey);
         void refresh();
     }, [refresh]);
     const external = bundle?.types?.some(
@@ -594,6 +597,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
         setBusy(true);
         setError("");
         setPasswordSetup(false);
+        setLogoutResult(null);
         try {
             const form: RecordValue = {
                 ...(username.includes("@")
@@ -657,6 +661,13 @@ function Login({ onLogin }: { onLogin: () => void }) {
                 <div className="brandmark">V</div>
                 <h1>VasmaX 管理中心</h1>
                 <p>使用管理员账号登录</p>
+                {logoutResult && (
+                    <p role="status" className={logoutResult === "confirmed" ? "alert success" : "alert error"}>
+                        {logoutResult === "confirmed"
+                            ? "本机登录已清除，服务端已确认注销。"
+                            : "本机登录已清除，服务端注销未获确认。"}
+                    </p>
+                )}
                 <label>
                     用户名或邮箱
                     <input
@@ -1268,6 +1279,7 @@ function OnlineConnections({
 
 function App() {
     const [logged, setLogged] = useState(!!sessionStorage.getItem(sessionKey));
+    const [signingOut, setSigningOut] = useState(false);
     const [requestedSection, setSection] = useState<Section>(() => {
         const section = new URLSearchParams(window.location.search).get("section");
         return section && Object.hasOwn(labels, section) ? section as Section : "overview";
@@ -1627,9 +1639,22 @@ function App() {
             }
         }
     }
-    const clearLogin = () => {
+    const clearLogin = async () => {
+        const token = sessionStorage.getItem(sessionKey);
         sessionStorage.removeItem(sessionKey);
+        sessionStorage.removeItem(sessionExpiredKey);
         localStorage.removeItem("XBOARD_ACCESS_TOKEN");
+        setSigningOut(true);
+        if (token) {
+            try {
+                const revoked = await request("/api/v1/passport/auth/logout", {
+                    method: "POST", headers: { Authorization: token }, signal: AbortSignal.timeout(8000),
+                }, false);
+                sessionStorage.setItem(logoutResultKey, revoked === true ? "confirmed" : "unconfirmed");
+            } catch {
+                sessionStorage.setItem(logoutResultKey, "unconfirmed");
+            }
+        }
         window.location.reload();
     };
     const closeUserForm = () => {
@@ -1644,6 +1669,7 @@ function App() {
         setConfirmPassword("");
         setError("");
     };
+    if (signingOut) return <div className="login-screen"><p role="status">本机登录已清除，正在确认服务端注销…</p></div>;
     if (!logged) return <Login onLogin={() => setLogged(true)} />;
     if (!adminSession || !section) {
         return <div className="login-screen"><section className="panel">
@@ -1652,7 +1678,7 @@ function App() {
                 <p role="alert">{adminSessionError || "当前账号没有管理页面权限。"}</p>
                 <div className="inline-actions">
                     <Button variant="outline" onClick={() => setSessionRetry((value) => value + 1)}>重试</Button>
-                    <Button onClick={clearLogin}>返回登录</Button>
+                    <Button onClick={() => void clearLogin()}>返回登录</Button>
                 </div>
             </> : <p role="status">正在验证管理权限…</p>}
         </section></div>;
@@ -1728,17 +1754,7 @@ function App() {
                     ))}
                 </nav>
                 <div className="sidebar-foot">
-                    <button
-                        onClick={() =>
-                            void run(async () => {
-                                try {
-                                    await send("/api/v1/passport/auth/logout", {});
-                                } finally {
-                                    clearLogin();
-                                }
-                            })
-                        }
-                    >
+                    <button onClick={() => void clearLogin()}>
                         退出登录
                     </button>
                 </div>

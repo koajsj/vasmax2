@@ -67,11 +67,11 @@ panel_preflight() {
     local compose_help
     compose_help="$(panel_docker compose up --help)" && [[ "$compose_help" == *--wait-timeout* ]] ||
         { panel_fail 'Docker Compose 插件需要支持 up --wait-timeout。'; return 1; }
-    panel_docker info >/dev/null 2>&1 || { panel_fail 'Docker 守护进程不可访问。'; return 1; }
     panel_check_engine || return 1
     local docker_root
-    docker_root="$(panel_docker info --format '{{.DockerRootDir}}')" &&
-        [[ "$docker_root" == /* ]] && check_free_space "$docker_root" 6291456 || return 1
+    docker_root="$(panel_docker info --format '{{.DockerRootDir}}')" && [[ "$docker_root" == /* ]] ||
+        { panel_fail '无法读取本机 Docker 数据目录。'; return 1; }
+    check_free_space "$docker_root" 6291456 || return 1
     [ -f "$candidate/panel/Dockerfile" ] && [ -f "$candidate/deploy/panel.compose.yaml" ] || { panel_fail '候选源码缺少面板文件。'; return 1; }
     [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { panel_fail '候选版本必须是完整提交哈希。'; return 1; }
     panel_check_owned || return 1
@@ -118,10 +118,13 @@ panel_preflight() {
             panel_log '网站在宿主机使用 80/tcp 与 443/tcp。请核对宿主机和云安全组的入站规则。'
         fi
         if [[ -z "$resource_profile" ]]; then
-            local memory_kib
-            memory_kib="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo)" || return 1
             resource_profile=standard
-            if ((memory_kib < 3145728 || $(nproc) < 2)); then resource_profile=low; fi
+            if host_uses_low_resources; then
+                resource_profile=low
+            elif (($? != 1)); then
+                panel_fail '无法读取主机 CPU 和内存，请显式指定资源档位。'
+                return 1
+            fi
             panel_log "根据本机资源选择 $resource_profile 档。"
         fi
         local listeners
@@ -159,7 +162,7 @@ panel_valid_admin_account() {
 }
 
 panel_initial_config() {
-    local secret_db secret_root secret_redis app_key app_url hsts=false config_dir state_dir temp workspace buffer_pool mysql_connections mysql_temp_memory
+    local secret_db secret_root secret_redis app_key app_url hsts=false config_dir state_dir temp workspace buffer_pool mysql_connections mysql_temp_memory redis_memory
     config_dir="$deploy_config/panel"; state_dir="$deploy_state/panel"
     [ ! -e "$config_dir/panel.env" ] && [ ! -e "$state_dir/.owner" ] || { panel_fail '检测到已有面板配置，拒绝覆盖。'; return 1; }
     private_directory "$config_dir" && private_directory "$state_dir" || return 1
@@ -169,8 +172,8 @@ panel_initial_config() {
     app_url="https://$panel_domain"
     [[ "$panel_web_mode" != nginx ]] || hsts=true
     case "${resource_profile:-standard}" in
-        low) buffer_pool=96M; mysql_connections=32; mysql_temp_memory=32M ;;
-        *) buffer_pool=128M; mysql_connections=64; mysql_temp_memory=128M ;;
+        low) buffer_pool=96M; mysql_connections=32; mysql_temp_memory=32M; redis_memory=96mb ;;
+        *) buffer_pool=128M; mysql_connections=64; mysql_temp_memory=128M; redis_memory=192mb ;;
     esac
     umask 077
     temp="$workspace/panel.env"
@@ -224,7 +227,7 @@ CONFIG
     printf 'MYSQL_ROOT_PASSWORD=%s\n' "$secret_root" > "$temp"
     chmod 0600 "$temp" || return 1
     temp="$workspace/redis.conf"
-    printf 'bind 0.0.0.0\nprotected-mode yes\nrequirepass %s\nappendonly yes\nmaxmemory-policy noeviction\ndir /data\n' "$secret_redis" > "$temp"
+    printf 'bind 0.0.0.0\nprotected-mode yes\nrequirepass %s\nappendonly yes\nmaxmemory %s\nmaxmemory-policy noeviction\ndir /data\n' "$secret_redis" "$redis_memory" > "$temp"
     chmod 0644 "$temp" && sync -f "$workspace" && mv -T -- "$workspace" "$config_dir" &&
         sync "$deploy_config" && panel_write_owner
 }
@@ -441,7 +444,6 @@ panel_backup() {
     panel_docker cp "$redis_container:/data/dump.rdb" "$backup_dir/panel-redis.rdb" || return 1
     [[ -s "$backup_dir/panel-redis.rdb" ]] || return 1
     tar --one-file-system -C "$deploy_state/panel" -czf "$backup_dir/panel-storage.tar.gz" storage || return 1
-    tar -tzf "$backup_dir/panel-storage.tar.gz" >/dev/null || return 1
     temp="$backup_dir/panel-sha256.txt"
     (cd "$backup_dir" && sha256sum panel.env mysql-root.env redis.conf panel-mysql.sql panel-redis.rdb panel-storage.tar.gz > "$temp") || return 1
     chmod 0600 "$backup_dir"/panel* "$backup_dir/redis.conf" "$backup_dir/mysql-root.env" || return 1
@@ -531,7 +533,12 @@ panel_verify_https() {
             --connect-timeout 8 --max-time 15 --output /dev/null --write-out '%{http_code}' "https://$host$path")" &&
             [[ "$status" == 200 ]] || { panel_fail "无法通过 HTTPS 检查 $host$path。"; return 1; }
     done
-    panel_log "已检查 HTTPS 证书和用户、管理入口。"
+    if [[ -n "$address" ]]; then
+        panel_log '本机回环 HTTPS 已检查证书及用户、管理入口。公网入口待从外部网络核对。'
+    else
+        panel_log '已从当前主机经 DNS 检查 HTTPS 证书及两个入口。外部访问需另行核对。'
+    fi
+    panel_log '本次探测未验证客户端订阅导入或实际流量转发。'
 }
 
 panel_admin_url() {
@@ -580,6 +587,32 @@ panel_ops_report() (
         secret_file "$backup_dir/SHA256SUMS" && secret_file "$backup_dir/panel-sha256.txt"; then
         printf -v sealed_backup '"%s"' "$backup_id"
     fi
+    local resource=null configured redis_info redis_memory=null redis_limit=null redis_oom=null redis_aof_cow=null key value
+    configured="$(panel_env VASMAX_RESOURCE_PROFILE)" || configured=
+    case "$configured" in low|standard|custom) printf -v resource '"%s"' "$configured" ;; esac
+    if redis_info="$(panel_compose exec -T redis sh -ec '
+        export REDISCLI_AUTH="$REDIS_PASSWORD"
+        exec timeout 6 redis-cli --raw INFO memory persistence errorstats
+    ' 2>/dev/null)"; then
+        while IFS=: read -r key value; do
+            value="${value%$'\r'}"
+            case "$key" in
+                errorstat_OOM) value="${value#count=}" ;;
+                used_memory|maxmemory|aof_last_cow_size) ;;
+                *) continue ;;
+            esac
+            [[ "$value" =~ ^(0|[1-9][0-9]{0,15})$ ]] || continue
+            case "$key" in
+                errorstat_OOM) redis_oom="$value" ;;
+                used_memory) redis_memory="$value" ;;
+                maxmemory) redis_limit="$value" ;;
+                aof_last_cow_size) redis_aof_cow="$value" ;;
+            esac
+        done <<< "$redis_info"
+    fi
+    if [[ "$redis_oom" != null && "$redis_oom" != 0 ]]; then
+        panel_log 'Redis 自进程启动或计数重置以来曾因内存上限拒绝写入。请检查队列、会话和持久化空间。'
+    fi
     local report="$deploy_state/panel/ops/summary.json" temp
     if [[ -e "$report" || -L "$report" ]]; then owned_file "$report" || return 1; fi
     temp="$(mktemp "$deploy_state/.ops-report.XXXXXXXX")" || return 1
@@ -591,8 +624,8 @@ panel_ops_report() (
             printf -v sealed_backup '"%s"' "$backup_id"
         fi
     fi
-    printf '{\n  "checked_at": %s,\n  "revision": "%s",\n  "certificate_expires_at": %s,\n  "sealed_backup": %s\n}\n' \
-        "$(date -u +%s)" "$revision" "$expires" "$sealed_backup" >"$temp" &&
+    printf '{\n  "checked_at": %s,\n  "revision": "%s",\n  "certificate_expires_at": %s,\n  "resource_profile": %s,\n  "redis_used_bytes": %s,\n  "redis_limit_bytes": %s,\n  "redis_oom_replies": %s,\n  "redis_last_aof_cow_bytes": %s,\n  "sealed_backup": %s\n}\n' \
+        "$(date -u +%s)" "$revision" "$expires" "$resource" "$redis_memory" "$redis_limit" "$redis_oom" "$redis_aof_cow" "$sealed_backup" >"$temp" &&
         atomic_file "$temp" "$report" 0644
 )
 
@@ -649,7 +682,7 @@ panel_activate() {
         fi
         panel_compose run --rm -T --no-deps --entrypoint php panel /www/artisan migrate:status --no-ansi 2>/dev/null |
             awk '$1 ~ /^[0-9][0-9][0-9][0-9]_[A-Za-z0-9_]+$/ && ($NF=="Ran" || $NF=="Pending") {print $1, $NF}' \
-                > "$backup_dir/.panel-migration-status.log" || return 1
+                >> "$log_file" || return 1
     fi
     if [[ "$panel_state" == running || -f "$deploy_state/uninstalled" ]]; then
         panel_compose up -d --no-deps panel && panel_wait_ready || return 1
@@ -701,14 +734,18 @@ panel_service() {
     esac
 }
 
-panel_stage_restore() {
-    local source_dir=${1:?backup path required} members expected
-    [ -f "$source_dir/panel-sha256.txt" ] || { panel_fail '备份校验清单不存在。'; return 1; }
-    expected="$(printf '%s\n' panel.env mysql-root.env redis.conf panel-mysql.sql panel-redis.rdb panel-storage.tar.gz)"
-    members="$(awk 'NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-f]/ {exit 1} {print $2}' "$source_dir/panel-sha256.txt")" &&
-        [[ "$members" == "$expected" ]] ||
-        { panel_fail '面板备份清单与预期文件不一致。'; return 1; }
-    (cd "$source_dir" && sha256sum -c --strict --quiet panel-sha256.txt) || { panel_fail '备份校验失败。'; return 1; }
-    tar -tzf "$source_dir/panel-storage.tar.gz" >/dev/null || return 1
-    panel_log '备份已校验，尚未覆盖数据库或文件。'
+panel_verify_backup_manifest() {
+    local source_dir="$1" verified_manifest="$2"
+    # Keep the panel-only manifest for existing operators. Its entries must
+    # match the verified bundle, which already hashed all six files.
+    awk '
+        BEGIN {
+            count = split("panel.env mysql-root.env redis.conf panel-mysql.sql panel-redis.rdb panel-storage.tar.gz", expected)
+        }
+        NR == FNR { sums[substr($2, 3)] = $1; next }
+        NF != 2 || FNR > count || $2 != expected[FNR] || ("x" $1) != ("x" sums[$2]) { exit 1 }
+        { entries++ }
+        END { if (entries != count) exit 1 }
+    ' "$verified_manifest" "$source_dir/panel-sha256.txt" ||
+        { panel_fail '面板备份清单与封存摘要不一致。'; return 1; }
 }

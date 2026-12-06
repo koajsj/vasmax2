@@ -641,13 +641,27 @@ func (m *Manager) MergeSingBoxConfig() error {
 // TestXrayConfig validates the generated Xray config directory before reload
 // or restart so a bad write cannot immediately replace the running service.
 func (m *Manager) TestXrayConfig() error {
+	assets, err := xrayGeoSelection()
+	if err != nil {
+		return err
+	}
+	return m.testXrayWithAssets(assets)
+}
+
+func (m *Manager) testXrayWithAssets(assets string) error {
 	m.syncConfiguredPaths()
 	if !fileExists(m.xray.BinaryPath) {
 		return fmt.Errorf("xray binary not found: %s", m.xray.BinaryPath)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := exec.CommandContext(ctx, m.xray.BinaryPath, "test", "-confdir", m.xray.ConfDir).Run(); err != nil {
+	command := exec.CommandContext(ctx, m.xray.BinaryPath, "test", "-confdir", m.xray.ConfDir)
+	if assets != "" {
+		command.Env = os.Environ()
+		command.Env = slices.DeleteFunc(command.Env, func(v string) bool { return strings.HasPrefix(v, "xray.location.asset=") })
+		command.Env = append(command.Env, xrayAssetEnv+assets)
+	}
+	if err := command.Run(); err != nil {
 		return fmt.Errorf("xray config validation failed: %w", err)
 	}
 	return nil
@@ -972,6 +986,7 @@ StartLimitBurst=5
 [Service]
 Type=simple
 ExecStart=%s run -confdir %s
+EnvironmentFile=-%s
 %sUMask=0027
 NoNewPrivileges=yes
 Restart=on-failure
@@ -982,7 +997,7 @@ LimitNOFILE=1000000
 
 [Install]
 WantedBy=multi-user.target
-`, unitArgument(m.xray.BinaryPath), unitArgument(m.xray.ConfDir), m.flowEnvironment("xray"))
+`, unitArgument(m.xray.BinaryPath), unitArgument(m.xray.ConfDir), xrayGeoEnv, m.flowEnvironment("xray"))
 }
 
 func (m *Manager) installSingBox(ctx context.Context, installUnit bool) error {
@@ -1117,7 +1132,14 @@ func (m *Manager) verifyFlowUnit(service, binary, option, path, coreName string)
 			settings[key] = value
 		}
 	}
-	if settings["NeedDaemonReload"] != "no" || settings["EnvironmentFiles"] != "" || settings["UnsetEnvironment"] != "" {
+	environmentFile := ""
+	if coreName == "xray" {
+		environmentFile = xrayGeoEnv + " (ignore_errors=yes)"
+		if _, err := readGeoSelection(xrayGeoEnv, false); err != nil {
+			return err
+		}
+	}
+	if settings["NeedDaemonReload"] != "no" || settings["EnvironmentFiles"] != environmentFile || settings["UnsetEnvironment"] != "" {
 		return fmt.Errorf("systemd unit %s has unapplied settings or environment overrides", service)
 	}
 	expectedArgs := binary + " run " + option + " " + path

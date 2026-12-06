@@ -1,0 +1,41 @@
+name: Static source checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Inspect tracked source syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GOTOOLCHAIN=local
+          git ls-files -z -- '*.go' | xargs -0r gofmt -l > "$RUNNER_TEMP/unformatted"
+          if [[ -s "$RUNNER_TEMP/unformatted" ]]; then
+            cat "$RUNNER_TEMP/unformatted"
+            exit 1
+          fi
+          git ls-files -z -- '*.sh' | xargs -0r -n1 bash -n --
+          git ls-files -z -- 'panel/*.php' ':(exclude,glob)panel/**/*.blade.php' |
+            xargs -0r -n1 php -n -l
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          paths = subprocess.check_output(["git", "ls-files", "-z", "--", "*.json"])
+          for raw in paths.split(b"\0"):
+              if raw:
+                  path = pathlib.Path(raw.decode())
+                  json.loads(path.read_bytes())
+          PY
+          git ls-files -z -- '*.yml' '*.yaml' |
+            xargs -0r ruby -rpsych -e 'ARGV.each { |path| Psych.parse_stream(File.read(path)) }' --

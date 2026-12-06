@@ -185,6 +185,7 @@ func generateSubscribeLocation(directory string) string {
 	b.WriteString("        error_log /dev/null crit;\n")
 	b.WriteString("        autoindex off;\n")
 	b.WriteString("        disable_symlinks on;\n")
+	b.WriteString("        open_file_cache off;\n")
 	b.WriteString("        default_type 'text/plain; charset=utf-8';\n")
 	b.WriteString("        add_header Cache-Control 'private, no-store' always;\n")
 	b.WriteString("        add_header Referrer-Policy no-referrer always;\n")

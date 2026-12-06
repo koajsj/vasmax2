@@ -47,6 +47,11 @@ class SystemController extends Controller
             'certificate_expires_at' => $expires,
             'certificate' => $certificate,
             'sealed_backup' => $report['sealed_backup'] ?? null,
+            'resource_profile' => $report['resource_profile'] ?? null,
+            'redis_used_bytes' => $report['redis_used_bytes'] ?? null,
+            'redis_limit_bytes' => $report['redis_limit_bytes'] ?? null,
+            'redis_oom_replies' => $report['redis_oom_replies'] ?? null,
+            'redis_last_aof_cow_bytes' => $report['redis_last_aof_cow_bytes'] ?? null,
             'schedule_running' => $this->getScheduleStatus(),
             'queue_running' => $this->getHorizonStatus(),
         ])->header('Cache-Control', 'no-store');

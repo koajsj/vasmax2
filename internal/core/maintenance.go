@@ -10,6 +10,31 @@ import (
 
 // Use the same kernel lock as both shell installers before changing a core binary.
 func lockCoreChange() (func(), error) {
+	unlock, err := lockCoreMaintenance()
+	if err != nil {
+		return nil, err
+	}
+	const deployment = "/var/lib/vasmax2"
+	if _, err := os.Lstat(deployment + "/uninstalled"); err == nil {
+		return unlock, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		unlock()
+		return nil, err
+	}
+	mode, err := os.ReadFile(deployment + "/current/deploy-mode")
+	if err == nil {
+		if value := strings.TrimSpace(string(mode)); value == "node" || value == "all" {
+			unlock()
+			return nil, errors.New("源码部署的核心由 install.sh vps update 统一升级")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+func lockCoreMaintenance() (func(), error) {
 	const lockDir = "/run/vasmax-installer"
 	const deployment = "/var/lib/vasmax2"
 	if os.Geteuid() != 0 {
@@ -41,22 +66,6 @@ func lockCoreChange() (func(), error) {
 	if _, err := os.Lstat(deployment + "/transaction"); !errors.Is(err, os.ErrNotExist) {
 		unlock()
 		return nil, errors.New("先使用 install.sh vps recover 完成源码部署事务")
-	}
-	if _, err := os.Lstat(deployment + "/uninstalled"); err == nil {
-		return unlock, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		unlock()
-		return nil, err
-	}
-	mode, err := os.ReadFile(deployment + "/current/deploy-mode")
-	if err == nil {
-		if value := strings.TrimSpace(string(mode)); value == "node" || value == "all" {
-			unlock()
-			return nil, errors.New("源码部署的核心由 install.sh vps update 统一升级")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		unlock()
-		return nil, err
 	}
 	return unlock, nil
 }

@@ -260,6 +260,25 @@ panel_web_install_timer() {
         systemctl daemon-reload && systemctl enable --now "$panel_web_timer"
 }
 
+panel_web_prepare_access_log() {
+    local path=/var/log/nginx/vasmax-panel-access.log
+    if [[ ! -d /var/log/nginx ]]; then
+        install -d -m 0750 -o root -g root /var/log/nginx || return 1
+    fi
+    local owner mode
+    read -r owner mode < <(stat -c '%u %a' /var/log/nginx) || return 1
+    [[ -d /var/log/nginx && ! -L /var/log/nginx && "$owner" == 0 && "$mode" =~ ^[0-7]{3,4}$ ]] &&
+        (( (8#$mode & 022) == 0 )) ||
+        { panel_fail '无法核对 Nginx 日志目录归属或写入权限。'; return 1; }
+    if [[ -e "$path" || -L "$path" ]]; then
+        [[ -f "$path" && ! -L "$path" ]] &&
+            [[ "$(stat -c '%a' -- "$path")" =~ ^6[04]0$ ]] ||
+            { panel_fail '托管 Nginx 访问日志不是受限的常规文件。'; return 1; }
+        return 0
+    fi
+    (set -o noclobber; : > "$path") && chmod 0640 -- "$path"
+}
+
 panel_web_activate() (
     panel_web_load || return 1
     [[ -n "$panel_web_mode" ]] || return 0
@@ -293,6 +312,7 @@ panel_web_activate() (
         return 0
     fi
 
+    panel_web_prepare_access_log || return 1
     if systemctl is-active --quiet nginx.service; then had_nginx=1; fi
     if [[ -e "$panel_web_site" || -L "$panel_web_site" ]]; then
         panel_web_site_owned && cp -- "$panel_web_site" "$work/previous-site" || return 1
@@ -396,5 +416,7 @@ panel_web_backup() (
         [[ "$before" == "$after" ]] ||
             { panel_fail '备份时网站证书发生更新。请稍后重试。'; return 1; }
     fi
-    printf '%s\n' 'panel_web=managed_nginx' >>"$backup_dir/backup-info"
+    local custom=absent
+    if [[ -n "$panel_cert_file" ]]; then custom=present; fi
+    printf '%s\n' 'panel_web=managed_nginx' "panel_custom_certificate=$custom" >>"$backup_dir/backup-info"
 )

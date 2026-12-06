@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,7 +41,7 @@ func ParseRemoteSubscription(input string) (*RemoteSubscription, error) {
 	if err := security.ValidateHTTPURL(rawURL); err != nil {
 		return nil, fmt.Errorf("URL 必须以 http:// 或 https:// 开头")
 	}
-	if alias == "" {
+	if alias == "" || strings.ContainsAny(alias, "\r\n\x00") {
 		return nil, fmt.Errorf("别名不能为空")
 	}
 	return &RemoteSubscription{URL: rawURL, Alias: alias}, nil
@@ -68,6 +69,9 @@ func FetchRemote(sub *RemoteSubscription) ([]byte, error) {
 	if err != nil {
 		return nil, errors.New("读取远程订阅内容失败")
 	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return nil, errors.New("远程订阅响应为空")
+	}
 	if len(data) > maxRemoteSubscription {
 		return nil, errors.New("远程订阅超出大小限制")
 	}
@@ -86,9 +90,9 @@ func MergeRemote(local []byte, remotes [][]byte, aliases []string) ([]byte, erro
 
 	// 解码并追加远程订阅
 	for i, remote := range remotes {
-		remoteDecoded, err := base64.StdEncoding.DecodeString(string(remote))
+		remoteDecoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(remote)))
 		if err != nil {
-			continue // 跳过解码失败的远程订阅
+			return nil, fmt.Errorf("第 %d 个远程订阅不是有效的 Base64", i+1)
 		}
 		alias := ""
 		if i < len(aliases) {
@@ -96,8 +100,14 @@ func MergeRemote(local []byte, remotes [][]byte, aliases []string) ([]byte, erro
 		}
 		remoteURIs := strings.Split(strings.TrimSpace(string(remoteDecoded)), "\n")
 		for _, uri := range remoteURIs {
+			uri = strings.TrimSpace(uri)
 			if uri == "" {
 				continue
+			}
+			parsed, err := url.Parse(uri)
+			if err != nil || parsed.Scheme == "" || !strings.HasPrefix(uri, parsed.Scheme+"://") ||
+				parsed.Host == "" || strings.ContainsAny(uri, " \t\r\x00") {
+				return nil, fmt.Errorf("第 %d 个远程订阅包含无效节点", i+1)
 			}
 			// 追加别名后缀到 fragment
 			if alias != "" {
@@ -135,14 +145,14 @@ func LoadRemoteSubscriptions(subscribeDir string) ([]RemoteSubscription, error) 
 	}
 	var subs []RemoteSubscription
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	for _, line := range lines {
+	for index, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
 		sub, err := ParseRemoteSubscription(line)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("第 %d 行远程订阅配置无效", index+1)
 		}
 		subs = append(subs, *sub)
 	}
@@ -175,7 +185,7 @@ func readRemoteSubscriptions(path string) ([]byte, error) {
 }
 
 // SaveRemoteSubscriptions 保存远程订阅列表到文件
-func SaveRemoteSubscriptions(subs []RemoteSubscription) error {
+func saveRemoteSubscriptions(subs []RemoteSubscription) error {
 	path := filepath.Join(privateSubscriptionBase, remoteSubscriptionFile)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err

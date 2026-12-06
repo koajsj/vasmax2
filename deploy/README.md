@@ -26,7 +26,7 @@ Laravel 的独立 `backup:database` 会读取连接实际配置，把 SQL 保存
 
 1. 默认使用 [Compose 样例](../panel/compose.vasmax.sample.yaml)。`Dockerfile` 从当前 `panel/` 打包 Laravel 和两套前端静态资源。Web、Horizon 队列和 Laravel 调度使用 UID 1000。宿主机入口为 `127.0.0.1:7001`，Redis 仅接入内部网络，无宿主机端口映射。选择外部私网 MySQL，样例内配置 `REDIS_HOST=redis`。
 2. 由部署账号创建权限受限的 `.env`，首次安装给初始化命令临时写权限。初始化仅接受空数据库，管理员密码以隐藏输入设置。正式运行前改为只读挂载，并确保面板进程可以读取。已有数据库使用升级命令，保留原 `APP_KEY` 和生产配置。
-3. 使用 [独立进程 Compose 样例](../panel/compose.sample.yaml) 时，确保 Web、队列与调度使用相同镜像。如果需要原节点 WebSocket，显式启用 `websocket` profile 并配置适用于该拓扑的代理。已有外部调度时应禁用重复调度进程。
+3. 使用 [独立进程 Compose 样例](../panel/compose.sample.yaml) 时，Web、队列和调度使用同一镜像及 `VASMAX_RESOURCE_PROFILE`。在 Compose 读取的 `.env` 中选择档位，Shell 环境中的同名变量优先。默认缺省档 `legacy` 保留 Octane 的自动 Worker 数。原节点 WebSocket 仍需显式启用 `websocket` profile 并配置代理。已有外部调度时应禁用重复调度进程。
 4. `/admin/` 为管理中心，`/` 为个人中心。`/account` 和原管理路径可继续访问。 [资源档位](../docs/LOW_RESOURCE_VPS.md)
 5. [Nginx 样例](nginx/panel.conf.example) 假定 Nginx 是 HTTPS 的唯一入口。反代覆盖转发头，禁用代理缓存，日志仅记录来源、方法、状态和耗时。不要在代理、CDN、APM 或错误追踪中采集订阅路径、查询参数、Authorization 或节点凭证。多层代理需明确哪一层可信，分别检查 IPv4、IPv6、TLS、取源和缓存。
 
@@ -48,7 +48,7 @@ Laravel 的独立 `backup:database` 会读取连接实际配置，把 SQL 保存
 - 新面板样例启用 `VASMAX_REQUIRE_FLOW_CORE=true`。已有部署先迁移面板、排空旧计量和退役不受控入站，再启用严格模式。节点设置 `node_heartbeat.flow_control`，使用独立签名凭证和同步 UTC 时钟。每个严格托管节点使用一个核心和相匹配的协议配置。确认实际核心二进制、有签名策略回执以及可用订阅，再逐批迁移。
 - 托管 socket、WAL 和二进制摘要归当前服务账户所有并置于私有目录。现有 VasmaX 管理器和核心之间使用仅所有者访问的 socket，当前套件默认给两者保留同一 Unix 用户。纯托管核心可在验证配置后应用 [systemd 限权样例](systemd/core-managed.conf.example) 将能力范围缩小到绑定服务端口。透明代理、网卡模式和旧自定义系统操作不适用该模板。保留系统单元厂商配置，通过本机 drop-in 单独管理限制。
 
-第一次激活导入的 `--node-config` 如在恢复时保留，可用原文件原样重试。安装器复核私有文件权限及内容，存在不同配置时拒绝覆盖。
+第一次激活时，显式指定的 `--node-config` 会随事务保存私有副本和摘要。续装读取该副本，内容缺失或已安装配置与其不同会停止恢复。旧事务缺少节点导入记录时需人工核对。
 
 ## 维护与卸载
 
@@ -56,6 +56,6 @@ Laravel 的独立 `backup:database` 会读取连接实际配置，把 SQL 保存
 
 节点先校验各核心候选配置，应用失败时恢复文件，并尝试把已接触的单元恢复到原运行状态。主机突然掉电时跨文件和服务操作仍可能中断。使用升级前备份确认各配置片段、合并文件和服务状态来自同一版本。旧节点 WebSocket 默认改为回环监听，容器或外部代理需要跨容器访问时应明确指定私网绑定及 TLS 入口。
 
-独立节点使用同机 Nginx 时，重新生成现有配置以应用后端回环绑定和订阅日志策略。订阅目录由 `paths.subscribe` 指定。私有配置根目录下的订阅文件可能无法由 Nginx 工作进程读取，可配置受控的独立目录并把它纳入备份。 [VPS 更新及验收](VPS.md#更新及日常操作)
+独立节点使用同机 Nginx 时，重新生成现有配置以应用后端回环绑定、订阅日志和禁止缓存静态订阅文件句柄的设置。通用订阅依赖的远程来源拉取失败时，发布命令报错；通用文件撤下后原地址返回 404。Clash 和 sing-box 本地格式不包含远程来源。订阅目录由 `paths.subscribe` 指定。私有配置根目录下的订阅文件可能无法由 Nginx 工作进程读取，可配置受控的独立目录并把它纳入备份。 [VPS 更新及验收](VPS.md#更新及日常操作)
 
 普通卸载保留配置、日志、WAL、签名密钥和回滚备份。源码部署先核对 systemd 归属和二进制摘要。独立安装找不到可核对的 systemd 服务时保留节点程序。显式 `uninstall --purge` 先要求默认核心停止并检查目录内的挂载点，然后在 `/var/backups/vasmax` 写入权限为 `0600` 的归档和 SHA256。归档失败时保留数据。自定义目录、OpenRC 服务和 sysctl 由部署者维护。卸载归档包含凭证，应在受控存储内加密保管。

@@ -119,7 +119,7 @@ func (m *CoreMenu) updateGeoData() {
 	if err := m.coreMgr.UpdateGeoData(ctx); err != nil {
 		PrintError(fmt.Sprintf("更新失败: %v", err))
 	} else {
-		PrintSuccess("GeoData 更新完成")
+		PrintSuccess("Xray GeoData 摘要校验与成对发布完成")
 		if err := core.InstallGeoDataCron(); err != nil {
 			PrintWarning(fmt.Sprintf("安装 GeoData 自动更新任务失败: %v", err))
 		} else {

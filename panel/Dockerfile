@@ -8,7 +8,7 @@ COPY resources/views/portal ./resources/views/portal
 COPY resources/views/components/portal ./resources/views/components/portal
 RUN npm run build
 
-FROM phpswoole/swoole:php8.2-alpine@sha256:611d529a26a38ec2a10dd99b53ac71c1698c8c64f125f61c7d36311891c2c39f AS legacy
+FROM phpswoole/swoole:6.3-php8.4-alpine@sha256:ff29a6f4252d43589dad7dcd69fd9200bf23badd4708ed5cc34f6f666420b84a AS legacy
 
 COPY --from=mlocati/php-extension-installer:latest@sha256:584fcc217b94a10187367552f6571cd8680ee4bf22bd752f1087a7d55e35e7de /usr/bin/install-php-extensions /usr/local/bin/
 
@@ -18,7 +18,7 @@ RUN CFLAGS="-O0" install-php-extensions pcntl && \
     install-php-extensions iconv && \
     install-php-extensions zip && \
     install-php-extensions redis && \
-    php --ri session >/dev/null && \
+    php --ri session >/dev/null && php --ri swoole >/dev/null && \
     apk --no-cache add shadow sqlite mysql-client mysql-dev mariadb-connector-c git patch supervisor redis && \
     addgroup -S -g 1000 www && adduser -S -G www -u 1000 www && \
     (getent group redis || addgroup -S redis) && \
@@ -38,6 +38,7 @@ COPY .docker/supervisor/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 RUN mkdir -p /data storage/app/public storage/framework/cache/data storage/framework/sessions \
         storage/framework/views storage/logs/supervisor storage/theme bootstrap/cache public/theme public/plugins \
     && composer install --no-cache --no-dev \
+    && composer check-platform-reqs --no-dev \
     && php artisan storage:link \
     && cp -r plugins/ /opt/default-plugins/ \
     && chown -R www:www storage bootstrap/cache public/theme public/plugins \

@@ -145,10 +145,10 @@ class Setting
     /**
      * 清空缓存
      */
-    private function flush(): void
+    public function flush(): void
     {
-        $this->cache->forget(self::CACHE_KEY);
         $this->loadedSettings = null;
         $this->loadFailed = false;
+        $this->cache->forget(self::CACHE_KEY);
     }
 }

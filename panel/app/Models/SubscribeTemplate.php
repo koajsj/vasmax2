@@ -39,13 +39,15 @@ class SubscribeTemplate extends Model
         });
     }
 
-    public static function setContent(string $name, ?string $content): void
+    public static function setContent(string $name, ?string $content, bool $invalidateCache = true): void
     {
         self::updateOrCreate(
             ['name' => $name],
             ['content' => $content]
         );
-        Cache::store('redis')->forget(self::$cachePrefix . $name);
+        if ($invalidateCache) {
+            self::flushCache($name);
+        }
     }
 
     public static function getAllContents(): array

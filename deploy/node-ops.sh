@@ -8,7 +8,7 @@ node_runtime_paths=(
     "${node_binaries[1]}" "${node_binaries[2]}" "${node_stamps[@]}"
     /etc/systemd/system/xray.service /etc/systemd/system/sing-box.service
 )
-node_include=(etc/vasmax var/log/vasmax)
+node_include=(etc/vasmax var/log/vasmax usr/local/xray-core/geodata)
 node_config_input=
 
 node_unit_owned() {
@@ -68,6 +68,45 @@ node_preflight() {
         [[ "$node_config" == /* ]] && secret_file "$node_config" || die '节点配置必须是 root 私有的绝对路径。'
         node_config_input="$node_config"
     fi
+}
+
+node_import_digest() {
+    local path="$1"
+    secret_file "$path" && [[ -s "$path" && "$(stat -c %s -- "$path")" -le 1048576 ]] || return 1
+    sha256sum < "$path" | awk '{print $1}'
+}
+
+node_verify_config_intent() {
+    local saved="$pending/import-node.yaml"
+    if ((!has_node)); then return 0; fi
+    case "$node_config_intent" in
+        explicit|empty)
+            [[ "$node_config_digest" =~ ^[0-9a-f]{64}$ && "$(node_import_digest "$saved")" == "$node_config_digest" ]] ||
+                { die '待恢复节点配置缺失或与事务摘要不同。'; return 1; }
+            if [[ -n "$node_config" ]]; then
+                [[ "$node_config_intent" == explicit && "$node_config" == /* &&
+                    "$(node_import_digest "$node_config")" == "$node_config_digest" ]] ||
+                    { die '指定的配置与首次安装事务不一致。'; return 1; }
+            fi
+            if [[ -e "$CONFIG_FILE" || -L "$CONFIG_FILE" ]]; then
+                secret_file "$CONFIG_FILE" && cmp -s -- "$saved" "$CONFIG_FILE" ||
+                    { die '已安装节点配置与事务不同，保留现场。'; return 1; }
+            fi
+            node_config=
+            node_config_input="$saved"
+            ;;
+        existing)
+            [[ -z "$node_config" ]] && secret_file "$CONFIG_FILE" ||
+                { die '原有节点配置缺失或不应在恢复时重新指定。'; return 1; }
+            ;;
+        bootstrap)
+            [[ -z "$node_config" ]] || { die '不能替换事务中的本机节点登记意图。'; return 1; }
+            ;;
+        *)
+            die '事务缺少可信节点配置意图，请保留待恢复记录并人工核对。'
+            return 1
+            ;;
+    esac
 }
 
 node_bootstrap_preflight() {
@@ -224,7 +263,7 @@ node_installed_verify() {
 }
 
 node_prepare() {
-    local dir="$candidate/node-artifacts" output tool toolchain type version build_jobs memory_kib go_package=golang
+    local dir="$candidate/node-artifacts" output tool toolchain type version build_jobs go_package=golang
     if [[ ! -e "$dir" && ! -L "$dir" ]]; then
         [[ "$operation" != rollback ]] || die '历史提交缺少已安装的节点工件。'
         if [[ "$OS_TYPE" == debian || "$OS_TYPE" == ubuntu ]]; then go_package=golang-go; fi
@@ -233,9 +272,13 @@ node_prepare() {
         toolchain="$(awk '$1=="go" {print $2}' "$candidate/go.mod")"
         tool="$(node_go "$toolchain")" || die "无法取得 Go $toolchain。"
         version="$(cat -- "$candidate/VERSION")"
-        memory_kib="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo)" || return 1
         build_jobs=2
-        if [[ "$resource_profile" == low ]] || ((memory_kib < 3145728 || $(nproc) < 2)); then build_jobs=1; fi
+        if [[ "$resource_profile" == low ]] || host_uses_low_resources; then
+            build_jobs=1
+        elif (($? != 1)); then
+            die '无法读取主机 CPU 和内存，请显式选择 Low 档。'
+            return 1
+        fi
         message "准备 Go 节点 $version。"
         (
             cd -- "$candidate"
@@ -302,12 +345,13 @@ node_stop() {
 }
 
 node_backup() {
-    local path index kind artifact inspector expected hash paths=()
+    local path index kind artifact inspector expected hash paths=() runtime_files=()
     for index in "${!node_runtime_paths[@]}"; do
         path="${node_runtime_paths[index]}"
         if [[ -e "$path" || -L "$path" ]]; then
             owned_file "$path" || return 1
             cp -p -- "$path" "$backup_dir/node-runtime/file-$index" || return 1
+            runtime_files+=("$index")
         fi
     done
     for path in "${node_include[@]}"; do
@@ -345,14 +389,20 @@ node_backup() {
     done
     if ((${#paths[@]})); then
         tar --one-file-system --exclude='*/control.sock' -C / -czf "$backup_dir/node-data.tar.gz" "${paths[@]}" || return 1
-        tar -tzf "$backup_dir/node-data.tar.gz" >/dev/null || return 1
+        printf '%s\n' 'node_data=present' >> "$backup_dir/backup-info" || return 1
+    else
+        printf '%s\n' 'node_data=absent' >> "$backup_dir/backup-info" || return 1
     fi
+    {
+        printf 'node_runtime_files='
+        if ((${#runtime_files[@]})); then printf '%s ' "${runtime_files[@]}"; fi
+        printf '\n'
+    } >> "$backup_dir/backup-info"
 }
 
 node_restore_runtime() {
     local switched="$1" index path state enabled status
     if ((switched)); then
-        verify_backup "${backup_dir##*/}" || return 1
         for index in 0 1 2; do
             read -r state enabled < "$backup_dir/node-runtime/service-$index" || return 1
             if [[ "$state" == absent ]]; then
@@ -392,10 +442,14 @@ node_restore_runtime() {
 }
 
 node_activate() {
-    local dir="$candidate/node-artifacts" action=install index kind binary stamp hash state enabled
+    local dir="$candidate/node-artifacts" action=install index kind binary stamp hash stamp_source state enabled
     check_install_paths || return 1
     ((node_service == 0)) || action=update
     if [[ -n "$node_config_input" ]]; then
+        [[ "$(node_import_digest "$node_config_input")" == "$node_config_digest" ]] ||
+            { die '节点配置快照在安装前缺失或变化。'; return 1; }
+        "$dir/VasmaX_linux_$ARCH" --validate-config -c "$node_config_input" >/dev/null 2>&1 ||
+            { die '事务中的节点配置未能通过候选节点校验。'; return 1; }
         private_directory "$CONFIG_DIR" || return 1
         if [[ -e "$CONFIG_FILE" || -L "$CONFIG_FILE" ]]; then
             secret_file "$CONFIG_FILE" && cmp -s -- "$node_config_input" "$CONFIG_FILE" ||
@@ -417,9 +471,9 @@ node_activate() {
         atomic_file "$dir/$binary" "${node_binaries[index]}" 0755 || return 1
         hash="$(awk 'NR == 1 {print $1}' "$dir/$binary.sha256")"
         [[ "$hash" =~ ^[0-9a-f]{64}$ ]] || return 1
-        printf '%s\n' "$hash" > "$backup_dir/.core-stamp"
-        atomic_file "$backup_dir/.core-stamp" "$stamp" 0600 || return 1
-        rm -f -- "$backup_dir/.core-stamp"
+        stamp_source="$(mktemp "$pending/.core-stamp.XXXXXXXX")" || return 1
+        printf '%s\n' "$hash" > "$stamp_source" && atomic_file "$stamp_source" "$stamp" 0600 || return 1
+        rm -f -- "$stamp_source" || return 1
     done
     node_installed_verify || die '已安装节点或核心与候选版本摘要不一致。'
     "$INSTALL_PATH" --validate-config -c "$CONFIG_FILE" >/dev/null 2>&1 || die '已安装的节点配置未通过校验。'

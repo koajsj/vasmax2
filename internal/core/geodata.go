@@ -2,17 +2,21 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"vasmax/internal/security"
 	"vasmax/pkg/downloader"
 )
 
 const (
-	geoIPURL   = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat"
-	geoSiteURL = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
+	xrayGeoDir   = "/usr/local/xray-core/geodata"
+	xrayGeoEnv   = xrayGeoDir + "/current.env"
+	xrayAssetEnv = "XRAY_LOCATION_ASSET="
 )
 
 var (
@@ -20,58 +24,265 @@ var (
 	geoDataLogDir   = "/var/log/vasmax"
 )
 
-// UpdateGeoData 从 GitHub Releases 下载 GeoIP/GeoSite 数据
+// UpdateGeoData publishes both Xray assets through one durable generation pointer.
 func (m *Manager) UpdateGeoData(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
-	tasks := []downloader.DownloadTask{}
-
-	// Xray-core GeoData
-	if fileExists(m.xray.BinaryPath) {
-		xrayDataDir := "/usr/local/xray-core/"
-		tasks = append(tasks,
-			downloader.DownloadTask{URL: geoIPURL, DestPath: filepath.Join(xrayDataDir, "geoip.dat"), Name: "geoip.dat (xray)"},
-			downloader.DownloadTask{URL: geoSiteURL, DestPath: filepath.Join(xrayDataDir, "geosite.dat"), Name: "geosite.dat (xray)"},
-		)
+	unlock, err := lockCoreMaintenance()
+	if err != nil {
+		return err
 	}
+	defer unlock()
 
-	// sing-box GeoData
-	if fileExists(m.singbox.BinaryPath) {
-		singboxDataDir := "/usr/local/sing-box/"
-		tasks = append(tasks,
-			downloader.DownloadTask{URL: geoIPURL, DestPath: filepath.Join(singboxDataDir, "geoip.dat"), Name: "geoip.dat (singbox)"},
-			downloader.DownloadTask{URL: geoSiteURL, DestPath: filepath.Join(singboxDataDir, "geosite.dat"), Name: "geosite.dat (singbox)"},
-		)
+	if !fileExists(m.xray.BinaryPath) {
+		return errors.New("GeoData 需要已安装的 Xray；sing-box 使用独立规则集")
 	}
-
-	if len(tasks) == 0 {
-		return fmt.Errorf("未检测到已安装的代理核心")
+	if _, err := managedUnit(m.xray.ServiceName, m.xray.BinaryPath); err != nil {
+		return err
 	}
-
-	if err := downloader.DownloadAll(ctx, tasks, func(name string, pct int) {
-		if m.logger != nil {
-			m.logger.WithField("file", name).Info("GeoData 下载完成")
+	running, err := m.ServiceRunning("xray")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(xrayGeoDir, 0700); err != nil {
+		return err
+	}
+	if err := validateGeoDirectory(xrayGeoDir); err != nil {
+		return err
+	}
+	if err := syncGeoDirectory(filepath.Dir(xrayGeoDir)); err != nil {
+		return err
+	}
+	current, err := readGeoSelection(xrayGeoEnv, false)
+	if err != nil {
+		return err
+	}
+	appliedPath := xrayGeoDir + "/applied.env"
+	previousPath := xrayGeoDir + "/previous.env"
+	applied, err := readGeoSelection(appliedPath, false)
+	if err != nil {
+		return err
+	}
+	rollback := current
+	if current != applied {
+		// A previous invocation may have published the pointer before it
+		// confirmed the restart. Keep the last known good pair in this case.
+		rollback = applied
+		if rollback == "" && current != "" {
+			rollback, err = readGeoSelection(previousPath, true)
+			if err != nil {
+				return err
+			}
 		}
-	}); err != nil {
-		return fmt.Errorf("更新 GeoData 失败: %w", err)
 	}
 
-	// 重载核心
-	needed := m.neededCores()
-	var reloadErrors []error
-	if needed["xray"] {
-		if err := m.RestartXray(); err != nil {
-			reloadErrors = append(reloadErrors, fmt.Errorf("重启 Xray: %w", err))
+	tasks, release, err := officialReleaseAssets(ctx, "Loyalsoldier/v2ray-rules-dat", func(string) []string {
+		return []string{"geoip.dat", "geosite.dat"}
+	})
+	if err != nil {
+		return err
+	}
+	stage, err := os.MkdirTemp(xrayGeoDir, ".download-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	for i := range tasks {
+		tasks[i].DestPath = filepath.Join(stage, tasks[i].Name)
+	}
+	if err := downloader.DownloadAll(ctx, tasks, nil); err != nil {
+		return fmt.Errorf("下载并核对 Xray GeoData: %w", err)
+	}
+	receipt, err := json.Marshal(release)
+	if err != nil {
+		return err
+	}
+	if err := security.AtomicWrite(filepath.Join(stage, "upstream-release.json"), receipt, 0600); err != nil {
+		return err
+	}
+	if err := syncGeoDirectory(stage); err != nil {
+		return err
+	}
+
+	// Reuse identical verified generations. The content address also makes a
+	// retry after interruption use the same directory without rewriting it.
+	generation := filepath.Join(xrayGeoDir, "generation-"+strings.ToLower(tasks[0].SHA256+tasks[1].SHA256))
+	if err := os.Rename(stage, generation); err != nil {
+		if verifyErr := validateGeoDirectory(generation); verifyErr != nil {
+			return errors.Join(err, verifyErr)
+		}
+		for _, task := range tasks {
+			if err := downloader.VerifySHA256(filepath.Join(generation, task.Name), task.SHA256); err != nil {
+				return err
+			}
 		}
 	}
-	if needed["singbox"] {
-		if err := m.RestartSingBox(); err != nil {
-			reloadErrors = append(reloadErrors, fmt.Errorf("重启 sing-box: %w", err))
+	if err := syncGeoDirectory(xrayGeoDir); err != nil {
+		return err
+	}
+	if running || m.neededCores()["xray"] {
+		if err := m.verifyFlowBinary("xray", m.xray.BinaryPath); err != nil {
+			return err
+		}
+		if err := m.testXrayWithAssets(generation); err != nil {
+			return err
+		}
+		if err := m.ensureXrayService(); err != nil {
+			return err
+		}
+	}
+	if current != generation {
+		// Preserve recovery information, including a previously unmanaged pair.
+		if err := security.AtomicWrite(previousPath, geoEnv(rollback), 0600); err != nil {
+			return err
+		}
+		if err := syncGeoDirectory(xrayGeoDir); err != nil {
+			return err
+		}
+		if applied == generation {
+			// The running process may have loaded an intervening generation.
+			// Retire the old confirmation before returning to the same pair.
+			if err := os.Remove(appliedPath); err != nil {
+				return err
+			}
+			if err := syncGeoDirectory(xrayGeoDir); err != nil {
+				return err
+			}
+			applied = ""
+		}
+		if err := security.AtomicWrite(xrayGeoEnv, geoEnv(generation), 0600); err != nil {
+			return err
+		}
+		if err := syncGeoDirectory(xrayGeoDir); err != nil {
+			return err
 		}
 	}
 
-	return errors.Join(reloadErrors...)
+	if running && applied != generation {
+		if err := m.restartAndCheck(m.xray.ServiceName, "xray"); err != nil {
+			if rollbackErr := restoreGeoSelection(rollback); rollbackErr != nil {
+				return errors.Join(err, fmt.Errorf("恢复上代 GeoData 指针: %w", rollbackErr))
+			}
+			if rollback == generation {
+				return errors.Join(err, errors.New("没有其他已确认的 GeoData 代次可重启"))
+			}
+			return errors.Join(err, m.restartAndCheck(m.xray.ServiceName, "xray"))
+		}
+		if err := security.AtomicWrite(appliedPath, geoEnv(generation), 0600); err != nil {
+			return err
+		}
+	}
+	prior, err := readGeoSelection(previousPath, true)
+	if err != nil {
+		return err
+	}
+	if err := pruneGeoGenerations(generation, prior); err != nil {
+		return err
+	}
+	return syncGeoDirectory(xrayGeoDir)
+}
+
+func geoEnv(dir string) []byte {
+	return []byte(xrayAssetEnv + dir + "\n")
+}
+
+func xrayGeoSelection() (string, error) {
+	dir, err := readGeoSelection(xrayGeoEnv, false)
+	if err != nil || dir == "" {
+		return dir, err
+	}
+	return dir, verifyGeoGeneration(dir)
+}
+
+func verifyGeoGeneration(dir string) error {
+	digest := strings.TrimPrefix(filepath.Base(dir), "generation-")
+	for index, name := range []string{"geoip.dat", "geosite.dat"} {
+		if err := downloader.VerifySHA256(filepath.Join(dir, name), digest[index*64:(index+1)*64]); err != nil {
+			return fmt.Errorf("已发布的 Xray %s 校验失败: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func readGeoSelection(path string, allowLegacy bool) (string, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil || !info.Mode().IsRegular() || !rootOwns(info) || info.Mode().Perm() != 0600 || info.Size() > 256 {
+		return "", errors.New("Xray GeoData 环境文件权限或大小无效")
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if allowLegacy && string(body) == string(geoEnv("")) {
+		return "", nil
+	}
+	prefix := xrayAssetEnv + xrayGeoDir + "/generation-"
+	digest, ok := strings.CutPrefix(strings.TrimSuffix(string(body), "\n"), prefix)
+	if !ok || !validGeoDigest(digest) {
+		return "", errors.New("Xray GeoData 代次标识无效")
+	}
+	dir := filepath.Join(xrayGeoDir, "generation-"+digest)
+	return dir, validateGeoDirectory(dir)
+}
+
+func validGeoDigest(digest string) bool {
+	return len(digest) == 128 && strings.Trim(digest, "0123456789abcdef") == ""
+}
+
+func pruneGeoGenerations(current, previous string) error {
+	entries, err := os.ReadDir(xrayGeoDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		digest, generation := strings.CutPrefix(entry.Name(), "generation-")
+		dir := filepath.Join(xrayGeoDir, entry.Name())
+		if generation && validGeoDigest(digest) && dir != current && dir != previous {
+			if err := validateGeoDirectory(dir); err != nil {
+				return err
+			}
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateGeoDirectory(dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || !rootOwns(info) || info.Mode().Perm() != 0700 {
+		return fmt.Errorf("GeoData 目录需要由 root 独占: %s", dir)
+	}
+	return nil
+}
+
+func restoreGeoSelection(dir string) error {
+	var err error
+	if dir == "" {
+		err = os.Remove(xrayGeoEnv)
+	} else {
+		if err := verifyGeoGeneration(dir); err != nil {
+			return err
+		}
+		err = security.AtomicWrite(xrayGeoEnv, geoEnv(dir), 0600)
+	}
+	if err != nil {
+		return err
+	}
+	return syncGeoDirectory(xrayGeoDir)
+}
+
+func syncGeoDirectory(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
 }
 
 // InstallGeoDataCron 安装 GeoData 自动更新定时任务

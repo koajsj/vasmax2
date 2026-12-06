@@ -8,6 +8,7 @@ use App\Models\StatServer;
 use App\Models\VasmaXNodeCredential;
 use App\Services\VasmaX\AccountPolicy;
 use App\Services\VasmaX\FlowPolicy;
+use App\Services\VasmaX\TrafficCutover;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -31,7 +32,7 @@ final class VasmaXMaintenanceController extends Controller
                 SUM(xray_endpoint_upload_bytes) AS xray_endpoint_upload_bytes,
                 SUM(xray_endpoint_download_bytes) AS xray_endpoint_download_bytes,
                 SUM(CASE WHEN core = ? THEN upload_bytes + download_bytes - xray_endpoint_upload_bytes - xray_endpoint_download_bytes END) AS xray_pipe_bytes', ['xray'])->first();
-        $credential = VasmaXNodeCredential::whereKey($id)->first(['server_id', 'revoked_at', 'flow_journal_from']);
+        $credential = VasmaXNodeCredential::whereKey($id)->first(['server_id', 'revoked_at', 'flow_journal_from', 'signed_traffic_at']);
         $managed = $credential !== null && $credential->revoked_at === null;
         $core = FlowPolicy::requiredCore($node);
         return $this->success($node->only(['id', 'name', 'host', 'port', 'server_port', 'show', 'rate', 'group_ids', 'route_ids']) + [
@@ -39,6 +40,7 @@ final class VasmaXMaintenanceController extends Controller
             'required_core' => $core,
             'managed' => $managed,
             'flow_accounting' => $this->usesFlowAccounting($credential),
+            'traffic_cutover_pending' => $managed && TrafficCutover::pending($credential, $node),
             'maintenance_available' => $managed && $core !== null && (bool) config('vasmax.require_flow_core'),
             'drained' => $node->vasmax_drained_at !== null,
             'operation_id' => $node->vasmax_maintenance_operation,

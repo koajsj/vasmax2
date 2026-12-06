@@ -164,9 +164,14 @@ Alpine.data("credentialTools", () => ({
                 window.location.reload();
                 return;
             }
-            const data = await response.json() as { data?: { url?: string; uri?: string }; message?: string };
-            const link = data.data?.url || data.data?.uri;
-            if (!response.ok || !link) throw new Error(data.message || "链接暂不可用。");
+            const data = await response.json().catch(() => null) as {
+                data?: { url?: string; uri?: string }; message?: string; errors?: Record<string, string[]>;
+            } | null;
+            const link = data?.data?.url || data?.data?.uri;
+            if (!response.ok || !link) {
+                const details = Object.values(data?.errors ?? {}).flat().join("，");
+                throw new Error(details || data?.message || "链接暂不可用，请刷新订阅目录后重试。");
+            }
             status.value = "";
             this.url = link;
             this.title = form.dataset.title || "订阅链接";

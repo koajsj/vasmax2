@@ -56,3 +56,10 @@
 本轮复核相关前端、Laravel、数据表、签名节点、流水回执、托管核心及更新恢复调用链。静态检查涵盖 PHP、Shell、JavaScript、JSON/YAML、Go 格式、TypeScript 无输出类型检查、离线双架构依赖图、四份补丁适用性、Markdown 文件链接和 Git Diff。逐文件台账沿用有证据的前轮审查，并更新本轮文件。 [静态检查和覆盖统计](AUDIT_COVERAGE.md)
 
 候选源码审查未执行测试、构建、服务启动、迁移、VPS 操作、部署、浏览器验收、真实 VPN 连接、故障恢复演练或性能测量。版本标签、部署镜像和 Release 工件不在本次源码交付范围。
+
+
+## 私有候选制品核对
+
+节点、两套核心和面板的手动工作流输出相同提交、对应架构的候选制品，以及 SPDX JSON、`candidate-provenance.txt` 和 `candidate-sha256.txt`。构建前和生成清单时都核对检出的提交，并拒绝修改过的文件、未跟踪文件和忽略文件进入候选工作区。产品版本取自 `VERSION`。来源清单记录完整提交、核心锁、功能和依赖补丁、对应锁文件和工作流运行编号。在可信私有工作流下载后，先核对运行编号及源码提交，再按 `sha256sum -c --strict candidate-sha256.txt` 校验制品。核心另核对各自原有 provenance 和源码包。制品摘要绑定文件内容，签名证明需要独立可信来源。私有仓库的 GitHub 托管证明依赖 Enterprise Cloud 权限。 [GitHub 制品证明](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
+
+PR 与 `main` 只执行语法和格式检查，权限为源码读取。构建仅通过私有手动工作流触发。正式发布仍由维护者审核和发布，现有 Release 工作流只读验证。Release 需要同时附上两个架构的 `VasmaX_linux_*` 原始节点二进制及其 `.sha256`，另附受控核心、源码归档和 provenance。GoReleaser 归档和私有 Actions 制品下载链接无此安装契约。私人部署优先使用已审阅的完整源码提交及只读凭据，旧独立安装命令只在确有匹配的 Release 附件或已核对的本地原始制品时可用。 [源码安装](../deploy/VPS.md)

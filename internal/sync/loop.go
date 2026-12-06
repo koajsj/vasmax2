@@ -229,10 +229,8 @@ func (l *Loop) Start(ctx context.Context, pullInterval, pushInterval time.Durati
 	l.loadCachedUsersIntoManager()
 
 	refresh := func() {
-		if l.config.NodeHeartbeat == nil {
-			if err := l.refreshLegacyNodeConfig(ctx); err != nil {
-				l.logger.WithError(err).Warn("同步节点配置失败")
-			}
+		if err := l.refreshNodeConfig(ctx); err != nil {
+			l.logger.WithError(err).Warn("同步节点配置失败")
 		}
 		if err := l.pullUsers(ctx); err != nil {
 			l.logger.WithError(err).Error("拉取用户失败")
@@ -285,10 +283,20 @@ func (l *Loop) Start(ctx context.Context, pullInterval, pushInterval time.Durati
 	}
 }
 
+func (l *Loop) refreshNodeConfig(ctx context.Context) error {
+	if l.config.NodeHeartbeat != nil {
+		return nil
+	}
+	return l.refreshLegacyNodeConfig(ctx)
+}
+
 // RunOnce 执行一次完整同步（手动触发）
 func (l *Loop) RunOnce(ctx context.Context) error {
 	l.loadCachedUsersIntoManager()
 	var errs []error
+	if err := l.refreshNodeConfig(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("同步节点配置: %w", err))
+	}
 	if err := l.pullUsers(ctx); err != nil {
 		l.logger.WithError(err).Error("手动同步: 拉取用户失败")
 		errs = append(errs, err)
@@ -300,7 +308,7 @@ func (l *Loop) RunOnce(ctx context.Context) error {
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
-	l.logger.Info("手动同步完成")
+	l.logger.Info("手动同步完成，兼容流量待发队列已获确认或为空；FlowCore 由独立进程同步")
 	return nil
 }
 
@@ -443,7 +451,7 @@ func (l *Loop) applyManagedUsers(ctx context.Context, users []api.User) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := l.collectCoreTraffic(); err != nil {
+	if err := l.collectCoreTraffic(false); err != nil {
 		return fmt.Errorf("capture traffic before core restart: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -841,7 +849,7 @@ func isRealityProtocol(protoName string) bool {
 }
 
 // collectCoreTraffic reads cumulative counters and persists their delta with the next batch.
-func (l *Loop) collectCoreTraffic() error {
+func (l *Loop) collectCoreTraffic(requireRunning bool) error {
 	if l.config.NodeHeartbeat != nil && l.config.NodeHeartbeat.FlowControl {
 		return nil
 	}
@@ -866,7 +874,11 @@ func (l *Loop) collectCoreTraffic() error {
 			return
 		}
 		if epoch == "" {
-			l.logger.WithField("core", coreName).Warn("核心未运行，最后采样之后的流量无法确认")
+			if requireRunning {
+				errs = append(errs, fmt.Errorf("%s 未运行，无法核对最新累计值", coreName))
+			} else {
+				l.logger.WithField("core", coreName).Warn("核心尚未运行，无法补采已停止进程的累计值")
+			}
 			return
 		}
 		stats, err := collector.CollectCumulative()
@@ -909,37 +921,30 @@ func (l *Loop) pushData(ctx context.Context) error {
 	// 初始化静态信息（仅首次生效，内部使用 sync.Once）
 	sysinfo.InitStaticInfo()
 
-	// Persist the sample before the batch is eligible for upload.
-	if err := l.collectCoreTraffic(); err != nil {
-		l.logger.WithError(err).Warn("流量采集不完整")
+	var errs []error
+	if err := l.collectCoreTraffic(true); err != nil {
+		errs = append(errs, fmt.Errorf("流量采集或保存不完整: %w", err))
 	}
-
-	// Only one reporting mode writes traffic for this node.
 	if err := l.FlushTraffic(ctx); err != nil {
-		l.logger.WithError(err).Warn("流量上报失败，已保留待发送数据")
+		errs = append(errs, fmt.Errorf("待发流量尚未完成面板确认，将重试: %w", err))
 	}
 
-	// 2. 在线用户上报
-	aliveSnapshot := l.aliveTracker.Snapshot()
-	if len(aliveSnapshot) > 0 {
+	if aliveSnapshot := l.aliveTracker.Snapshot(); len(aliveSnapshot) > 0 {
 		if err := l.apiClient.PushAlive(ctx, aliveSnapshot); err != nil {
-			l.logger.WithError(err).Warn("在线用户上报失败")
+			errs = append(errs, fmt.Errorf("在线用户上报: %w", err))
 		}
 	}
-
-	// 3. 节点状态上报（受监控开关控制）
 	if l.config.MonitoringEnabled {
 		status, err := sysinfo.CollectStatus()
 		if err != nil {
-			l.logger.WithError(err).Warn("采集节点状态失败")
-		} else {
-			if err := l.apiClient.PushStatus(ctx, status); err != nil {
-				l.logger.WithError(err).Warn("节点状态上报失败")
-			}
+			errs = append(errs, fmt.Errorf("采集节点状态: %w", err))
+		} else if err := l.apiClient.PushStatus(ctx, status); err != nil {
+			errs = append(errs, fmt.Errorf("节点状态上报: %w", err))
 		}
 	}
 
-	return nil
+	return errors.Join(errs...)
+
 }
 
 // FlushTraffic sends previously captured traffic without reading or resetting core counters.

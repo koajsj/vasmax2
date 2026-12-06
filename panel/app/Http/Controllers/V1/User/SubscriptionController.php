@@ -148,15 +148,7 @@ class SubscriptionController extends Controller
     {
         $selection = $request->validate(SubscriptionCatalog::selectionRules());
         $catalog = $this->catalog->forUser($request->user('sanctum'), $request);
-        $url = $catalog['subscribe_url'];
-
-        if ($format = $selection['format'] ?? null) {
-            $formats = $catalog['formats'];
-            if ($protocol = $selection['protocol'] ?? null) {
-                $formats = collect($catalog['groups'])->firstWhere('id', $protocol)['formats'] ?? [];
-            }
-            $url = collect($formats)->firstWhere('id', $format)['url'] ?? null;
-        }
+        $url = $this->catalog->selectedUrl($catalog, $selection);
 
         abort_if(!$url || strlen($url) > 512, 422, '当前订阅链接无法生成二维码');
         return $url;

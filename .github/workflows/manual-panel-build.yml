@@ -23,6 +23,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Check immutable candidate input
+        run: bash scripts/candidate-provenance.sh check-source
       - name: Read product version
         id: version
         run: |
@@ -30,6 +32,7 @@ jobs:
           [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - run: mkdir -p "$RUNNER_TEMP/vasmax2-output"
       - name: Build image without publishing
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
         with:
@@ -38,7 +41,7 @@ jobs:
           push: false
           labels: org.vasmax2.revision=${{ github.sha }}
           tags: vasmax2-panel:${{ github.sha }}
-          outputs: type=docker,dest=/tmp/vasmax2-panel-${{ matrix.arch }}.tar
+          outputs: type=docker,dest=${{ runner.temp }}/vasmax2-output/vasmax2-panel-${{ matrix.arch }}.tar
           platforms: ${{ matrix.platform }}
           build-args: |
             VASMAX_PRODUCT_VERSION=${{ steps.version.outputs.value }}
@@ -47,12 +50,22 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
         run: |
-          cd /tmp
+          cd "$RUNNER_TEMP/vasmax2-output"
           sha256sum "vasmax2-panel-$ARCH.tar" > "vasmax2-panel-$ARCH.tar.sha256"
+      - name: Generate private SPDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          image: docker-archive:${{ runner.temp }}/vasmax2-output/vasmax2-panel-${{ matrix.arch }}.tar
+          format: spdx-json
+          syft-version: v1.57.2
+          output-file: ${{ runner.temp }}/vasmax2-output/vasmax2-panel-${{ matrix.arch }}.tar.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          dependency-snapshot: false
+      - name: Bind candidate to source, core patches and artifact digests
+        run: bash scripts/candidate-provenance.sh 'panel' '${{ matrix.arch }}' "$RUNNER_TEMP/vasmax2-output"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: vasmax2-panel-${{ matrix.arch }}-${{ github.sha }}
-          path: |
-            /tmp/vasmax2-panel-${{ matrix.arch }}.tar
-            /tmp/vasmax2-panel-${{ matrix.arch }}.tar.sha256
+          path: ${{ runner.temp }}/vasmax2-output/
           if-no-files-found: error

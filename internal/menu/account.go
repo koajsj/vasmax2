@@ -27,6 +27,10 @@ func NewAccountMenu(cfg *config.Config, coreMgr *core.Manager, reg *protocol.Reg
 
 // Show displays the account management menu.
 func (m *AccountMenu) Show() {
+	if !m.config.Standalone {
+		PrintInfo("托管节点的账号由面板统一管理。")
+		return
+	}
 	for {
 		PrintTitle("账号管理")
 		PrintOption(1, "添加用户")
@@ -110,8 +114,14 @@ func (m *AccountMenu) removeUser() {
 		return
 	}
 
-	if err := m.userMgr.RemoveLocalUser(target.UUID); err != nil {
-		PrintError(fmt.Sprintf("删除用户失败: %v", err))
+	var err error
+	if m.subMgr != nil {
+		err = m.subMgr.RemoveLocalUser(target)
+	} else {
+		err = m.userMgr.RemoveLocalUser(target.UUID)
+	}
+	if err != nil {
+		PrintError(fmt.Sprintf("撤下订阅或删除用户失败: %v", err))
 		return
 	}
 

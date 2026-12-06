@@ -66,25 +66,43 @@ final class InitialSetup
 
         $server = Server::find($state->server_id);
         $plan = Plan::whereNull('archived_at')->find($state->plan_id);
-        $user = User::where('plan_id', $state->plan_id)->where('is_admin', false)->where('is_staff', false)
-            ->whereNull('closed_at')->orderBy('id')->first();
         $receipt = DB::table('v2_vasmax_node_apply_state')->where('server_id', $state->server_id)->first();
         $nodeReady = $server?->show && $receipt?->status === 'applied' && $receipt->offered_version
             && $receipt->offered_version === $receipt->applied_version && FlowPolicy::hasCurrentReceipt($server, time());
-        $devices = $user === null ? null : VasmaXDevice::where('user_id', $user->id)
-            ->whereNull('deleted_at')->whereNull('revoked_at');
-        $deviceCount = $devices?->count() ?? 0;
+        $user = null;
+        $deviceCount = 0;
         $subscriptionReady = false;
-        if ($nodeReady && $user !== null && $catalog->status($user) === 'active' && $deviceCount > 0) {
-            $servers = array_values(array_filter(
-                $catalog->serversFor($user, $request, forDevice: true),
-                fn (array $item): bool => (int) $item['id'] === (int) $state->server_id,
-            ));
-            foreach ($devices->cursor() as $device) {
-                if ($catalog->forDeviceServers($user, $device, $servers) !== []) {
-                    $subscriptionReady = true;
-                    break;
+        $accounts = User::where('plan_id', $state->plan_id)->where('is_admin', false)->where('is_staff', false)
+            ->where('banned', false)->whereNull('closed_at')->whereNull('suspended_at');
+        foreach ($accounts->lazyById() as $candidate) {
+            if ($catalog->status($candidate) !== 'active') {
+                continue;
+            }
+            $devices = VasmaXDevice::where('user_id', $candidate->id)->whereNull('deleted_at')->whereNull('revoked_at');
+            $count = $devices->count();
+            $ready = false;
+            if ($nodeReady && $count > 0) {
+                $servers = array_values(array_filter(
+                    $catalog->serversFor($candidate, $request, forDevice: true),
+                    fn (array $item): bool => (int) ($item['id'] ?? 0) === (int) $state->server_id,
+                ));
+                foreach ($devices->cursor() as $device) {
+                    if ($catalog->forDeviceServers($candidate, $device, $servers) !== []) {
+                        $ready = true;
+                        break;
+                    }
                 }
+            }
+            if ($ready && !$candidate->must_change_password) {
+                $user = $candidate;
+                $deviceCount = $count;
+                $subscriptionReady = true;
+                break;
+            }
+            if ($user === null || (!$subscriptionReady && ($ready || ($deviceCount === 0 && $count > 0)))) {
+                $user = $candidate;
+                $deviceCount = $count;
+                $subscriptionReady = $ready;
             }
         }
 

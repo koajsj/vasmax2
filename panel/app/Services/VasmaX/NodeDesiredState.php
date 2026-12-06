@@ -37,11 +37,10 @@ final class NodeDesiredState
         $allowed = AccountPolicy::supportsDevice(AccountPolicy::protocol($server)) ? array_column($users, 'id') : [];
         $devices = [];
         foreach (VasmaXDevice::query()->whereIntegerInRaw('user_id', $allowed)->whereNull('deleted_at')
-            ->whereNull('revoked_at')->orderBy('id')->get() as $device) {
-            if ($device->credential_uuid !== null) {
-                $devices[] = ['device_id' => $device->id, 'user_id' => $device->user_id,
-                    'uuid' => $device->credential_uuid, 'credential_version' => (int) $device->credential_version];
-            }
+            ->whereNull('revoked_at')->whereNotNull('credential_uuid')->orderBy('id')
+            ->get(['id', 'user_id', 'credential_uuid', 'credential_version']) as $device) {
+            $devices[] = ['device_id' => $device->id, 'user_id' => $device->user_id,
+                'uuid' => $device->credential_uuid, 'credential_version' => (int) $device->credential_version];
         }
         $contents = ['users' => $users, 'devices' => $devices];
         if ($includeNodeConfig) {

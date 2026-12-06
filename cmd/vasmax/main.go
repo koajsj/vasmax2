@@ -58,7 +58,7 @@ func main() {
 	validateConfig := flag.Bool("validate-config", false, "仅读取和校验配置，然后退出")
 	inspectJournal := flag.String("inspect-flow-journal", "", "离线校验已停写的 FlowCore WAL 并输出水位")
 	writeConfigReference := flag.Bool("write-config-reference", false, "写入配置参考文件")
-	updateGeoData := flag.Bool("update-geodata", false, "更新 Xray/sing-box GeoData")
+	updateGeoData := flag.Bool("update-geodata", false, "更新 Xray GeoIP 和 GeoSite 数据")
 	flag.Parse()
 
 	if *showVersion {
@@ -123,7 +123,7 @@ func main() {
 			logger.WithError(err).Error("GeoData 更新失败")
 			os.Exit(1)
 		}
-		logger.Info("GeoData 更新完成")
+		logger.Info("Xray GeoData 摘要校验与成对发布完成")
 		return
 	}
 
@@ -160,7 +160,7 @@ func main() {
 		coreMgr := core.NewManager(cfg, logger)
 		reg := protocol.DefaultRegistry()
 		rbMgr := rollback.NewManager("/etc/vasmax/snapshots", logger)
-		subMgr := subscription.NewManager(cfg, reg, userMgr, logger)
+		subMgr := subscription.NewManager(cfg, reg, userMgr)
 		routeMgr := route.NewManager(cfg.Paths.XrayConf, cfg.Paths.SingBoxConf, logger)
 		btMgr := route.NewBTManager(routeMgr)
 		blMgr := route.NewBlacklistManager(routeMgr)
@@ -186,7 +186,7 @@ func main() {
 	aliveTrk := alive.NewTracker(cfg.NodeID)
 	coreMgr := core.NewManager(cfg, logger)
 	reg := protocol.DefaultRegistry()
-	subMgr := subscription.NewManager(cfg, reg, userMgr, logger)
+	subMgr := subscription.NewManager(cfg, reg, userMgr)
 
 	// 设置上下文和信号处理
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)

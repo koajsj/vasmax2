@@ -310,7 +310,8 @@ EOF
 
 # --- 写入默认配置 ---
 write_default_config() {
-    cat > "${CONFIG_FILE}" << YAML
+    local destination="${1:-$CONFIG_FILE}"
+    cat > "$destination" << YAML || return 1
 # VasmaX 主配置文件，可由 vasmax 菜单自动更新。
 # 完整字段说明见同目录 config.reference.yaml；请勿在此文件保存重要手写注释。
 standalone: true
@@ -342,7 +343,7 @@ connection:
   keepalive_probes: 3
   websocket_heartbeat_seconds: 8
 YAML
-    chmod 600 "${CONFIG_FILE}"
+    chmod 600 "$destination"
 }
 
 # --- 初始化目录 ---

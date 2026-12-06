@@ -98,13 +98,13 @@ class SubscriptionCatalog
         }, $servers));
     }
 
-    public function status(User $user): string
+    public function status(User $user, ?array $periodTraffic = null): string
     {
         return match (true) {
             $user->banned || $user->suspended_at !== null || $user->closed_at !== null => 'account_blocked',
             $user->expired_at !== null && $user->expired_at <= time() => 'expired',
             !$user->group_id || $user->transfer_enable <= 0 => 'no_subscription',
-            $user->getRemainingTraffic() <= 0 || !app(TrafficLedger::class)->allows($user) => 'quota_exhausted',
+            $user->getRemainingTraffic() <= 0 || !app(TrafficLedger::class)->allows($user, $periodTraffic) => 'quota_exhausted',
             default => 'active',
         };
     }
@@ -113,7 +113,8 @@ class SubscriptionCatalog
     {
         $selection = $request->validate(self::selectionRules());
         $device = isset($selection['device']) ? $this->device($user, $selection['device']) : null;
-        $status = $this->status($user);
+        $periodTraffic = app(TrafficLedger::class)->summary($user);
+        $status = $this->status($user, $periodTraffic);
         $metadata = [
             'account' => ['id' => $user->id, 'username' => $user->username, 'email' => $user->email],
             'expired_at' => $user->expired_at,
@@ -123,7 +124,7 @@ class SubscriptionCatalog
             'registered_devices' => VasmaXDevice::where('user_id', $user->id)->whereNull('deleted_at')->count(),
             'subscription_updated_at' => $user->subscription_updated_at,
             'last_login_at' => $user->last_login_at,
-            'period_traffic' => app(TrafficLedger::class)->summary($user),
+            'period_traffic' => $periodTraffic,
         ];
         $url = $status === 'active' ? ($device ? $this->deviceUrl($user, $device) : $this->baseUrl($user)) : null;
         if ($status === 'active' && $url === null) {
@@ -159,24 +160,33 @@ class SubscriptionCatalog
 
     public function serversFor(User $user, Request $request, bool $forDevice = false): array
     {
-        $servers = ServerService::getAvailableServers($user);
-        if (!$forDevice && $servers !== []) {
-            $signed = VasmaXNodeCredential::query()->whereIntegerInRaw('server_id', array_column($servers, 'id'))
-                ->whereNull('revoked_at')->pluck('last_seen_at', 'server_id');
-            $now = time();
-            $recent = $signed->filter(fn ($seen) => $seen !== null && $seen >= $now - 180 && $seen <= $now);
-            $applied = DB::table('v2_vasmax_node_account_apply')->whereIntegerInRaw('server_id', $recent->keys()->all())
-                ->where('user_id', $user->id)->where('desired_enabled', true)->where('status', 'applied')
-                ->where('credential_hash', hash('sha256', $user->uuid))->pluck('server_id', 'server_id');
-            foreach ($servers as $index => $server) {
-                if ($signed->has($server['id']) && !$applied->has($server['id'])) {
-                    unset($servers[$index]);
-                } elseif ($applied->has($server['id']) && $server['type'] === Server::TYPE_SOCKS) {
-                    $servers[$index]['auth_username'] = 'user_' . $user->id;
-                }
+        $servers = HookManager::filter('client.subscribe.servers', ServerService::getAvailableServers($user), $user, $request);
+        if ($forDevice || $servers === []) {
+            return array_values($servers);
+        }
+
+        // Keep revoked credentials visible to this decision. Only an absent row
+        // represents a node that has never been enrolled in signed provisioning.
+        $credentials = VasmaXNodeCredential::query()->whereIntegerInRaw('server_id', array_column($servers, 'id'))
+            ->get(['server_id', 'last_seen_at', 'revoked_at'])->keyBy('server_id');
+        $now = time();
+        $recent = $credentials->filter(fn (VasmaXNodeCredential $credential) =>
+            $credential->revoked_at === null && $credential->last_seen_at !== null
+            && $credential->last_seen_at >= $now - 180 && $credential->last_seen_at <= $now);
+        $applied = DB::table('v2_vasmax_node_account_apply')->whereIntegerInRaw('server_id', $recent->keys()->all())
+            ->where('user_id', $user->id)->where('desired_enabled', true)->where('status', 'applied')
+            ->where('credential_hash', hash('sha256', $user->uuid))->pluck('server_id', 'server_id');
+        $flow = config('vasmax.require_flow_core') ? FlowPolicy::subscriptionCores($user, $now) : null;
+
+        foreach ($servers as $index => $server) {
+            $id = $server['id'] ?? null;
+            if (($flow !== null && ($id === null || !$flow->has($id))) || ($id !== null && $credentials->has($id) && !$applied->has($id))) {
+                unset($servers[$index]);
+            } elseif ($id !== null && $applied->has($id) && $server['type'] === Server::TYPE_SOCKS) {
+                $servers[$index]['auth_username'] = 'user_' . $user->id;
             }
         }
-        return HookManager::filter('client.subscribe.servers', array_values($servers), $user, $request);
+        return array_values($servers);
     }
 
     public function summarize(User $user, array $servers, string $subscribeUrl): array
@@ -267,6 +277,18 @@ class SubscriptionCatalog
     public function serializer(string $format): string
     {
         return self::FORMATS[$format]['serializer'];
+    }
+
+    public function selectedUrl(array $catalog, array $selection): ?string
+    {
+        if (!isset($selection['format'])) {
+            return $catalog['subscribe_url'];
+        }
+
+        $formats = isset($selection['protocol'])
+            ? collect($catalog['groups'])->firstWhere('id', $selection['protocol'])['formats'] ?? []
+            : $catalog['formats'];
+        return collect($formats)->firstWhere('id', $selection['format'])['url'] ?? null;
     }
 
     public function selection(?string $protocol): Closure

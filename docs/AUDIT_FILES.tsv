@@ -656,8 +656,8 @@ panel/public/robots.txt	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWE
 panel/public/theme/.gitignore	K 历史兼容资源	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对主题发布资源目录的忽略规则。
 panel/public/web.config	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对历史 IIS 路由重写与静态文件匹配规则。
 panel/README.md	I 文档	已修改	本轮编辑	FULL_REVIEWED	2026-12-05 工程收尾 · 逐张查看历史图像并移除公开密保卡图，标明其他截图的上游用途。
-panel/resources/js/app.js	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对旧 Laravel Mix 入口并确认当前 Vite 不引用。
-panel/resources/js/bootstrap.js	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对历史 Axios 和 Lodash 引用及当前打包边界。
+panel/resources/js/app.js	B 前端源码	已删除	本轮编辑	NOT_APPLICABLE	旧 Mix 入口未被 Vite、Blade 或面板镜像构建引用。
+panel/resources/js/bootstrap.js	B 前端源码	已删除	本轮编辑	NOT_APPLICABLE	唯一调用方为同时删除的旧 Mix 入口。
 panel/resources/lang/en-US.json	M 仓库元数据与其他	已修改	沿用	FULL_REVIEWED	2026-12-05 工程收尾 · 完整解析 146 条翻译，检查重复键、占位符、HTML 和加载位置；旧商业词条没有恢复接口。
 panel/resources/lang/zh-CN.json	M 仓库元数据与其他	已修改	沿用	FULL_REVIEWED	2026-12-05 工程收尾 · 完整解析 146 条翻译，检查重复键、占位符、HTML 和加载位置；旧商业词条没有恢复接口。
 panel/resources/lang/zh-TW.json	M 仓库元数据与其他	已修改	沿用	FULL_REVIEWED	2026-12-05 工程收尾 · 完整解析 146 条翻译，检查重复键、占位符、HTML 和加载位置；旧商业词条没有恢复接口。
@@ -667,7 +667,7 @@ panel/resources/rules/default.clash.yaml	D 配置	已修改	沿用	FULL_REVIEWED
 panel/resources/rules/default.sing-box.json	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	2026-12-05 工程收尾 · 读取完整 JSON，检查 DNS、TUN/SOCKS、出站和规则集标签引用；对照 SingBox.php 的内置模板转换与锁定 sing-box schema。
 panel/resources/rules/default.surfboard.conf	M 仓库元数据与其他	未修改	沿用	FULL_REVIEWED	2026-12-05 工程收尾 · 按段读取，解析 520 条规则及 CIDR、占位符、策略引用及末尾规则；edgekey.net 旧重复规则先匹配 DIRECT，保留现有次序与模板客户端兼容。
 panel/resources/rules/default.surge.conf	M 仓库元数据与其他	已修改	沿用	FULL_REVIEWED	2026-12-05 工程收尾 · 按段读取，解析 506 条规则及 CIDR、占位符、策略引用、URL rewrite 和末尾规则；保留同历史客户端的模板行为。
-panel/resources/sass/app.scss	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 本轮 · 核对未进入当前 Vite 入口的历史样式占位。
+panel/resources/sass/app.scss	B 前端源码	已删除	本轮编辑	NOT_APPLICABLE	旧 Sass 占位为空，未进入当前 Vite 入口。
 panel/resources/views/admin.blade.php	B 前端源码	未修改	沿用	FULL_REVIEWED	沿用既有审查 · 人工审查 · Laravel 与数据库链路 · 路径与敏感标记 · PHP AST
 panel/resources/views/client/subscribe.blade.php	B 前端源码	已删除	本轮编辑	NOT_APPLICABLE	2026-12-04 · 删除无渲染调用方的旧订阅展示模板，保留同名订阅路由及全部当前界面。
 panel/resources/views/components/portal/feedback.blade.php	B 前端源码	未跟踪	沿用	FULL_REVIEWED	本轮人工复核 · 复核成功、失败及表单消息输出。

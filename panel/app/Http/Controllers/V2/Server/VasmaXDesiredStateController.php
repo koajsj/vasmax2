@@ -105,6 +105,10 @@ final class VasmaXDesiredStateController
             $current = $this->desired->snapshot((int) $node->server_id, managedFlow: $managedFlow, now: $now,
                 confirm: $payload['status'] === 'applied', includeNodeConfig: $payload['node_config'] ?? false);
             abort_unless(hash_equals($current['version'], $payload['version']), 409, 'Desired state changed');
+            if ($state->status === 'applied' && hash_equals((string) $state->applied_version, $payload['version'])) {
+                abort_unless($payload['status'] === 'applied', 409, 'Snapshot was already confirmed');
+                return ['version' => $payload['version'], 'status' => 'applied', 'server_id' => (int) $node->server_id];
+            }
             $update = ['status' => $payload['status'], 'error_code' => $payload['status'] === 'failed' ? 'CORE_APPLY_FAILED' : null];
             if ($payload['status'] === 'applied') {
                 $update['applied_version'] = $payload['version'];

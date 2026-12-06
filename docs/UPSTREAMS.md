@@ -20,7 +20,9 @@
 
 原面板历史中仍有改为子模块前的发布文件，包含同版本 DOMPurify。当前面板默认路由进入 React 管理端或 Blade 用户中心，历史管理产物退出产品页面入口。旧 v2board 用户主题的应用包、绑定样式和语言模块也已退出，主题图标及以往构建出处仍保留。历史构建及其公告用于上游溯源。 [非商业化架构](NON_COMMERCIAL_ARCHITECTURE.md)
 
-Go、PHP、JavaScript 依赖分别由 `go.sum`、`panel/composer.lock` 和 `panel/package-lock.json` 记录。节点最低工具链为 Go 1.26.11。专用核心脚本和手动工作流从同一版本锁读取并核对精确补丁版本，制品记录实际工具链。升级时核对标准库安全公告和两种架构的包依赖图。PHP 锁文件以 PHP 8.2 为最低兼容平台。[Go 维护版本](https://go.dev/doc/devel/release)
+Go、PHP、JavaScript 依赖分别由 `go.sum`、`panel/composer.lock` 和 `panel/package-lock.json` 记录。VPS 引导工具链至少 Go 1.21，节点构建固定 `go.mod` 的 1.26.11。Xray 和 sing-box 专用工具链分别由核心锁固定为 1.27.4 和 1.26.11。制品记录构建实际使用的版本。 [Go 维护版本](https://go.dev/doc/devel/release)
+
+托管面板的基础镜像固定为 PHP 8.4.28／Swoole 6.3 的双架构索引。PHP 8.4 安全维护至 2028 年底。原 Composer 锁继续声明 PHP 8.2 作为解析平台，离线核对该锁允许 8.4.28，未来工件构建检查镜像内扩展及实际 PHP 平台要求。Laravel 仍为 12。现有 Octane 2.11、Tinker 和开发用 Debugbar 限制 Laravel 13，现有缓存不足以得到新版完整依赖解，本轮保留现有依赖。Laravel 13 后续须核对会话、队列、缓存序列化、插件和渲染/API 契约。 [PHP 支持期](https://www.php.net/supported-versions.php) · [Swoole 镜像](https://hub.docker.com/r/phpswoole/swoole) · [Laravel 13 升级说明](https://laravel.com/php/docs/13.x/upgrade)
 
 核心版本和授权由 [cores/versions.tsv](../cores/versions.tsv) 固定。每个核心另有依赖安全补丁，固定 Go 模块版本及校验和。制品溯源文件同时记录功能补丁与依赖补丁的 SHA256。更新核心时，复核认证、路由、计量和关闭调用点，检查两类补丁在完整固定源码上的适用性，并同步核心工件来源与声明。
 

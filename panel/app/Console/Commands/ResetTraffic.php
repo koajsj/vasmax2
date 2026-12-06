@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Models\TrafficResetLog;
 use App\Services\TrafficResetService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class ResetTraffic extends Command
@@ -152,12 +153,14 @@ class ResetTraffic extends Command
 
     foreach ($nullUsers as $user) {
       try {
-        $nextResetTime = $this->trafficResetService->calculateNextResetTime($user);
-        if ($nextResetTime) {
-          $user->next_reset_at = $nextResetTime->timestamp;
-          $user->save();
-          $fixedCount++;
-        }
+        $fixedCount += (int) DB::transaction(function () use ($user): bool {
+          $target = User::query()->whereKey($user->id)->whereNull('next_reset_at')->lockForUpdate()->first();
+          if (!$target || !$target->isActive() || $target->plan_id === null) {
+            return false;
+          }
+          $next = $this->trafficResetService->calculateNextResetTime($target);
+          return $next !== null && $target->update(['next_reset_at' => $next->timestamp]);
+        }, 3);
       } catch (\Exception $e) {
         $errors[] = [
           'user_id' => $user->id,

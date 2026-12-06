@@ -25,22 +25,7 @@ func (l *Loop) pullDesiredState(ctx context.Context) error {
 		for _, device := range state.Devices {
 			expanded = append(expanded, api.User{ID: device.UserID, UUID: device.UUID, DeviceID: device.DeviceID, CredentialTagged: flowEnabled})
 		}
-		sameCredentials := slices.EqualFunc(l.desiredCoreUsers, expanded, func(a, b api.User) bool {
-			return a.ID == b.ID && a.UUID == b.UUID && a.DeviceID == b.DeviceID
-		})
-		// Removed identities stay in the core file but cannot pass an applied flow policy.
-		loaded := make(map[api.User]struct{}, len(l.desiredCoreUsers))
-		for _, previous := range l.desiredCoreUsers {
-			loaded[api.User{ID: previous.ID, UUID: previous.UUID, DeviceID: previous.DeviceID}] = struct{}{}
-		}
-		subset := true
-		for _, next := range expanded {
-			if _, ok := loaded[api.User{ID: next.ID, UUID: next.UUID, DeviceID: next.DeviceID}]; !ok {
-				subset = false
-				break
-			}
-		}
-		if l.desiredVersion != "" && !l.configDirty && (sameCredentials || (flowEnabled && subset)) {
+		if l.desiredVersion != "" && !l.configDirty && canReuseDesiredCredentials(l.desiredCoreUsers, expanded, flowEnabled) {
 			if flowEnabled && (l.flowGate == nil || !l.flowGate.Confirms(ctx, expanded)) {
 				return fmt.Errorf("waiting for applied node policy and connection closure")
 			}
@@ -75,4 +60,27 @@ func (l *Loop) pullDesiredState(ctx context.Context) error {
 		return fmt.Errorf("waiting for applied node policy and connection closure")
 	}
 	return l.desiredClient.Acknowledge(ctx, state.Version, "applied")
+}
+
+func canReuseDesiredCredentials(loaded, desired []api.User, flowEnabled bool) bool {
+	if slices.EqualFunc(loaded, desired, func(a, b api.User) bool {
+		return a.ID == b.ID && a.UUID == b.UUID && a.DeviceID == b.DeviceID
+	}) {
+		return true
+	}
+	if !flowEnabled {
+		return false
+	}
+
+	// Removed identities stay in the core file but cannot pass an applied flow policy.
+	credentials := make(map[api.User]struct{}, len(loaded))
+	for _, user := range loaded {
+		credentials[api.User{ID: user.ID, UUID: user.UUID, DeviceID: user.DeviceID}] = struct{}{}
+	}
+	for _, user := range desired {
+		if _, ok := credentials[api.User{ID: user.ID, UUID: user.UUID, DeviceID: user.DeviceID}]; !ok {
+			return false
+		}
+	}
+	return true
 }

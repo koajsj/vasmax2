@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./components/ui/button";
 import type { AdminRequest } from "./AdminRoles";
+import { Feedback, useOperation } from "./settings/controls";
 
 type Node = {
     id: number;
@@ -16,6 +17,7 @@ type Node = {
     required_core: string | null;
     managed: boolean;
     flow_accounting: boolean;
+    traffic_cutover_pending: boolean;
     maintenance_available: boolean;
     drained: boolean;
     operation_id: string | null;
@@ -51,53 +53,43 @@ export function NodeDetails({ id, request, editable, onChanged, onClose }: {
     id: number; request: AdminRequest; editable: boolean; onChanged: () => void; onClose: () => void;
 }) {
     const [node, setNode] = useState<Node | null>(null);
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState("");
-    const [message, setMessage] = useState("");
+    const operation = useOperation();
+    const busy = operation.pending;
+    const [loadError, setLoadError] = useState("");
     const [form, setForm] = useState<ReturnType<typeof nodeForm> | null>(null);
     const [revision, setRevision] = useState(0);
     const [loading, setLoading] = useState(true);
-    const saving = useRef(false);
     const edited = useRef(false);
     const path = `vasmax/node-details/${id}`;
 
     useEffect(() => {
         const controller = new AbortController();
         setLoading(true);
-        setError("");
+        setLoadError("");
         void request(path, { signal: controller.signal }).then((data: Node) => {
             if (controller.signal.aborted) return;
             setNode(data);
             if (!edited.current) setForm(nodeForm(data));
         }).catch((err: Error) => {
-            if (!controller.signal.aborted) setError(err.message);
+            if (!controller.signal.aborted) setLoadError(err.message);
         }).finally(() => {
             if (!controller.signal.aborted) setLoading(false);
         });
         return () => controller.abort();
     }, [path, request, revision]);
 
-    async function update(subpath: string, method: string, payload: object, success: string) {
-        if (saving.current || loading) return;
-        saving.current = true;
-        setBusy(true);
-        setError("");
-        setMessage("");
-        try {
+    function update(subpath: string, method: string, payload: object, success: string) {
+        if (loading) return;
+        setLoadError("");
+        void operation.run(async () => {
             const saved: Node = await request(path + subpath, { method, body: JSON.stringify(payload) });
             setNode(saved);
             if (!subpath) {
                 edited.current = false;
                 setForm(nodeForm(saved));
             }
-            setMessage(success);
             onChanged();
-        } catch (err) {
-            setError((err as Error).message);
-        } finally {
-            saving.current = false;
-            setBusy(false);
-        }
+        }, success);
     }
 
     function changeForm(values: Partial<ReturnType<typeof nodeForm>>) {
@@ -115,8 +107,7 @@ export function NodeDetails({ id, request, editable, onChanged, onClose }: {
                 <Button variant="outline" disabled={busy} onClick={onClose}>关闭详情</Button>
             </div>
         </div>
-        {error && <p className="alert error" role="alert">{error}</p>}
-        {message && <p className="alert success" role="status">{message}</p>}
+        <Feedback error={operation.error || loadError} message={operation.message} />
         {loading && <p role="status">正在读取节点详情…</p>}
         {node && <>
             <dl>
@@ -131,6 +122,9 @@ export function NodeDetails({ id, request, editable, onChanged, onClose }: {
                 </>}
                 {Number(node.managed_xray_endpoint_download_bytes) > 0 && <>
                     <dt>其中 Xray 下行端点写入</dt><dd>{node.managed_xray_endpoint_download_bytes} B</dd>
+                </>}
+                {node.traffic_cutover_pending && <>
+                    <dt>计量切换</dt><dd>待对账。请核对旧写入方、待发队列和最后采样水位。</dd>
                 </>}
                 {Number(node.managed_xray_pipe_bytes) > 0 && <>
                     <dt>其中 Xray 管道计量</dt><dd>{node.managed_xray_pipe_bytes} B，可能包含未写至目标端点的字节。</dd>

@@ -12,6 +12,7 @@ use App\Services\TelegramService;
 use App\Services\ThemeService;
 use App\Utils\Dict;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class ConfigController extends Controller
 {
@@ -203,13 +204,6 @@ class ConfigController extends Controller
     {
         $data = $request->validated();
         abort_if(config('app.web_domain') && array_key_exists('app_url', $data), 422, '站点主地址由部署环境配置。');
-        $adminPath = $data['secure_path'] ?? admin_setting('secure_path', admin_setting('frontend_admin_path'));
-        $subscribePath = $data['subscribe_path'] ?? admin_setting('subscribe_path', 's');
-        $reserved = ['account', 'admin', 'register', 'build', 'assets', 'theme', 'plugins', 'api', 'horizon'];
-        if (array_key_exists('secure_path', $data) || array_key_exists('subscribe_path', $data)) {
-            abort_if($adminPath === $subscribePath || in_array(strtolower((string) $adminPath), $reserved, true)
-                || in_array(strtolower((string) $subscribePath), $reserved, true), 422, '管理路径和订阅路径必须独立且不能使用系统路由。');
-        }
         foreach (Setting::SECRET_NAMES as $name) {
             // Existing forms often resubmit a redacted or empty value.
             if (array_key_exists($name, $data) && blank($data[$name])) {
@@ -227,14 +221,19 @@ class ConfigController extends Controller
             }
         }
 
-        if (array_key_exists('security_card_enable', $data)) {
-            SecurityCardGuard::synchronized(function () use (&$data): void {
-                if ((bool) $data['security_card_enable']) {
-                    SecurityCardGuard::assertAllAdministratorsEnrolled();
-                }
-                admin_setting(['security_card_enable' => (int) $data['security_card_enable']]);
-                unset($data['security_card_enable']);
-            });
+        if (array_key_exists('frontend_theme', $data)) {
+            abort_unless(count($data) === 1, 422, '请单独保存主题，其他配置未写入。');
+            $theme = $data['frontend_theme'];
+            $service = app(ThemeService::class);
+            abort_if($theme !== null && !is_file($service->getThemeViewPath($theme) ?? ''), 422, '主题或视图不存在。');
+            try {
+                $service->switch($theme);
+                admin_setting(['frontend_theme' => $theme]);
+            } catch (\Throwable $error) {
+                logger()->warning('Theme save did not complete', ['exception' => $error::class]);
+                abort(503, '主题切换未完整确认，资源或主题状态可能已变化，请重新读取。');
+            }
+            return $this->success(true);
         }
 
         $templateKeys = [
@@ -246,17 +245,66 @@ class ConfigController extends Controller
             'subscribe_template_surfboard' => 'surfboard',
         ];
 
-        foreach ($data as $k => $v) {
-            if (isset($templateKeys[$k])) {
-                SubscribeTemplate::setContent($templateKeys[$k], $v);
+        $templateData = array_intersect_key($data, $templateKeys);
+        foreach (['subscribe_template_clash', 'subscribe_template_clashmeta', 'subscribe_template_stash'] as $key) {
+            if (!isset($templateData[$key]) || trim($templateData[$key]) === '') {
                 continue;
             }
-            if ($k == 'frontend_theme') {
-                $themeService = app(ThemeService::class);
-                $themeService->switch($v);
+            try {
+                $yaml = \Symfony\Component\Yaml\Yaml::parse($templateData[$key]);
+            } catch (\Symfony\Component\Yaml\Exception\ParseException) {
+                abort(422, '订阅模板包含无效的 YAML。');
             }
-            admin_setting([$k => $v]);
+            abort_unless(is_array($yaml) && !array_is_list($yaml), 422, '订阅 YAML 模板需要顶层映射。');
         }
+        $settings = array_diff_key($data, $templateKeys);
+        $save = function () use ($settings, $templateData, $templateKeys): void {
+            DB::transaction(function () use ($settings, $templateData, $templateKeys): void {
+                if (array_key_exists('secure_path', $settings) || array_key_exists('subscribe_path', $settings)) {
+                    $paths = Setting::query()->whereIn('name', ['secure_path', 'frontend_admin_path', 'subscribe_path'])
+                        ->pluck('value', 'name');
+                    $admin = $settings['secure_path'] ?? $paths->get('secure_path')
+                        ?? $paths->get('frontend_admin_path') ?? config('v2board.frontend_admin_path');
+                    $subscribe = $settings['subscribe_path'] ?? $paths->get('subscribe_path')
+                        ?? config('v2board.subscribe_path', 's');
+                    $reserved = ['account', 'admin', 'register', 'build', 'assets', 'theme', 'plugins', 'api', 'horizon'];
+                    abort_if(strcasecmp((string) $admin, (string) $subscribe) === 0
+                        || in_array(strtolower((string) $admin), $reserved, true)
+                        || in_array(strtolower((string) $subscribe), $reserved, true), 422,
+                        '管理路径和订阅路径必须独立且不能使用系统路由。');
+                }
+                if (!empty($settings['security_card_enable'])) {
+                    SecurityCardGuard::assertAllAdministratorsEnrolled();
+                }
+                foreach ($settings as $key => $value) {
+                    Setting::createOrUpdate($key, $key === 'security_card_enable' ? (int) $value : $value);
+                }
+                foreach ($templateData as $key => $value) {
+                    SubscribeTemplate::setContent($templateKeys[$key], $value, invalidateCache: false);
+                }
+            }, 3);
+
+            $cacheFailed = false;
+            if ($settings !== []) {
+                try {
+                    app(\App\Support\Setting::class)->flush();
+                } catch (\Throwable $error) {
+                    logger()->warning('Settings cache invalidation failed', ['exception' => $error::class]);
+                    $cacheFailed = true;
+                }
+            }
+            foreach (array_keys($templateData) as $key) {
+                try {
+                    SubscribeTemplate::flushCache($templateKeys[$key]);
+                } catch (\Throwable $error) {
+                    logger()->warning('Subscription template cache invalidation failed', ['exception' => $error::class]);
+                    $cacheFailed = true;
+                }
+            }
+            abort_if($cacheFailed, 503, '配置已写入数据库，缓存更新未确认，请稍后重新读取。');
+        };
+        // Serialize settings writes and the security-card enrollment guard.
+        SecurityCardGuard::synchronized($save);
 
         return $this->success(true);
     }

@@ -62,13 +62,14 @@ class NodeSyncService
             return;
 
         $servers = Server::inGroup((int) $user->group_id)->get();
+        $quotaAllows = null;
         foreach ($servers as $server) {
             if (!self::isNodeOnline($server->id))
                 continue;
 
             if (!config('vasmax.require_flow_core') && $server->vasmax_drained_at === null
                 && !$user->proxyAccessBlocked() && $user->getRemainingTraffic() > 0 && AccountPolicy::permits($user, $server)
-                && (($user->daily_quota_bytes === null && $user->monthly_quota_bytes === null) || app(TrafficLedger::class)->allows($user))) {
+                && ($quotaAllows ??= app(TrafficLedger::class)->allows($user))) {
                 $rate = AccountPolicy::rateLimits($user)['total_mbps'];
                 self::push($server->id, 'sync.user.delta', [
                     'action' => 'add',

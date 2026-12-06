@@ -52,6 +52,12 @@ sudo bash /var/lib/vasmax2/current/install.sh vps setup-code
 
 手动面板工作流按架构输出归档和 SHA256。维护者从可信来源核对归档摘要并导入本机 Docker 后，可把完整镜像 ID 传给 `--panel-image-id`。安装器核对 SHA-256、Linux 架构和候选提交标签。未提供预导入镜像时可在 VPS 构建。首次安装可用 `--resource-profile low` 下调面板常驻开销。 [低配 VPS 配置](../docs/LOW_RESOURCE_VPS.md)
 
+### Docker 可选安装与访问验收
+
+建议复用能通过预检的 Docker Engine 28.3.3 或更新正式版和 Compose。全新面板或同机主机可额外传入 `--install-docker`。此选项适用 Debian 12/13、Ubuntu 22.04/24.04/26.04 LTS 的 amd64 和 arm64。工具会核对发行版、已有服务和数据目录，再等待终端输入 `INSTALL DOCKER`。确认后仅使用 Docker 的签名 apt 软件源及架构匹配的候选包。软件包可能启用并启动 Docker 和 containerd，Docker 会管理自身网络规则。选装路径遇到旧软件包、数据目录或其他 Docker 软件源会停下。仅节点安装无需 Docker。 [Debian 软件源](https://docs.docker.com/engine/install/debian/) · [Ubuntu 软件源](https://docs.docker.com/engine/install/ubuntu/)
+
+安装日志中的回环 HTTPS 检查仅验证本机反代和证书。随后从另一网络打开公网域名和 `/admin/`，验证外部 DNS、路径及证书。再用普通账号登记设备，在目标客户端导入该设备订阅，最后建立连接并核对实际转发和计量。HTTPS、导入和转发分别记录结果。
+
 ## 更新及日常操作
 
 ```sh
@@ -69,11 +75,13 @@ sudo bash /var/lib/vasmax2/current/install.sh vps update --tag v1.2.3 --allow-pa
 
 升级前从隔离目录准备源码、核心补丁和工件。面板更新先停止 Web、队列和调度写入，节点停止经核对的自有服务，随后对数据做备份。所有面板版本升级要求 `--allow-panel-migrations`。发现新增、修改或移除的 Laravel 迁移时，另需 `--allow-changed-migrations`。先审阅每个变更的升级动作、批量数据修改和兼容方向，再显式开启。检查通过后才切换 `/var/lib/vasmax2/current`。节点健康检查确认 systemd 服务状态，节点是否完成策略下发及代理端到端工作需在面板核对。面板还检查本机账户页面和 Supervisor 子进程。
 
-`start`、`stop` 和 `restart` 按部署范围操作。源码卸载先核对服务归属及各现存二进制与活动版本的摘要。校验失败时保留程序并报告路径。卸载后保留配置、账本、卷、已停机的 MySQL／Redis 容器、历史镜像及版本目录。要重新启用，保留审阅过的入口版本并执行 `install`。普通 Laravel 更新复用数据库和 Redis 的既有容器，数据库引擎升级单独安排。运维步骤日志在 `/var/lib/vasmax2/logs/`，备份和错误上下文仅限 root。
+`start`、`stop` 和 `restart` 按部署范围操作。源码卸载先核对服务归属及各现存二进制与活动版本的摘要。校验失败时保留程序并报告路径。卸载后保留配置、账本、卷、已停机的 MySQL／Redis 容器、历史镜像及版本目录。要重新启用，保留审阅过的入口版本并执行 `install`。普通 Laravel 更新复用数据库和 Redis 的既有容器，数据库引擎升级单独安排。运维步骤日志在 `/var/lib/vasmax2/logs/`，备份和错误上下文仅限 root。托管 Nginx 访问日志采用固定字段，含请求 ID、状态码和耗时。确认发行版的 Nginx logrotate 覆盖 `vasmax-panel-access.log` 并按实际运维要求限制读权限、大小和留存。保留站点错误日志的脱敏边界，排查时通过请求 ID 与服务健康对照。
 
 面板和签名节点分开升级时，先升级面板。新版节点要求签名快照包含基础配置和面板统一节点 ID。核对 `node_id` 对应所登记的签名凭据，升级后在后台查看对应节点的应用回执。 [面板升级次序](../panel/docs/vasmax/deployment.md#初始化与升级次序)
 
 启用 Xray 新口径前先升级面板与设备、域名的增量表结构，再成对升级 VasmaX 节点程序和 Xray。只有声明相应能力的节点可以读取和确认带端点标记的 WAL。旧面板拒收时，节点保留待上报记录。程序回滚前先确认这些事件已入账且 WAL 已排空，再核对对应备份。旧签名账号回执缺少凭证摘要时，账号订阅等待下一次快照确认。设备回执继续依赖自身凭证版本。 [计量和兼容矩阵](../docs/FULL_PROJECT_REVIEW.md#xray-端点计量)
+
+GeoData 手工更新与 cron 共用安装锁。一次 Loyalsoldier Release 查询固定两份资产的 Release ID、资产 ID 和 SHA-256。两份文件全部通过校验后发布同一代次，并保存 `upstream-release.json`。上游未标记为不可变时，标签仍由发布者控制，下载内容必须匹配本次查询取得的两个摘要。发布中断时核对 `current.env`、`previous.env`、`applied.env` 和 Xray 状态。已确认的上一代保留在 `/usr/local/xray-core/geodata`。此入口由 systemd 管理的 Xray 消费。sing-box 使用独立规则集，旧 GeoData 文件不再复制；独立 OpenRC 部署由维护者管理规则与核心生命周期。 [Release 资产摘要](https://docs.github.com/en/rest/releases/assets)
 
 传统核心菜单从上游 GitHub Release 选择与架构匹配的归档，以官方 HTTPS 元数据的 SHA256 校验下载内容。元数据缺失、限流或摘要不匹配时停止替换。受控版本继续使用固定提交与补丁的工件流程。 [Release 元数据](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
 
@@ -81,11 +89,11 @@ sudo bash /var/lib/vasmax2/current/install.sh vps update --tag v1.2.3 --allow-pa
 
 独立订阅的默认 `paths.subscribe: /etc/vasmax/subscribe/` 位于 root 的 `0700` 私有目录中，Nginx worker 通常无法穿越，因此必须单独配置。先从实际生效的 Nginx 主配置 `user` 指令和 systemd/容器运行信息确认 worker 的 UID、主组和附加组；不要假定总是 `nginx` 或 `www-data`。在宿主机创建专用组，仅把实际 worker 加入该组，并重新启动 worker 使组成员关系生效。可使用 root 拥有、专用组所属且模式为 `2750` 的独立目录（例如 `/var/lib/vasmax-subscriptions/subscribe`），确保每一级父目录仅授予必要的遍历权限；在节点配置中将 `paths.subscribe` 指向该目录。订阅子目录继承 setgid 组，生成文件为 `0640`。不要把 `/etc/vasmax`、密钥、WAL、配置、数据库凭据或备份授予该组。新目录须预先存在，路径各级不得为符号链接；Nginx 模板也禁止订阅路径中的符号链接。若使用 ACL，须配置父目录遍历和默认 ACL，并检查生成文件的有效 ACL 掩码；不要扩大其他用户权限。
 
-远程订阅 URL 保存到 `/etc/vasmax/subscribe_remote/remoteSubscribeUrl`，仅在固定位置不存在时尝试读取配置订阅路径对应的旧私有文件。切换订阅目录前，由 root 将旧文件迁入固定位置并保留私有权限。订阅盐保留在 `/etc/vasmax/subscribe_local/`。生成器拒绝经过符号链接、属主有误或对其他用户开放写权限的订阅目录。重新生成后检查目录与文件的属主、组、模式、ACL 和每级路径的执行权限，再按站点策略清理旧文件。订阅内容包含凭据，专用组成员和备份访问均需受限。
+远程订阅 URL 保存到 `/etc/vasmax/subscribe_remote/remoteSubscribeUrl`，仅在固定位置不存在时尝试读取配置订阅路径对应的旧私有文件。切换订阅目录前，由 root 将旧文件迁入固定位置并保留私有权限。通用订阅合并远程来源，Clash 和 sing-box 只含本机配置。远程源拉取失败时停止提供本轮通用订阅并报告失败。变更来源先撤下已生成的通用文件，再重新生成。客户端已导入的副本需要自行刷新。订阅盐保留在 `/etc/vasmax/subscribe_local/`。生成器拒绝经过符号链接、属主有误或对其他用户开放写权限的订阅目录。重新生成后检查目录与文件的属主、组、模式、ACL 和每级路径的执行权限，再按站点策略清理旧文件。订阅内容包含凭据，专用组成员和备份访问均需受限。
 
 现有面板 Compose 不挂载独立节点订阅目录。如果自行将目录只读挂载到容器化 Nginx，须核对容器 worker UID/GID 与宿主机映射、user namespace 和附加组，避免把整个 `/etc/vasmax` 挂入容器。SELinux 环境需为该独立目录配置允许 Nginx 读取的持久标签；AppArmor 环境需允许相应路径读取及父目录遍历。不要关闭强制访问控制或对私有状态递归重标记。实际权限、标签和 worker 访问结果必须由部署者在目标环境验证。二进制启动成功后若升级中断，先保全现场和 WAL，再判断旧程序能否读取当前状态。 [独立节点源码检查](../docs/FULL_PROJECT_REVIEW.md#本次未闭环项)
 
-节点事务保留已经导入的私有配置及可能产生的节点状态。首次激活失败后，若 `--node-config` 与已保留的文件字节一致，重复传同一文件可继续。内容不一致时由部署者核对现有配置。
+节点事务在启动服务前保存配置意图和私有快照。显式 `--node-config` 与明确空节点分别保留原始配置和默认空配置。`recover --resume-initialization` 会复用事务快照和摘要，源文件路径可以已不存在。快照缺失、同路径新内容或已经导入的配置发生变化时停止续装并保留原件。旧事务没有意图记录时先用原审阅版本及安装材料人工核对。若在面板配置发布前中断，用普通 `recover` 结束尚未激活的事务，再按原安装参数重试。正常提交或回滚后清理私有事务副本。强制杀进程或磁盘故障可能留下 root 私有的 `.pending.*` 或 `.completed.*`，先核对活动事务及版本指针再处理。
 
 ## 备份、恢复和回滚
 
@@ -95,11 +103,15 @@ sudo bash /var/lib/vasmax2/current/install.sh vps update --tag v1.2.3 --allow-pa
 
 独立协议菜单的配置快照写入 `/etc/vasmax/snapshots/install-*/`，清单最后落盘。回滚失败后可保留完整的该代目录检查。这个快照仅覆盖菜单操作涉及的配置、服务和核心程序，托管 VPS 更新备份另含 WAL 和面板数据。
 
-每次升级的快照与手动备份在 `/var/lib/vasmax2/backups/`。面板备份包含 MySQL 事务导出、Redis RDB、应用 storage 和环境文件。托管 Nginx 还封存站点配置、专用 ACME 目录和续期文件，或所配置的自备证书及私钥。外部反代的配置和证书要单独封存。节点备份包含默认配置、核心配置、控制 WAL、密钥、日志、程序、systemd 文件和核心摘要。发现独立子挂载或外置 MySQL／Redis 时停止自动备份。自定义节点路径、插件挂载和外部节点需纳入同一维护窗口。
+备份格式 3 记录组件、必要文件和账本水位。先生成临时清单，通过完整性检查和同步后才发布 `SHA256SUMS`。`backup-check` 与 `restore` 使用同一规则，核对所有预期成员、归档路径和摘要。已切换组件的事务恢复还核对封存备份的部署范围、旧版本与候选版本。旧版在封存后写入的两个私有诊断文件不会进入暂存或参与恢复。旧格式即使部分摘要可以核对，也可能缺少捕获范围证据，保留原件并按其原部署范围离线核实。只在项目私有目录内使用这些恢复件。
+
+升级和手动备份使用同一套停写、采集和封存步骤，文件保存在 `/var/lib/vasmax2/backups/`。面板子清单保留原格式，并在封存校验时与外层已核验的摘要比对。面板备份包含 MySQL 事务导出、Redis RDB、应用 storage 和环境文件。托管 Nginx 还封存站点配置、专用 ACME 目录和续期文件，或所配置的自备证书及私钥。外部反代的配置和证书要单独封存。节点备份包含默认配置、核心配置、控制 WAL、密钥、日志、程序、systemd 文件和核心摘要。发现独立子挂载或外置 MySQL／Redis 时停止自动备份。自定义节点路径、插件挂载和外部节点需纳入同一维护窗口。
 
 `backup-info` 记录 UTC 时间、项目提交、部署范围、MySQL 版本和已安装核心摘要。`panel-migrations.tsv` 保存已运行迁移，`panel-flow-watermarks.tsv` 和 `panel-legacy-traffic-watermarks.tsv` 分别保存可用的 FlowCore 与兼容节点确认进度。`wal-*.json` 保存节点 WAL 的 ID、确认与末尾序号、策略版本、未结算意向和尾行状态。默认节点缓存包含在 `node-data.tar.gz` 中，自定义 `paths.cache` 需单独封存。`core-*.provenance.txt` 仅在已安装摘要与历史版本工件一致时随备份保留。只备份节点或只备份面板时，需要单独协调配对快照。备份在 root 私有目录以原格式保存，使用加密卷或独立密钥保护归档及异地副本。SQL 事务一致性要求相关表使用 InnoDB，并在全部写入方停写期间封存。 [MySQL 备份一致性](https://dev.mysql.com/doc/refman/8.4/en/backup-policy.html)
 
-使用兼容模式的节点须先升级面板并应用收据表迁移，再升级节点。此入口沿用原有兼容模式开关，要求 FlowCore 的面板仅接受受控核心流量。升级前停止旧上报方，核对并处理旧流量作业。遇到旧 `traffic.json` 时保留原文件，按旧面板账单对账。恢复时将 `legacy-traffic/traffic-ledger.json` 与面板收据表配对，比较节点末尾批次和面板确认水位。面板可能已收到仍保存在待发队列头部的批次，这是可重放的正常情况。若恢复点缺失已在节点清除的批次，保持停写并对账。
+切换兼容计量到 FlowCore 时，先隐藏或排空旧节点，停止旧写入方，核对旧流量作业及本地待发队列。排空后保持停写，比较面板收据顺序和本地最后批次。新版兼容节点会在私有 `legacy-traffic/traffic-ledger.json` 保留 `legacy_acked_payload`（Base64 编码的原始 JSON）及已确认采样终点 `legacy_acknowledged_through`。待发 `pending` 和延后采样 `deferred` 都须为空。不要把面板接收时间当采样终点。
+
+用面板容器内的 `php artisan vasmax:confirm-traffic-cutover NODE_ID UTC_SECOND --writers-stopped-and-reconciled` 固定对账边界。`UTC_SECOND` 应晚于核验的所有采样终点且不得晚于当前时间。存在兼容批次时，还须把最后批次原始 JSON 通过私有文件 `--legacy-proof=/绝对路径` 或通过容器标准输入 `--legacy-proof-stdin` 提交。面板按已存收据核对原始字节 SHA-256、批次 ID、序号和采样终点。证明缺失或无法归属的历史继续显示待对账。旧 `traffic.json` 和旧收据原样保留。确认完成后再启用 FlowCore；使用全新节点 ID 时保留旧节点及其历史。
 
 ```sh
 sudo bash /var/lib/vasmax2/current/install.sh vps backup-check "$BACKUP_ID"

@@ -13,6 +13,11 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+    environment:
+      VASMAX_RESOURCE_PROFILE: ${VASMAX_RESOURCE_PROFILE:-legacy}
+      VASMAX_WEB_WORKERS: ${VASMAX_WEB_WORKERS:-}
+      VASMAX_TASK_WORKERS: ${VASMAX_TASK_WORKERS:-}
+      VASMAX_WORKER_REQUESTS: ${VASMAX_WORKER_REQUESTS:-}
     networks: [default, backend]
     depends_on:
       redis:

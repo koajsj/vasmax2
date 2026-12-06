@@ -27,6 +27,7 @@ final class FlowPolicy
         $serverId = (int) $node->server_id;
         $server = Server::query()->lockForUpdate()->findOrFail($serverId);
         abort_unless(self::requiredCore($server) === $core, 422, 'Core does not support this node protocol');
+        TrafficCutover::requireReady($node, $server, $now);
 
         $scope = ['server_id' => $serverId, 'core' => $core];
         $previous = DB::table(self::STATE)->where($scope)->lockForUpdate()->first();

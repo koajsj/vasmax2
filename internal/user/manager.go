@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 	"vasmax/internal/api"
 	"vasmax/internal/security"
 )
@@ -78,21 +79,71 @@ func NewManager() (*Manager, error) {
 
 // loadLocalUsers 从文件加载本地用户
 func (m *Manager) loadLocalUsers() error {
-	data, err := os.ReadFile(m.localFile)
+	users, err := m.localUsers()
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
 		return err
+	}
+	m.localSeq = -len(users)
+	m.users.Store(localUserTable(users))
+	return nil
+}
+
+func (m *Manager) localUsers() ([]localUserJSON, error) {
+	data, err := os.ReadFile(m.localFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	var users []localUserJSON
-	if err := json.Unmarshal(data, &users); err != nil {
-		return err
+	err = json.Unmarshal(data, &users)
+	return users, err
+}
+
+// LocalSubscriptionUsers intersects the live user table with the persisted
+// roster. Keep the live IDs used to generate protocol usernames.
+func (m *Manager) LocalSubscriptionUsers() (active []*UserEntry, unloadedEmails []string, err error) {
+	users, err := m.localUsers()
+	if err != nil {
+		return nil, nil, err
 	}
-	table := localUserTable(users)
-	m.localSeq = -len(users)
-	m.users.Store(table)
-	return nil
+	live := m.users.Load().(*UserTable)
+	active = make([]*UserEntry, 0, len(users))
+	for _, saved := range users {
+		if entry := live.byUUID[saved.UUID]; entry != nil && entry.ID < 0 && entry.Email == saved.Email {
+			active = append(active, entry)
+		} else {
+			unloadedEmails = append(unloadedEmails, saved.Email)
+		}
+	}
+	return active, unloadedEmails, nil
+}
+
+func (m *Manager) lockLocalMutation() (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(m.localFile), 0700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(m.localFile+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	if err != nil {
+		return nil, err
+	}
+	info, err := lock.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 ||
+		int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
+		lock.Close()
+		return nil, errors.New("本地账号锁必须由当前服务独占")
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	// Two menus can have different stale in-memory copies of the roster.
+	if err := m.loadLocalUsers(); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return lock, nil
 }
 
 func localUserTable(users []localUserJSON) *UserTable {
@@ -135,7 +186,15 @@ func (m *Manager) saveLocalUsersTable(table *UserTable) error {
 	if err := os.MkdirAll(filepath.Dir(m.localFile), 0700); err != nil {
 		return err
 	}
-	return security.AtomicWrite(m.localFile, data, 0600)
+	if err := security.AtomicWrite(m.localFile, data, 0600); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(m.localFile))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 // UpdateUsers 原子替换用户表（托管模式，从 API 用户列表）
@@ -172,6 +231,11 @@ func (m *Manager) AddLocalUser(uuid, email string) error {
 		return fmt.Errorf("无效 UUID: %w", err)
 	}
 
+	lock, err := m.lockLocalMutation()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	old := m.users.Load().(*UserTable)
 
 	// 检查 UUID 是否已存在
@@ -215,6 +279,11 @@ func (m *Manager) AddLocalUser(uuid, email string) error {
 // UpdateLocalUser 更新本地用户的速率/设备限制（独立模式）
 // speedLimit: Mbps，0 表示不限；deviceLimit: 设备数，0 表示不限
 func (m *Manager) UpdateLocalUser(uuid string, speedLimit, deviceLimit int) error {
+	lock, err := m.lockLocalMutation()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	old := m.users.Load().(*UserTable)
 	entry, exists := old.byUUID[uuid]
 	if !exists {
@@ -264,6 +333,11 @@ func (m *Manager) UpdateLocalUser(uuid string, speedLimit, deviceLimit int) erro
 
 // RemoveLocalUser 删除本地用户（独立模式）
 func (m *Manager) RemoveLocalUser(uuid string) error {
+	lock, err := m.lockLocalMutation()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	old := m.users.Load().(*UserTable)
 
 	entry, exists := old.byUUID[uuid]

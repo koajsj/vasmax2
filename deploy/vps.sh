@@ -25,12 +25,13 @@ if (($# == 0)) && [[ -t 0 && -t 1 ]]; then
 fi
 mode= ref=stable ref_explicit=0 selected_tag= candidate= revision= stage= previous= old_revision=
 node_bootstrap_protocol= node_bootstrap_port= node_bootstrap_name= skip_node_bootstrap=0
-resource_profile= panel_image_id= node_config= panel_domain= init_panel=0 allow_migrations=0 dependencies=0 transaction=0
+resource_profile= panel_image_id= node_config= panel_domain= init_panel=0 allow_migrations=0 dependencies=0 install_docker=0 transaction=0
 panel_admin_domain= panel_user_domain= panel_ipv4= panel_ipv6= panel_acme_email= panel_cert_file= panel_key_file=
 panel_web_mode= panel_port= panel_web_options=0 panel_web_hosts=() manage_ufw=0
 allow_changed_migrations=0 compatible_recovery=0 resume_initialization=0 admin_account= admin_password_file= address_family=-4
 node_switched=0 panel_switched=0 node_quiesced=0 panel_quiesced=0 log_file=
 backup_dir= target= verified_backup_members=
+node_config_intent=none node_config_digest=
 step=preflight
 has_node=0 has_panel=0
 
@@ -39,7 +40,7 @@ usage() {
 install.sh vps  # 首次交互式安装向导
 install.sh vps preflight --mode {node|panel|all}
 install.sh vps {install|update} [--mode {node|panel|all}]
-    [--tag vX.Y.Z | --commit SHA | --main] [--github-https] [--install-deps]
+    [--tag vX.Y.Z | --commit SHA | --main] [--github-https] [--install-deps] [--install-docker]
     [--panel-image-id sha256:IMAGE_ID] [--resource-profile {low|standard|custom}] [--node-config /absolute/config.yaml] [--panel-domain panel.example.com]
     [--panel-web-mode {nginx|external}] [--panel-admin-domain HOST] [--panel-user-domain HOST]
     [--panel-ipv4 ADDRESS] [--panel-ipv6 ADDRESS] [--panel-port PORT]
@@ -138,7 +139,7 @@ parse_options() {
                         ;;
                     --resource-profile)
                         [[ "$operation" == install && "$2" =~ ^(low|standard|custom)$ ]] ||
-                            die '资源档位只能用于首次面板安装，取值 low、standard 或 custom。'
+                            die '资源档位只能用于首次安装，取值 low、standard 或 custom。'
                         resource_profile="$2"
                         ;;
                     --admin-account) admin_account="$2" ;;
@@ -180,6 +181,10 @@ parse_options() {
                 resume_initialization=1; shift ;;
             --ipv6) address_family=-6; shift ;;
             --install-deps) dependencies=1; shift ;;
+            --install-docker)
+                [[ "$operation" == install ]] || die '自动安装 Docker 仅用于首次面板安装。'
+                install_docker=1; shift ;;
+
             --manage-ufw)
                 [[ "$operation" == install ]] || die '只在首次安装时确认托管 UFW 规则。'
                 manage_ufw=1; shift ;;
@@ -204,6 +209,14 @@ set_mode() {
         *) die '部署模式必须是 node、panel 或 all。' ;;
     esac
     mode="$1"
+}
+
+host_uses_low_resources() {
+    local memory_kib cpu_count
+    memory_kib="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo)" || return 2
+    cpu_count="$(nproc)" || return 2
+    [[ "$memory_kib" =~ ^[1-9][0-9]*$ && "$cpu_count" =~ ^[1-9][0-9]*$ ]] || return 2
+    ((memory_kib < 3145728 || cpu_count < 2))
 }
 
 inventory() {
@@ -478,7 +491,7 @@ create_backup() {
     backup_dir="$(mktemp -d "$backup_root/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX")"
     printf '%s\n' "$mode" > "$backup_dir/mode"
     printf '%s\n' "$old_revision" > "$backup_dir/revision"
-    printf '%s\n' 'format=2' "started_utc=$(date -u +%FT%TZ)" "mode=$mode" \
+    printf '%s\n' 'format=3' "started_utc=$(date -u +%FT%TZ)" "mode=$mode" \
         "source_commit=${old_revision:-unknown}" "candidate_commit=$revision" > "$backup_dir/backup-info"
 }
 
@@ -493,43 +506,102 @@ check_archive_mounts() {
     done <<< "$mounts"
 }
 
-seal_backup() {
-    printf '%s\n' "sealed_utc=$(date -u +%FT%TZ)" >> "$backup_dir/backup-info"
+seal_backup() (
+    local manifest manifest_name
+    [[ ! -e "$backup_dir/SHA256SUMS" && ! -L "$backup_dir/SHA256SUMS" ]] || return 1
+    printf '%s\n' "sealed_utc=$(date -u +%FT%TZ)" "node_capture=$has_node" \
+        "panel_capture=$((has_panel && !init_panel))" >> "$backup_dir/backup-info" || return 1
+    manifest="$(mktemp "$backup_dir/.SHA256SUMS.XXXXXXXX")" || return 1
+    trap 'rm -f -- "$manifest"' EXIT
+    manifest_name="${manifest##*/}"
     (
-        cd -- "$backup_dir"
-        find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0r sha256sum -- > SHA256SUMS
-        sha256sum -c --quiet SHA256SUMS
-        sync -f .
-    )
-    message "备份及摘要：$backup_dir"
-}
+        cd -- "$backup_dir" || exit 1
+        find . -type f ! -path "./$manifest_name" -print0 | sort -z | xargs -0r sha256sum -- > "$manifest"
+    ) || return 1
+    verify_backup_contents "$backup_dir" "$manifest" >/dev/null || return 1
+    sync -f "$backup_dir" && mv -T -- "$manifest" "$backup_dir/SHA256SUMS" && sync "$backup_dir" || return 1
+    message "备份已封存：$backup_dir"
+)
+
+write_transaction_record() (
+    local dir="$1" record
+    private_directory "$dir" || return 1
+    record="$(mktemp "$dir/.record.XXXXXXXX")" || return 1
+    trap 'rm -f -- "$record"' EXIT
+    printf '%s\n' "$mode" "$old_revision" "$revision" "${backup_dir##*/}" \
+        "$node_quiesced" "$panel_quiesced" "$node_switched" "$panel_switched" \
+        "$node_config_intent" "$node_config_digest" > "$record" &&
+        atomic_file "$record" "$dir/record" 0600
+)
+
+publish_transaction() (
+    local dir
+    dir="$(mktemp -d "$deploy_state/.pending.XXXXXXXX")" || return 1
+    trap 'if [[ -d "$dir" ]]; then rm -rf -- "$dir"; fi' EXIT
+    if [[ "$node_config_intent" == explicit ]]; then
+        node_import_digest "$node_config" >/dev/null ||
+            { die '显式节点配置权限不安全、为空或超过 1 MiB。'; return 1; }
+        atomic_file "$node_config" "$dir/import-node.yaml" 0600 || return 1
+    elif [[ "$node_config_intent" == empty ]]; then
+        write_default_config "$dir/import-node.yaml" || return 1
+        sync "$dir/import-node.yaml" || return 1
+    fi
+    if [[ "$node_config_intent" == explicit || "$node_config_intent" == empty ]]; then
+        node_config_digest="$(node_import_digest "$dir/import-node.yaml")" || return 1
+    fi
+    write_transaction_record "$dir" || return 1
+    mv -T -- "$dir" "$pending" && sync "$deploy_state" || return 1
+    printf '%s\n' "$node_config_digest"
+)
 
 save_transaction() {
-    local record dir="$pending"
-    if [[ ! -e "$pending" && ! -L "$pending" ]]; then
-        dir="$(mktemp -d "$deploy_state/.pending.XXXXXXXX")" || return 1
+    if [[ -e "$pending" || -L "$pending" ]]; then
+        write_transaction_record "$pending"
+    else
+        node_config_digest="$(publish_transaction)"
     fi
-    private_directory "$dir" || return 1
-    record="$(mktemp "$deploy_state/.transaction.XXXXXXXX")" || return 1
-    printf '%s\n' "$mode" "$old_revision" "$revision" "${backup_dir##*/}" \
-        "$node_quiesced" "$panel_quiesced" "$node_switched" "$panel_switched" > "$record" &&
-        atomic_file "$record" "$dir/record" 0600 || return 1
-    rm -f -- "$record" || return 1
-    if [[ "$dir" != "$pending" ]]; then
-        mv -T -- "$dir" "$pending" && sync "$deploy_state" || return 1
+}
+
+# Save each checkpoint before stopping writers so recovery can resume after interruption.
+capture_deployment_backup() {
+    if ((has_node)); then
+        node_capture_runtime
+        node_quiesced=1
+        save_transaction
+        node_stop
+        node_backup
     fi
+    if ((has_panel && !init_panel)); then
+        panel_capture_runtime
+        panel_quiesced=1
+        save_transaction
+        panel_backup
+    fi
+    seal_backup
 }
 
 stop_transaction() {
     local done
     done="$(mktemp -d "$deploy_state/.completed.XXXXXXXX")" || return 1
     mv -T -- "$pending" "$done" || { rmdir -- "$done"; return 1; }
-    sync "$deploy_state" || message "事务已移出待处理路径，请保留 $done 并核对文件系统。"
+    if ! sync "$deploy_state"; then
+        if mv -T -- "$done" "$pending"; then
+            sync "$deploy_state" || message '事务路径未能同步，请检查文件系统。'
+        else
+            message "事务记录保留在 $done，请先核对文件系统。"
+        fi
+        return 1
+    fi
     rm -rf -- "$done" || message "已完成事务，历史临时文件仍保留在 $done。"
 }
 
-backup_members() {
-    local root="$1" line file
+backup_members() (
+    local root="$1" manifest="$2" line file path
+    local -A seen=()
+    shopt -s dotglob nullglob
+    if [[ -e "$root/node-runtime" || -L "$root/node-runtime" ]]; then
+        private_directory "$root/node-runtime" || return 1
+    fi
     local record_format='^[0-9a-f]{64}  \./([A-Za-z0-9._/-]+)$'
     while IFS= read -r line || [[ -n "$line" ]]; do
         [[ "$line" =~ $record_format ]] || return 1
@@ -541,26 +613,191 @@ backup_members() {
             panel-storage.tar.gz|panel-sha256.txt|panel-migrations.tsv|panel-web.tar.gz|panel-web-certificate.tar.gz|\
             panel-flow-watermarks.tsv|panel-legacy-traffic-watermarks.tsv|\
             panel-service-panel|panel-service-database|panel-service-redis) ;;
-            node-runtime/*)
-                [[ "$file" =~ ^node-runtime/(file|service)-[0-9]+$ && ! -L "$root/node-runtime" ]] || return 1
+            node-runtime/service-[012]) ;;
+            node-runtime/file-*)
+                [[ "$file" =~ ^node-runtime/file-(0|[1-9][0-9]?)$ &&
+                    -n "${node_runtime_paths[${BASH_REMATCH[1]}]:-}" ]] || return 1
                 ;;
             *) return 1 ;;
         esac
-        [[ -f "$root/$file" && ! -L "$root/$file" ]] || return 1
+        [[ -z "${seen[$file]+duplicate}" ]] && owned_file "$root/$file" || return 1
+        seen[$file]=1
         printf '%s\n' "$file" || return 1
-    done < "$root/SHA256SUMS"
+    done < "$manifest"
+    for path in "$root"/* "$root"/node-runtime/*; do
+        file="${path#"$root"/}"
+        [[ "$path" != "$manifest" && "$file" != node-runtime ]] || continue
+        if [[ "${manifest##*/}" == SHA256SUMS ]]; then
+            case "$file" in
+                # Older activations wrote these private diagnostics after sealing.
+                .panel-migration-status.log|.core-stamp)
+                    secret_file "$path" || return 1
+                    continue
+                    ;;
+            esac
+        fi
+        [[ "$file" =~ ^[A-Za-z0-9._/-]+$ && -n "${seen[$file]+listed}" ]] || return 1
+    done
+)
+
+verify_backup_archive() {
+    local path="$1" members
+    case "${path##*/}" in
+        node-data.tar.gz) members='^(etc/vasmax|var/log/vasmax|usr/local/xray-core/geodata)(/|$)' ;;
+        panel-storage.tar.gz) members='^storage(/|$)' ;;
+        panel-web.tar.gz)
+            members='^(etc/nginx/conf[.]d/vasmax2-panel[.]conf|etc/vasmax2/panel/renew-certificate[.]sh|etc/systemd/system/vasmax2-panel-renew[.](timer|service))$|^var/lib/vasmax2-web/letsencrypt(/|$)'
+            ;;
+        panel-web-certificate.tar.gz) members='^(fullchain|privkey)[.]pem$' ;;
+        *) return 1 ;;
+    esac
+    tar --absolute-names --quoting-style=escape -tzf "$path" |
+        awk -v members="$members" -v archive="${path##*/}" '
+            $0 !~ members || $0 ~ /(^|\/)\.\.(\/|$)/ { exit 1 }
+            archive == "panel-web-certificate.tar.gz" && seen[$0]++ { exit 1 }
+            END { if (NR == 0 || (archive == "panel-web-certificate.tar.gz" && NR != 2)) exit 1 }
+        ' || { die "备份归档损坏或含意外路径：${path##*/}"; return 1; }
 }
+
+verify_backup_contents() (
+    local root="$1" manifest="$2" members file line key value index captured old_rev
+    local -A present=() meta=()
+    members="$(backup_members "$root" "$manifest")" ||
+        { die '备份缺项、有未列入清单的文件，或清单条目重复或路径无效。'; return 1; }
+    while IFS= read -r file; do
+        [[ -n "$file" ]] || return 1
+        present[$file]=1
+    done <<< "$members"
+    require_members() {
+        local member
+        for member in "$@"; do
+            [[ -n "${present[$member]+yes}" ]] || { die "备份缺项：$member"; return 1; }
+        done
+    }
+    check_optional() {
+        local flag="$1" member="$2"
+        case "$flag" in
+            present) require_members "$member" && [[ -s "$root/$member" ]] ;;
+            absent) [[ -z "${present[$member]+yes}" ]] ;;
+            *) return 1 ;;
+        esac
+    }
+    for file in mode revision backup-info; do require_members "$file" || return 1; done
+    (cd -- "$root" && sha256sum -c --strict --quiet -- "$manifest") ||
+        { die '备份摘要不符。'; return 1; }
+    while IFS='=' read -r key value; do
+        [[ "$key" =~ ^[a-z0-9_]+$ && -z "${meta[$key]+duplicate}" ]] || return 1
+        meta[$key]="$value"
+    done < "$root/backup-info"
+    [[ "${meta[format]:-}" == 3 ]] ||
+        { die '历史备份只有摘要，缺少组件捕获清单，无法确认可暂存。请保留原件并离线复核。'; return 1; }
+    old_rev="$(<"$root/revision")"
+    [[ -z "$old_rev" || "$old_rev" =~ ^[0-9a-f]{40}$ ]] || return 1
+    [[ "${meta[source_commit]:-}" == "${old_rev:-unknown}" &&
+        "${meta[candidate_commit]:-}" =~ ^[0-9a-f]{40}$ && -n "${meta[sealed_utc]:-}" ]] || return 1
+    local node=0 panel=0
+    case "$(<"$root/mode"):${meta[mode]:-}" in
+        node:node) node=1 ;;
+        panel:panel) [[ -z "$old_rev" ]] || panel=1 ;;
+        all:all) node=1; [[ -z "$old_rev" ]] || panel=1 ;;
+        *) die '备份部署范围不一致。'; return 1 ;;
+    esac
+    [[ "${meta[node_capture]:-}" == "$node" && "${meta[panel_capture]:-}" == "$panel" ]] ||
+        { die '备份未完成必需组件的数据捕获。'; return 1; }
+    while IFS= read -r file; do
+        case "$file" in
+            node-*|wal-*|core-*) ((node)) || return 1 ;;
+            panel-*|panel.env|mysql-root.env|redis.conf) ((panel)) || return 1 ;;
+        esac
+    done <<< "$members"
+    if ((node)); then
+        require_members node-runtime/service-0 node-runtime/service-1 node-runtime/service-2 || return 1
+        for index in 0 1 2; do
+            line="$(<"$root/node-runtime/service-$index")"
+            [[ "$line" =~ ^((active|inactive|failed)\ (enabled|disabled)|absent\ disabled)$ ]] || return 1
+        done
+        [[ -n "${meta[node_runtime_files]+yes}" ]] || return 1
+        captured="${meta[node_runtime_files]}"
+        [[ "$captured" =~ ^((0|[1-9][0-9]?)\ )*$ ]] || return 1
+        for index in "${!node_runtime_paths[@]}"; do
+            case " $captured" in
+                *" $index "*) require_members "node-runtime/file-$index" || return 1 ;;
+                *) [[ -z "${present[node-runtime/file-$index]+yes}" ]] || return 1 ;;
+            esac
+        done
+        for index in $captured; do [[ -n "${node_runtime_paths[$index]:-}" ]] || return 1; done
+        check_optional "${meta[node_data]:-}" node-data.tar.gz &&
+            check_optional "${meta[xray_wal]:-}" wal-xray.json &&
+            check_optional "${meta[sbox_wal]:-}" wal-sbox.json ||
+            { die '节点数据或 WAL 与捕获记录不匹配。'; return 1; }
+    fi
+    if ((panel)); then
+        require_members panel.env mysql-root.env redis.conf panel-mysql.sql panel-redis.rdb panel-storage.tar.gz \
+            panel-sha256.txt panel-migrations.tsv panel-service-panel panel-service-database panel-service-redis || return 1
+        for file in panel.env mysql-root.env redis.conf panel-mysql.sql panel-redis.rdb panel-storage.tar.gz; do
+            [[ -s "$root/$file" ]] || { die "面板备份文件为空：$file"; return 1; }
+        done
+        for file in panel-service-panel panel-service-database panel-service-redis; do
+            case "$(<"$root/$file")" in
+                running|exited|created|absent) ;;
+                *) die "面板服务状态记录无效：$file"; return 1 ;;
+            esac
+        done
+        [[ "${meta[mysql_version]:-}" =~ ^[0-9][0-9A-Za-z.+_-]*$ ]] &&
+            check_optional "${meta[mysql_flow_ledger]:-}" panel-flow-watermarks.tsv &&
+            check_optional "${meta[mysql_legacy_ledger]:-}" panel-legacy-traffic-watermarks.tsv ||
+            { die '面板账本缺少匹配的水位。'; return 1; }
+        IFS= read -r line < "$root/panel-migrations.tsv" && [[ "$line" == $'batch\tmigration' ]] || return 1
+        if [[ "${meta[mysql_flow_ledger]}" == present ]]; then
+            awk -F '\t' '
+                NR == 1 { if ($0 != "server_id\tcore\tjournal_id\tlast_sequence") exit 1; next }
+                NF != 4 || $1 !~ /^[1-9][0-9]*$/ || $2 !~ /^(xray|singbox)$/ ||
+                    length($3) != 36 || $3 ~ /[^0-9a-f-]/ || $4 !~ /^(0|[1-9][0-9]*)$/ { exit 1 }
+                seen[$1, $2, $3]++ { exit 1 }
+            ' "$root/panel-flow-watermarks.tsv" || return 1
+        fi
+        if [[ "${meta[mysql_legacy_ledger]}" == present ]]; then
+            awk -F '\t' '
+                NR == 1 { if ($0 != "server_id\tlast_sequence") exit 1; next }
+                NF != 2 || $1 !~ /^[1-9][0-9]*$/ || $2 !~ /^[1-9][0-9]*$/ || seen[$1]++ { exit 1 }
+            ' "$root/panel-legacy-traffic-watermarks.tsv" || return 1
+        fi
+        case "${meta[panel_web]:-}" in
+            managed_nginx)
+                check_optional present panel-web.tar.gz &&
+                    check_optional "${meta[panel_custom_certificate]:-}" panel-web-certificate.tar.gz || return 1 ;;
+            external_or_legacy)
+                check_optional absent panel-web.tar.gz && check_optional absent panel-web-certificate.tar.gz || return 1 ;;
+            *) return 1 ;;
+        esac
+        panel_verify_backup_manifest "$root" "$manifest" || return 1
+    fi
+    for file in node-data.tar.gz panel-storage.tar.gz panel-web.tar.gz panel-web-certificate.tar.gz; do
+        if [[ -n "${present[$file]+yes}" ]]; then verify_backup_archive "$root/$file" || return 1; fi
+    done
+    if ((!node)) && [[ -d "$root/node-runtime" ]]; then return 1; fi
+    printf '%s\n' "$members"
+)
 
 verify_backup() {
     [[ "$1" =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{8}$ ]] ||
         { die '备份 ID 格式无效。'; return 1; }
     local verified="$backup_root/$1" members
-    [[ -d "$verified" && ! -L "$verified" ]] && secret_file "$verified/SHA256SUMS" &&
-        members="$(backup_members "$verified")" && [[ -n "$members" ]] &&
-        (cd -- "$verified" && sha256sum -c --strict --quiet SHA256SUMS) ||
-        { die '备份清单含无效条目，或摘要校验失败。'; return 1; }
+    [[ -d "$verified" && ! -L "$verified" ]] && private_directory "$verified" &&
+        secret_file "$verified/SHA256SUMS" ||
+        { die '备份未封存或清单权限不安全。'; return 1; }
+    members="$(verify_backup_contents "$verified" "$verified/SHA256SUMS")" ||
+        { die '备份完整性未通过，不能暂存。'; return 1; }
     backup_dir="$verified"
     verified_backup_members="$members"
+}
+
+verify_transaction_backup() {
+    verify_backup "${backup_dir##*/}" || return 1
+    local info="$backup_dir/backup-info"
+    [[ "$(<"$backup_dir/mode")" == "$mode" && "$(<"$backup_dir/revision")" == "$old_revision" ]] &&
+        grep -Fxq -- "candidate_commit=$revision" "$info" ||
+        { die '封存备份与当前事务的部署范围或版本不一致。'; return 1; }
 }
 
 restore_backup_bundle() {
@@ -578,12 +815,7 @@ restore_backup_bundle() {
         cp -p -- "$backup_dir/$file" "$output/$file"
     done <<< "$verified_backup_members"
     cp -- "$backup_dir/SHA256SUMS" "$output/"
-    (cd -- "$output" && sha256sum -c --strict --quiet SHA256SUMS)
-    if [[ -f "$output/panel-sha256.txt" ]]; then panel_stage_restore "$output"; fi
-    if [[ -f "$output/node-data.tar.gz" ]]; then tar -tzf "$output/node-data.tar.gz" >/dev/null; fi
-    for file in panel-web.tar.gz panel-web-certificate.tar.gz; do
-        if [[ -f "$output/$file" ]]; then tar -tzf "$output/$file" >/dev/null; fi
-    done
+    verify_backup_contents "$output" "$output/SHA256SUMS" >/dev/null
     sync -f "$output"
     mv -T -- "$output" "$restore_root/$target"
     sync "$restore_root"
@@ -628,6 +860,9 @@ recover_transaction() {
         return 1
     fi
     ((rc == 0)) || return 1
+    if ((node_switched)) || { ((panel_switched)) && [[ -n "$previous" ]]; }; then
+        verify_transaction_backup || return 1
+    fi
     if ((panel_quiesced || panel_switched)); then
         if [[ -n "$previous" ]]; then
             (candidate="$previous"; revision="$old_revision"; panel_resume) || rc=1
@@ -685,7 +920,7 @@ finish() {
                 ;;
         esac
         preserve_build_diagnostics
-        if ((transaction)); then
+        if ((transaction)) && [[ -d "$pending" && ! -L "$pending" ]]; then
             if recover_transaction; then
                 message '已恢复切换前的运行状态。数据库与流量 WAL 未从备份覆盖。'
             else
@@ -704,6 +939,7 @@ source "$script_root/install.sh"
 source "$script_root/deploy/node-ops.sh"
 # shellcheck source=deploy/panel-ops.sh
 source "$script_root/deploy/panel-ops.sh"
+source "$script_root/deploy/docker-ops.sh"
 # shellcheck source=deploy/panel-web.sh
 source "$script_root/deploy/panel-web.sh"
 # shellcheck source=deploy/vpn-firewall.sh
@@ -762,7 +998,7 @@ main_vps() {
             ;;
         firewall-status|firewall-remove) vpn_ufw_action "$operation"; return ;;
         backup-list) list_backups; return ;;
-        backup-check) verify_backup "$target"; message '备份文件摘要通过，活动数据未改变。'; return ;;
+        backup-check) verify_backup "$target"; message '备份内容、配套水位和摘要已核对，可暂存为恢复点。'; return ;;
         recover|restore) ;;
         *)
             [[ ! -e "$pending" ]] || die '上一次更新未完成。先执行 recover 处理事务记录。'
@@ -827,10 +1063,14 @@ main_vps() {
                     return
                 fi
             fi
-            if [[ -n "$resource_profile" ]] && { ((!has_panel)) || [[ -n "$previous" ]]; }; then
-                die '资源档位参数只用于首次配置面板。'
+            if [[ -n "$resource_profile" && -n "$previous" ]]; then
+                die '资源档位参数只用于首次配置。'
+            fi
+            if ((install_docker)) && { ((!has_panel)) || [[ -n "$previous" ]]; }; then
+                die '自动安装 Docker 仅用于首次面板或同机安装。'
             fi
             if ((has_panel)); then
+                panel_install_docker_if_requested
                 [[ -n "$previous" ]] || init_panel=1
                 if ((wizard && init_panel && !allow_migrations)); then
                     local choice
@@ -851,24 +1091,19 @@ main_vps() {
             publish_candidate
             set_step backup '记录运行状态并封存更新前的数据。'
             create_backup
+            if ((has_node)); then
+                if [[ -n "$node_config" ]]; then node_config_intent=explicit
+                elif [[ -n "$node_bootstrap_protocol" ]]; then node_config_intent=bootstrap
+                elif [[ -e "$CONFIG_FILE" ]]; then node_config_intent=existing
+                else node_config_intent=empty
+                fi
+            fi
             transaction=1
             save_transaction
+            node_verify_config_intent
             node_save_bootstrap
             vpn_ufw_save_plan
-            if ((has_node)); then
-                node_capture_runtime
-                node_quiesced=1
-                save_transaction
-                node_stop
-                node_backup
-            fi
-            if ((has_panel && !init_panel)); then
-                panel_capture_runtime
-                panel_quiesced=1
-                save_transaction
-                panel_backup
-            fi
-            seal_backup
+            capture_deployment_backup
             set_step activation '切换组件并检查本机状态。'
             if ((has_panel)); then
                 panel_switched=1
@@ -900,10 +1135,11 @@ main_vps() {
             ;;
         recover)
             step=recovery
-            secret_file "$pending/record" || die '没有可处理的完整事务记录。'
+            [[ -d "$pending" && ! -L "$pending" ]] && private_directory "$pending" &&
+                secret_file "$pending/record" || die '没有可处理的完整事务记录。'
             local -a record=()
             mapfile -t record < "$pending/record"
-            (("${#record[@]}" == 8)) || die '事务记录字段不完整。'
+            ((${#record[@]} == 8 || ${#record[@]} == 10)) || die '事务记录字段数不符。'
             set_mode "${record[0]}"
             old_revision="${record[1]}"
             revision="${record[2]}"
@@ -922,10 +1158,27 @@ main_vps() {
             node_quiesced="${record[4]}" panel_quiesced="${record[5]}"
             node_switched="${record[6]}" panel_switched="${record[7]}"
             [[ "$node_quiesced$panel_quiesced$node_switched$panel_switched" =~ ^[01]{4}$ ]] || die '事务状态无效。'
+            if ((${#record[@]} == 10)); then
+                node_config_intent="${record[8]}"
+                node_config_digest="${record[9]}"
+            else
+                node_config_intent=historical
+            fi
             detect_os
             if ((resume_initialization)); then
                 [[ -z "$previous" && "$panel_switched" == 1 ]] || die '仅可继续首次面板初始化。'
                 init_panel=1
+                if [[ ! -e "$deploy_config/panel/panel.env" && ! -L "$deploy_config/panel/panel.env" &&
+                      ! -e "$deploy_state/panel/.owner" && ! -L "$deploy_state/panel/.owner" &&
+                      ! -e "$pending/panel-schema-touched" && ! -e "$pending/node-may-have-written-wal" &&
+                      "$node_switched" == 0 ]]; then
+                    die '面板配置尚未发布。请用普通 vps recover 结束事务，再用原安装参数重试。'
+                fi
+                verify_transaction_backup
+                node_verify_config_intent
+                if [[ "$node_config_intent" == bootstrap ]]; then
+                    secret_file "$pending/node-bootstrap" || die '事务缺少本机节点登记材料。'
+                fi
                 panel_check_owned
                 if [[ ! -e "$deploy_state/panel/.owner" && -f "$deploy_config/panel/panel.env" ]]; then
                     private_directory "$deploy_config/panel" && private_directory "$deploy_state/panel" &&
@@ -936,7 +1189,6 @@ main_vps() {
                 secret_file "$deploy_state/panel/.owner" || die '找不到托管面板配置。'
                 panel_check_admin_input
                 if ((has_node)); then
-                    verify_backup "${backup_dir##*/}"
                     node_preflight
                     node_artifacts_verify "$candidate/node-artifacts"
                     if ((node_switched)); then node_stop; fi
@@ -979,20 +1231,7 @@ main_vps() {
                 create_backup
                 transaction=1
                 save_transaction
-                if ((has_node)); then
-                    node_capture_runtime
-                    node_quiesced=1
-                    save_transaction
-                    node_stop
-                    node_backup
-                fi
-                if ((has_panel)); then
-                    panel_capture_runtime
-                    panel_quiesced=1
-                    save_transaction
-                    panel_backup
-                fi
-                seal_backup
+                capture_deployment_backup
                 recover_transaction
                 transaction=0
                 if ((has_panel)); then panel_ops_report || message '面板运维摘要暂未写入。'; fi

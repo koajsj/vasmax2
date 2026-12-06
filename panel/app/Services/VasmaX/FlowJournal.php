@@ -17,7 +17,8 @@ final class FlowJournal
     {
         // SignedNodeRequest serializes both transport selection and ingestion by node.
         $serverId = (int) $credential->server_id;
-        Server::query()->findOrFail($serverId, ['id']);
+        $server = Server::query()->lockForUpdate()->findOrFail($serverId);
+        TrafficCutover::requireReady($credential, $server, $now);
         $journalKey = ['server_id' => $serverId, 'core' => $core, 'journal_id' => $journalId];
         $journals = DB::table('v2_vasmax_flow_journals');
         $journal = (clone $journals)->where($journalKey)->first();
@@ -50,7 +51,8 @@ final class FlowJournal
         }
 
         if ($new !== []) {
-            $this->selectFlowAccounting($credential, $new, $now);
+            abort_if(min(array_column($new, 'recorded_at')) < (int) $credential->flow_journal_from,
+                409, 'Flow journal overlaps reconciled traffic history');
             $users = User::query()->whereIn('id', array_unique(array_column($new, 'user_id')))
                 ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $flows = array_filter($new, fn (array $event): bool => $event['kind'] !== 'grant_sealed');
@@ -67,22 +69,6 @@ final class FlowJournal
             'accepted' => count($new),
             'duplicates' => count($events) - count($new),
         ];
-    }
-
-    private function selectFlowAccounting(VasmaXNodeCredential $credential, array $events, int $now): void
-    {
-        $earliest = $credential->flow_journal_from;
-        if ($earliest === null) {
-            $lastLegacy = DB::table('v2_vasmax_traffic_events')->where('server_id', $credential->server_id)->max('collected_at');
-            $earliest = $lastLegacy === null ? 1 : (int) $lastLegacy + 1;
-        }
-        abort_if(min(array_column($events, 'recorded_at')) < $earliest, 409, 'Flow journal overlaps legacy traffic history');
-
-        if ($credential->flow_journal_from === null) {
-            $credential->flow_journal_from = $earliest;
-            $credential->signed_traffic_at ??= $now;
-            $credential->saveOrFail();
-        }
     }
 
     private function recordConnections(int $serverId, int $journalRowId, array $events): void

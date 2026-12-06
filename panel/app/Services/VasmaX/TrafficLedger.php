@@ -112,18 +112,13 @@ final class TrafficLedger
         return $result;
     }
 
-    public function allows(User $user): bool
+    public function allows(User $user, ?array $summary = null): bool
     {
         if ($user->daily_quota_bytes === null && $user->monthly_quota_bytes === null) {
             return true;
         }
-        $summary = $this->summary($user);
-        foreach (['daily', 'monthly'] as $period) {
-            if ($summary[$period]['exhausted']) {
-                return false;
-            }
-        }
-        return true;
+        $summary ??= $this->summary($user);
+        return !$summary['daily']['exhausted'] && !$summary['monthly']['exhausted'];
     }
 
     /** @param Collection<int, User> $users @return array<int, true> */

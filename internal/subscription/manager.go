@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -16,8 +17,6 @@ import (
 	"vasmax/internal/protocol"
 	"vasmax/internal/security"
 	"vasmax/internal/user"
-
-	"github.com/sirupsen/logrus"
 )
 
 // Manager 订阅管理器
@@ -25,16 +24,14 @@ type Manager struct {
 	config   *config.Config
 	registry *protocol.Registry
 	users    *user.Manager
-	logger   *logrus.Logger
 }
 
 // NewManager 创建订阅管理器
-func NewManager(cfg *config.Config, reg *protocol.Registry, um *user.Manager, logger *logrus.Logger) *Manager {
+func NewManager(cfg *config.Config, reg *protocol.Registry, um *user.Manager) *Manager {
 	return &Manager{
 		config:   cfg,
 		registry: reg,
 		users:    um,
-		logger:   logger,
 	}
 }
 
@@ -45,42 +42,213 @@ func (m *Manager) Salt() (string, error) {
 	return LoadOrCreateSalt("/etc/vasmax")
 }
 
+// A source edit and publication must not interleave across the menu and daemon.
+func lockSubscriptionPublication() (*os.File, error) {
+	dir := filepath.Dir(filepath.Join(privateSubscriptionBase, remoteSubscriptionFile))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	if err := checkSubscriptionDirectory(dir); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "publish.lock"),
+		os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	if err != nil {
+		return nil, err
+	}
+	info, err := lock.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 ||
+		int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
+		lock.Close()
+		return nil, errors.New("订阅发布锁必须由当前服务独占")
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("订阅正在更新，请稍后重试: %w", err)
+	}
+	return lock, nil
+}
+
+func (m *Manager) ReplaceRemoteSubscriptions(previous, next []RemoteSubscription) error {
+	lock, err := lockSubscriptionPublication()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	current, err := LoadRemoteSubscriptions(m.config.Paths.Subscribe)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(current, previous) {
+		return errors.New("远程订阅列表已变化，请重新打开菜单")
+	}
+	// Withdraw distributed profiles before changing source membership. Cached
+	// links held by clients remain outside the publisher's control.
+	if err := m.withdrawDefaultProfiles(); err != nil {
+		return err
+	}
+	return saveRemoteSubscriptions(next)
+}
+
+func (m *Manager) withdrawDefaultProfiles() error {
+	root := filepath.Clean(m.config.Paths.Subscribe)
+	if err := checkSubscriptionRoot(root); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && isGeneratedSubscribeDir(entry.Name()) {
+			if err := withdrawProfiles(filepath.Join(root, entry.Name()), "default"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func withdrawProfiles(dir string, profiles ...string) error {
+	if err := checkSubscriptionDirectory(dir); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var errs []error
+	for _, profile := range profiles {
+		if err := os.Remove(filepath.Join(dir, profile)); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, err)
+		}
+	}
+	file, err := os.Open(dir)
+	if err != nil {
+		return errors.Join(errors.Join(errs...), err)
+	}
+	defer file.Close()
+	return errors.Join(errors.Join(errs...), file.Sync())
+}
+
+// RemoveLocalUser withdraws files before changing the local roster, while
+// holding the same cross-process lock that gates publication.
+func (m *Manager) RemoveLocalUser(u *user.UserEntry) error {
+	lock, err := lockSubscriptionPublication()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
+	users, _, err := m.users.LocalSubscriptionUsers()
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(users, func(entry *user.UserEntry) bool { return entry.UUID == u.UUID && entry.Email == u.Email }) {
+		return errors.New("本地账号已变化，请重新读取账号列表")
+	}
+
+	root := filepath.Clean(m.config.Paths.Subscribe)
+	if err := checkSubscriptionRoot(root); err == nil {
+		salt, err := m.Salt()
+		if err != nil {
+			return err
+		}
+		dir := filepath.Join(root, GenerateSubscribePath(u.Email, salt))
+		if err := withdrawProfiles(dir, "default", "clash", "singbox"); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return m.users.RemoveLocalUser(u.UUID)
+}
+
 // GenerateAll 为所有用户生成所有格式订阅文件
 func (m *Manager) GenerateAll() error {
+	lock, err := lockSubscriptionPublication()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
 	allUsers := m.users.GetAllUsers()
-	expectedDirs := make(map[string]struct{}, len(allUsers))
-	if len(allUsers) == 0 {
-		m.logInfo("no users, skipping subscription generation")
-		return m.pruneStaleSubscriptionDirs(expectedDirs)
+	var unloaded []string
+	if m.config.Standalone {
+		allUsers, unloaded, err = m.users.LocalSubscriptionUsers()
+		if err != nil {
+			return fmt.Errorf("读取本地订阅账号: %w", err)
+		}
+	}
+	expected := make(map[string]struct{}, len(allUsers)+len(unloaded))
+	if len(allUsers) == 0 && len(unloaded) == 0 {
+		return m.pruneStaleSubscriptionDirs(expected)
 	}
 	salt, err := m.Salt()
 	if err != nil {
 		return fmt.Errorf("读取订阅密钥: %w", err)
 	}
-
+	for _, user := range allUsers {
+		expected[GenerateSubscribePath(user.Email, salt)] = struct{}{}
+	}
+	for _, email := range unloaded {
+		expected[GenerateSubscribePath(email, salt)] = struct{}{}
+	}
+	pruneErr := m.pruneStaleSubscriptionDirs(expected)
+	remote, aliases, sourceErr := m.fetchRemoteSubscriptions()
 	var errs []error
-	remoteContents, aliases := m.fetchRemoteSubscriptions()
+	errs = append(errs, pruneErr, sourceErr)
+	if len(unloaded) != 0 {
+		errs = append(errs, errors.New("本地账号已变化，需重新载入账号后发布完整订阅"))
+	}
 	for _, u := range allUsers {
-		expectedDirs[GenerateSubscribePath(u.Email, salt)] = struct{}{}
-		if err := m.generateForUser(u, salt, remoteContents, aliases); err != nil {
-			m.logWarnf("failed to generate subscription for user %d: %v", u.ID, err)
-			errs = append(errs, fmt.Errorf("user %d: %w", u.ID, err))
+		if err := m.publishForUser(u, salt, remote, aliases, sourceErr); err != nil {
+			errs = append(errs, fmt.Errorf("用户 %d: %w", u.ID, err))
 		}
 	}
-	return errors.Join(errors.Join(errs...), m.pruneStaleSubscriptionDirs(expectedDirs))
+	return errors.Join(errs...)
 }
 
 // GenerateForUser 为单个用户生成所有格式订阅文件
 func (m *Manager) GenerateForUser(u *user.UserEntry) error {
+	lock, err := lockSubscriptionPublication()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if m.config.Standalone {
+		users, _, err := m.users.LocalSubscriptionUsers()
+		if err != nil {
+			return err
+		}
+		current := slices.IndexFunc(users, func(entry *user.UserEntry) bool { return entry.UUID == u.UUID && entry.Email == u.Email })
+		if current == -1 {
+			return errors.New("本地订阅账号已撤销")
+		}
+		u = users[current]
+	}
 	salt, err := m.Salt()
 	if err != nil {
 		return fmt.Errorf("读取订阅密钥: %w", err)
 	}
-	remoteContents, aliases := m.fetchRemoteSubscriptions()
-	return m.generateForUser(u, salt, remoteContents, aliases)
+	remote, aliases, sourceErr := m.fetchRemoteSubscriptions()
+	return errors.Join(sourceErr, m.publishForUser(u, salt, remote, aliases, sourceErr))
 }
 
-func (m *Manager) generateForUser(u *user.UserEntry, salt string, remoteContents [][]byte, aliases []string) error {
+func (m *Manager) publishForUser(u *user.UserEntry, salt string, contents [][]byte, aliases []string, sourceErr error) error {
+	dir := filepath.Join(m.config.Paths.Subscribe, GenerateSubscribePath(u.Email, salt))
+	if err := m.generateForUser(u, salt, contents, aliases, sourceErr == nil); err != nil {
+		if rootErr := checkSubscriptionRoot(filepath.Clean(m.config.Paths.Subscribe)); rootErr != nil {
+			return errors.Join(err, rootErr)
+		}
+		return errors.Join(err, withdrawProfiles(dir, "default", "clash", "singbox"))
+	}
+	return nil
+}
+
+func (m *Manager) generateForUser(u *user.UserEntry, salt string, remoteContents [][]byte, aliases []string, publishDefault bool) error {
 	protocols := m.getInstalledProtocols()
 	apiUser := u.ToAPIUser()
 
@@ -141,10 +309,9 @@ func (m *Manager) generateForUser(u *user.UserEntry, salt string, remoteContents
 	if len(remoteContents) > 0 {
 		merged, err := MergeRemote([]byte(base64Content), remoteContents, aliases)
 		if err != nil {
-			m.logWarnf("合并远程订阅失败: %v", err)
-		} else {
-			base64Content = string(merged)
+			return err
 		}
+		base64Content = string(merged)
 	}
 
 	subDomain := m.config.Subscription.Domain
@@ -160,10 +327,18 @@ func (m *Manager) generateForUser(u *user.UserEntry, salt string, remoteContents
 	if err != nil {
 		return fmt.Errorf("failed to generate singbox profile: %w", err)
 	}
+	if !publishDefault {
+		if err := withdrawProfiles(subDir, "default"); err != nil {
+			return err
+		}
+	}
 	for _, profile := range []struct {
 		name string
 		data []byte
 	}{{"default", []byte(base64Content)}, {"clash", clashData}, {"singbox", sbData}} {
+		if profile.name == "default" && !publishDefault {
+			continue
+		}
 		if err := security.AtomicWrite(filepath.Join(subDir, profile.name), profile.data, 0640); err != nil {
 			return fmt.Errorf("failed to write %s subscription: %w", profile.name, err)
 		}
@@ -171,30 +346,25 @@ func (m *Manager) generateForUser(u *user.UserEntry, salt string, remoteContents
 	return nil
 }
 
-func (m *Manager) fetchRemoteSubscriptions() ([][]byte, []string) {
+func (m *Manager) fetchRemoteSubscriptions() ([][]byte, []string, error) {
 	remoteSubs, err := LoadRemoteSubscriptions(m.config.Paths.Subscribe)
 	if err != nil {
-		m.logWarnf("读取远程订阅配置失败: %v", err)
-		return nil, nil
+		return nil, nil, fmt.Errorf("读取远程订阅配置: %w", err)
 	}
 	var contents [][]byte
 	var aliases []string
-	for _, subscription := range remoteSubs {
+	for index, subscription := range remoteSubs {
 		data, err := FetchRemote(&subscription)
 		if err != nil {
-			m.logWarnf("拉取远程订阅失败 [%q]: %v", subscription.Alias, err)
-			continue
+			return nil, nil, fmt.Errorf("拉取第 %d 个远程订阅: %w", index+1, err)
 		}
 		contents = append(contents, data)
 		aliases = append(aliases, subscription.Alias)
 	}
-	return contents, aliases
-}
-
-func (m *Manager) logInfo(format string, args ...interface{}) {
-	if m != nil {
-		logSubscriptionInfof(m.logger, format, args...)
+	if _, err := MergeRemote(nil, contents, aliases); err != nil {
+		return nil, nil, err
 	}
+	return contents, aliases, nil
 }
 
 func (m *Manager) pruneStaleSubscriptionDirs(expected map[string]struct{}) error {
@@ -266,24 +436,6 @@ func isGeneratedSubscribeDir(name string) bool {
 		return false
 	}
 	return true
-}
-
-func (m *Manager) logWarnf(format string, args ...interface{}) {
-	if m != nil {
-		logSubscriptionWarnf(m.logger, format, args...)
-	}
-}
-
-func logSubscriptionInfof(logger *logrus.Logger, format string, args ...interface{}) {
-	if logger != nil {
-		logger.Infof(format, args...)
-	}
-}
-
-func logSubscriptionWarnf(logger *logrus.Logger, format string, args ...interface{}) {
-	if logger != nil {
-		logger.Warnf(format, args...)
-	}
 }
 
 func (m *Manager) buildServerInfosForProtocol(p protocol.Protocol, getIP func() (string, error)) ([]*protocol.ServerInfo, error) {

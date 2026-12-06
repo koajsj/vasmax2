@@ -27,13 +27,7 @@ final class SubscriptionController
 
         $selection = $request->validate(SubscriptionCatalog::selectionRules());
         $catalog = $this->catalog->forUser($user, $request);
-        $url = $catalog['subscribe_url'];
-        if (isset($selection['format'])) {
-            $formats = isset($selection['protocol'])
-                ? collect($catalog['groups'])->firstWhere('id', $selection['protocol'])['formats'] ?? []
-                : $catalog['formats'];
-            $url = collect($formats)->firstWhere('id', $selection['format'])['url'] ?? null;
-        }
+        $url = $this->catalog->selectedUrl($catalog, $selection);
         abort_unless($url, 422, '当前订阅链接不可用，请刷新目录。');
 
         return response()->json(['data' => ['url' => $url]]);

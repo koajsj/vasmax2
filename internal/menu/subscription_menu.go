@@ -212,8 +212,8 @@ func (m *SubscriptionMenu) remoteSubMenu() {
 				PrintError(fmt.Sprintf("格式错误: %v", err))
 				continue
 			}
-			subs = append(subs, *sub)
-			if err := subscription.SaveRemoteSubscriptions(subs); err != nil {
+			next := append(append([]subscription.RemoteSubscription(nil), subs...), *sub)
+			if err := m.subMgr.ReplaceRemoteSubscriptions(subs, next); err != nil {
 				PrintError(fmt.Sprintf("保存失败: %v", err))
 			} else {
 				PrintSuccess(fmt.Sprintf("已添加: %s", sub.Alias))
@@ -231,8 +231,8 @@ func (m *SubscriptionMenu) remoteSubMenu() {
 				continue
 			}
 			alias := subs[n-1].Alias
-			subs = append(subs[:n-1], subs[n:]...)
-			if err := subscription.SaveRemoteSubscriptions(subs); err != nil {
+			next := append(append([]subscription.RemoteSubscription(nil), subs[:n-1]...), subs[n:]...)
+			if err := m.subMgr.ReplaceRemoteSubscriptions(subs, next); err != nil {
 				PrintError(fmt.Sprintf("保存失败: %v", err))
 			} else {
 				PrintSuccess(fmt.Sprintf("已删除: %s", alias))
