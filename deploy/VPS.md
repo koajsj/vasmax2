@@ -111,7 +111,7 @@ GeoData 手工更新与 cron 共用安装锁。一次 Loyalsoldier Release 查�
 
 切换兼容计量到 FlowCore 时，先隐藏或排空旧节点，停止旧写入方，核对旧流量作业及本地待发队列。排空后保持停写，比较面板收据顺序和本地最后批次。新版兼容节点会在私有 `legacy-traffic/traffic-ledger.json` 保留 `legacy_acked_payload`（Base64 编码的原始 JSON）及已确认采样终点 `legacy_acknowledged_through`。待发 `pending` 和延后采样 `deferred` 都须为空。不要把面板接收时间当采样终点。
 
-用面板容器内的 `php artisan vasmax:confirm-traffic-cutover NODE_ID UTC_SECOND --writers-stopped-and-reconciled` 固定对账边界。`UTC_SECOND` 应晚于核验的所有采样终点且不得晚于当前时间。存在兼容批次时，还须把最后批次原始 JSON 通过私有文件 `--legacy-proof=/绝对路径` 或通过容器标准输入 `--legacy-proof-stdin` 提交。面板按已存收据核对原始字节 SHA-256、批次 ID、序号和采样终点。证明缺失或无法归属的历史继续显示待对账。旧 `traffic.json` 和旧收据原样保留。确认完成后再启用 FlowCore；使用全新节点 ID 时保留旧节点及其历史。
+用面板容器内的 `php artisan vasmax:confirm-traffic-cutover NODE_ID UTC_SECOND --writers-stopped-and-reconciled` 固定对账边界。`UTC_SECOND` 应晚于核验的所有采样终点且不得晚于当前时间。存在兼容批次时，还须把最后批次原始 JSON 通过私有文件 `--legacy-proof=/绝对路径` 或通过容器标准输入 `--legacy-proof-stdin` 提交。面板按已存收据核对原始字节 SHA-256、批次 ID、序号和采样终点。最后一个兼容序号不一定有最晚采样时间。旧收据未保存所有采样终点时，切换时间还必须晚于最大兼容收据接收时间加 300 秒（旧接口允许的时钟偏差）；这是保护边界，不是实测采样时间。证明缺失或无法归属的历史继续显示待对账。旧 `traffic.json` 和旧收据原样保留。确认完成后再启用 FlowCore；使用全新节点 ID 时保留旧节点及其历史。
 
 ```sh
 sudo bash /var/lib/vasmax2/current/install.sh vps backup-check "$BACKUP_ID"

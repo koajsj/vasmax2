@@ -41,6 +41,7 @@ final class TrafficCutover
             $last = self::legacyReceipts($server)->orderByDesc('batch_sequence')->first();
             $signedAt = self::lastSignedSample($server);
             $sampleEnd = 0;
+            $legacyUpperBound = 0;
             if ($last !== null) {
                 abort_unless($legacyPayload !== null && hash_equals($last->payload_hash, hash('sha256', $legacyPayload)),
                     409, '缺少与面板最后一个兼容批次匹配的原始采样证据，继续待对账。');
@@ -49,14 +50,21 @@ final class TrafficCutover
                 abort_unless(($batch['batch_id'] ?? null) === $last->batch_id
                     && ($batch['batch_sequence'] ?? null) === (int) $last->batch_sequence && $sampleEnd > 0,
                     409, '兼容批次或采样终点不匹配，继续待对账。');
+                // Compatibility batches are ordered by sequence, not sample time.
+                // Old receipts do not store the sampling timestamp. The latest
+                // receive time + ingestion clock allowance conservatively covers
+                // earlier accepted batches; it is not a measured sample end.
+                $lastReceivedAt = (int) self::legacyReceipts($server)->max('received_at');
+                abort_unless($lastReceivedAt > 0, 409, '兼容收据缺少接收时间，继续待对账。');
+                $legacyUpperBound = $lastReceivedAt + LegacyTrafficLedger::MAX_FUTURE_SAMPLE_SECONDS;
             } else {
                 abort_if($legacyPayload !== null, 409, '面板没有相应的兼容批次。');
             }
             abort_if($last === null && (self::hasLegacyStatistics($server)
                 || ($signedAt === null && $node->signed_traffic_at !== null)),
                 409, '历史记录缺少可核对采样终点，继续待对账。');
-            abort_unless($cutoff > max($sampleEnd, (int) $signedAt) && $cutoff <= time(),
-                409, '切换时间必须晚于已核对的采样终点，且不能在未来。');
+            abort_unless($cutoff > max($sampleEnd, $legacyUpperBound, (int) $signedAt) && $cutoff <= time(),
+                409, '切换时间必须晚于已核对的采样终点和兼容收据时钟保护边界，且不能在未来。');
 
             // This also closes every old ingestion path under the same lock.
             $node->flow_journal_from = $cutoff;

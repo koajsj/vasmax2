@@ -3,19 +3,18 @@ package subscription
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
-	"time"
 
 	"vasmax/internal/config"
 	"vasmax/internal/protocol"
 	"vasmax/internal/security"
+	"vasmax/internal/sysinfo"
 	"vasmax/internal/user"
 )
 
@@ -198,13 +197,14 @@ func (m *Manager) GenerateAll() error {
 	}
 	pruneErr := m.pruneStaleSubscriptionDirs(expected)
 	remote, aliases, sourceErr := m.fetchRemoteSubscriptions()
+	getServerIP := sync.OnceValues(m.resolveServerIP)
 	var errs []error
 	errs = append(errs, pruneErr, sourceErr)
 	if len(unloaded) != 0 {
 		errs = append(errs, errors.New("本地账号已变化，需重新载入账号后发布完整订阅"))
 	}
 	for _, u := range allUsers {
-		if err := m.publishForUser(u, salt, remote, aliases, sourceErr); err != nil {
+		if err := m.publishForUser(u, salt, remote, aliases, sourceErr, getServerIP); err != nil {
 			errs = append(errs, fmt.Errorf("用户 %d: %w", u.ID, err))
 		}
 	}
@@ -234,12 +234,12 @@ func (m *Manager) GenerateForUser(u *user.UserEntry) error {
 		return fmt.Errorf("读取订阅密钥: %w", err)
 	}
 	remote, aliases, sourceErr := m.fetchRemoteSubscriptions()
-	return errors.Join(sourceErr, m.publishForUser(u, salt, remote, aliases, sourceErr))
+	return errors.Join(sourceErr, m.publishForUser(u, salt, remote, aliases, sourceErr, sync.OnceValues(m.resolveServerIP)))
 }
 
-func (m *Manager) publishForUser(u *user.UserEntry, salt string, contents [][]byte, aliases []string, sourceErr error) error {
+func (m *Manager) publishForUser(u *user.UserEntry, salt string, contents [][]byte, aliases []string, sourceErr error, getServerIP func() (string, error)) error {
 	dir := filepath.Join(m.config.Paths.Subscribe, GenerateSubscribePath(u.Email, salt))
-	if err := m.generateForUser(u, salt, contents, aliases, sourceErr == nil); err != nil {
+	if err := m.generateForUser(u, salt, contents, aliases, sourceErr == nil, getServerIP); err != nil {
 		if rootErr := checkSubscriptionRoot(filepath.Clean(m.config.Paths.Subscribe)); rootErr != nil {
 			return errors.Join(err, rootErr)
 		}
@@ -248,7 +248,7 @@ func (m *Manager) publishForUser(u *user.UserEntry, salt string, contents [][]by
 	return nil
 }
 
-func (m *Manager) generateForUser(u *user.UserEntry, salt string, remoteContents [][]byte, aliases []string, publishDefault bool) error {
+func (m *Manager) generateForUser(u *user.UserEntry, salt string, remoteContents [][]byte, aliases []string, publishDefault bool, getServerIP func() (string, error)) error {
 	protocols := m.getInstalledProtocols()
 	apiUser := u.ToAPIUser()
 
@@ -263,21 +263,6 @@ func (m *Manager) generateForUser(u *user.UserEntry, salt string, remoteContents
 	}
 	if err := checkSubscriptionDirectory(subDir); err != nil {
 		return err
-	}
-
-	// 为每个协议单独构建 ServerInfo（端口、路径各不相同）
-	// 无域名模式协议需要服务器 IP，懒加载一次
-	serverIP := ""
-	getServerIP := func() (string, error) {
-		if serverIP != "" {
-			return serverIP, nil
-		}
-		ip, err := m.resolveServerIP()
-		if err != nil {
-			return "", err
-		}
-		serverIP = ip
-		return serverIP, nil
 	}
 
 	var uris []string
@@ -556,26 +541,8 @@ func (m *Manager) resolveServerIP() (string, error) {
 			return configured, nil
 		}
 	}
-	apis := []string{
-		"https://api.ipify.org",
-		"https://ifconfig.me/ip",
-		"https://icanhazip.com",
-	}
-	client := &http.Client{Timeout: 5 * time.Second}
-	for _, url := range apis {
-		resp, err := client.Get(url)
-		if err != nil {
-			continue
-		}
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			continue
-		}
-		ip := strings.TrimSpace(string(body))
-		if net.ParseIP(ip) != nil {
-			return ip, nil
-		}
+	if ip := sysinfo.DetectPublicIP(); ip != "" {
+		return ip, nil
 	}
 	return "", fmt.Errorf("failed to resolve public server IP; set subscription.server_ip manually")
 }

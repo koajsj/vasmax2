@@ -35,7 +35,7 @@ class ResetTraffic extends Command
     }
 
     try {
-      $result = $fixNull ? $this->performFix() : ($force ? $this->performForce() : $this->performReset());
+      $result = $fixNull ? $this->reschedule(true) : ($force ? $this->reschedule(false) : $this->performReset());
       $this->displayResults($result, $fixNull || $force);
       return $result['error_count'] > 0 ? self::FAILURE : self::SUCCESS;
 
@@ -131,107 +131,43 @@ class ResetTraffic extends Command
     ];
   }
 
-  private function performFix(): array
+  private function reschedule(bool $onlyMissing): array
   {
     $startTime = microtime(true);
-    $nullUsers = $this->getNullResetTimeUsers();
+    $query = User::query()->whereNotNull('plan_id')
+      ->where(fn ($query) => $query->where('expired_at', '>', time())->orWhereNull('expired_at'))
+      ->where('banned', 0)
+      ->select('id')
+      ->when($onlyMissing, fn ($query) => $query->whereNull('next_reset_at'));
+    $total = $fixed = $errors = 0;
 
-    if ($nullUsers->isEmpty()) {
-      $this->info("✅ 没有发现next_reset_at为null的用户");
-      return [
-        'total_found' => 0,
-        'total_fixed' => 0,
-        'error_count' => 0,
-        'duration' => round(microtime(true) - $startTime, 2),
-      ];
-    }
-
-    $this->info("🔧 发现 {$nullUsers->count()} 个next_reset_at为null的用户，开始修正...");
-
-    $fixedCount = 0;
-    $errors = [];
-
-    foreach ($nullUsers as $user) {
+    foreach ($query->lazyById(500) as $user) {
+      $total++;
       try {
-        $fixedCount += (int) DB::transaction(function () use ($user): bool {
-          $target = User::query()->whereKey($user->id)->whereNull('next_reset_at')->lockForUpdate()->first();
-          if (!$target || !$target->isActive() || $target->plan_id === null) {
+        $fixed += (int) DB::transaction(function () use ($user, $onlyMissing): bool {
+          $target = User::query()->whereKey($user->id)->lockForUpdate()->first();
+          if (!$target || !$target->isActive() || ($onlyMissing && $target->next_reset_at !== null)) {
             return false;
           }
           $next = $this->trafficResetService->calculateNextResetTime($target);
           return $next !== null && $target->update(['next_reset_at' => $next->timestamp]);
         }, 3);
-      } catch (\Exception $e) {
-        $errors[] = [
+      } catch (\Exception $error) {
+        $errors++;
+        Log::error('重新计算流量重置时间失败', [
           'user_id' => $user->id,
-          'email' => $user->email,
-          'error' => $e->getMessage(),
-        ];
-        Log::error('修正用户next_reset_at失败', [
-          'user_id' => $user->id,
-          'error' => $e->getMessage(),
+          'exception' => $error::class,
         ]);
       }
     }
 
     return [
-      'total_found' => $nullUsers->count(),
-      'total_fixed' => $fixedCount,
-      'error_count' => count($errors),
+      'total_found' => $total,
+      'total_fixed' => $fixed,
+      'error_count' => $errors,
       'duration' => round(microtime(true) - $startTime, 2),
     ];
   }
-
-  private function performForce(): array
-  {
-    $startTime = microtime(true);
-    $allUsers = $this->getAllUsers();
-
-    if ($allUsers->isEmpty()) {
-      $this->info("✅ 没有发现需要处理的用户");
-      return [
-        'total_found' => 0,
-        'total_fixed' => 0,
-        'error_count' => 0,
-        'duration' => round(microtime(true) - $startTime, 2),
-      ];
-    }
-
-    $this->info("⚡ 发现 {$allUsers->count()} 个用户，开始重新计算重置时间...");
-
-    $fixedCount = 0;
-    $errors = [];
-
-    foreach ($allUsers as $user) {
-      try {
-        $nextResetTime = $this->trafficResetService->calculateNextResetTime($user);
-        if ($nextResetTime) {
-          $user->next_reset_at = $nextResetTime->timestamp;
-          $user->save();
-          $fixedCount++;
-        }
-      } catch (\Exception $e) {
-        $errors[] = [
-          'user_id' => $user->id,
-          'email' => $user->email,
-          'error' => $e->getMessage(),
-        ];
-        Log::error('强制重新计算用户next_reset_at失败', [
-          'user_id' => $user->id,
-          'error' => $e->getMessage(),
-        ]);
-      }
-    }
-
-    return [
-      'total_found' => $allUsers->count(),
-      'total_fixed' => $fixedCount,
-      'error_count' => count($errors),
-      'duration' => round(microtime(true) - $startTime, 2),
-    ];
-  }
-
-
 
   private function getResetQuery()
   {
@@ -244,32 +180,4 @@ class ResetTraffic extends Command
       ->where('banned', 0)
       ->whereNotNull('plan_id');
   }
-
-
-
-  private function getNullResetTimeUsers()
-  {
-    return User::whereNull('next_reset_at')
-      ->whereNotNull('plan_id')
-      ->where(function ($query) {
-        $query->where('expired_at', '>', time())
-          ->orWhereNull('expired_at');
-      })
-      ->where('banned', 0)
-      ->with('plan:id,name,reset_traffic_method')
-      ->get();
-  }
-
-  private function getAllUsers()
-  {
-    return User::whereNotNull('plan_id')
-      ->where(function ($query) {
-        $query->where('expired_at', '>', time())
-          ->orWhereNull('expired_at');
-      })
-      ->where('banned', 0)
-      ->with('plan:id,name,reset_traffic_method')
-      ->get();
-  }
-
 }

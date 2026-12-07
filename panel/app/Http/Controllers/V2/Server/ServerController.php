@@ -4,11 +4,13 @@ namespace App\Http\Controllers\V2\Server;
 
 use App\Http\Controllers\Controller;
 use App\Jobs\UserAliveSyncJob;
+use App\Models\Server;
 use App\Services\ServerService;
 use App\Services\UserService;
 use App\Utils\CacheKey;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Http\JsonResponse;
 
 class ServerController extends Controller
@@ -66,17 +68,40 @@ class ServerController extends Controller
             'metrics' => 'nullable|array',
         ]);
         $node = $request->attributes->get('node_info');
+        $traffic = $request->input('traffic');
+        $accepted = $traffic === null ? null : app(UserService::class)->trafficFetch($node, $node->type, $traffic);
+
+        try {
+            $this->recordTelemetry($request, $node, $accepted);
+        } catch (\Exception $error) {
+            if ($accepted === null) {
+                throw $error;
+            }
+            // This endpoint has no stable traffic batch ID. A failure here
+            // must not ask a legacy client to resend already accepted traffic.
+            Log::warning('Legacy node report telemetry failed', [
+                'server_id' => $node->id,
+                'exception' => $error::class,
+            ]);
+            return response()->json(['data' => true, 'telemetry_degraded' => true]);
+        }
+
+        return response()->json(['data' => true]);
+    }
+
+    private function recordTelemetry(Request $request, Server $node, ?int $accepted): void
+    {
         $nodeType = $node->type;
         $nodeId = $node->id;
-
-        Cache::put(CacheKey::get('SERVER_' . strtoupper($nodeType) . '_LAST_CHECK_AT', $nodeId), time(), 3600);
-
-        // Handle traffic data.
-        $traffic = $request->input('traffic');
-        if ($traffic !== null) {
-            $accepted = app(UserService::class)->trafficFetch($node, $nodeType, $traffic);
-            Cache::put(CacheKey::get('SERVER_' . strtoupper($nodeType) . '_ONLINE_USER', $nodeId), $accepted, 3600);
-            Cache::put(CacheKey::get('SERVER_' . strtoupper($nodeType) . '_LAST_PUSH_AT', $nodeId), time(), 3600);
+        $key = 'SERVER_' . strtoupper($nodeType);
+        $now = time();
+        $values = [CacheKey::get($key . '_LAST_CHECK_AT', $nodeId) => $now];
+        if ($accepted !== null) {
+            $values[CacheKey::get($key . '_ONLINE_USER', $nodeId)] = $accepted;
+            $values[CacheKey::get($key . '_LAST_PUSH_AT', $nodeId)] = $now;
+        }
+        if (!Cache::putMany($values, 3600)) {
+            throw new \RuntimeException('Node heartbeat cache write failed');
         }
 
         // handle alive data
@@ -91,7 +116,9 @@ class ServerController extends Controller
             $cacheTime = max(300, (int) admin_setting('server_push_interval', 60) * 3);
             foreach ($online as $uid => $conn) {
                 $cacheKey = CacheKey::get("USER_ONLINE_CONN_{$nodeType}_{$nodeId}", $uid);
-                Cache::put($cacheKey, (int) $conn, $cacheTime);
+                if (!Cache::put($cacheKey, (int) $conn, $cacheTime)) {
+                    throw new \RuntimeException('Node connection telemetry cache write failed');
+                }
             }
         }
 
@@ -117,18 +144,18 @@ class ServerController extends Controller
             ];
 
             $cacheTime = max(300, (int) admin_setting('server_push_interval', 60) * 3);
-            cache([
-                CacheKey::get('SERVER_' . strtoupper($nodeType) . '_LOAD_STATUS', $nodeId) => $statusData,
+            if (!Cache::putMany([
+                CacheKey::get($key . '_LOAD_STATUS', $nodeId) => $statusData,
                 CacheKey::get('SERVER_' . strtoupper($nodeType) . '_LAST_LOAD_AT', $nodeId) => now()->timestamp,
-            ], $cacheTime);
+            ], $cacheTime)) {
+                throw new \RuntimeException('Node status cache write failed');
+            }
         }
 
         // handle node metrics (Metrics)
         $metrics = $request->input('metrics');
         if (is_array($metrics) && !empty($metrics)) {
-           ServerService::updateMetrics($node, $metrics);
+            ServerService::updateMetrics($node, $metrics);
         }
-
-        return response()->json(['data' => true]);
     }
 }

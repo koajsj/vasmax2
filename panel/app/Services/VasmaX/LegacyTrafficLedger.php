@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\DB;
 
 final class LegacyTrafficLedger
 {
+    public const MAX_FUTURE_SAMPLE_SECONDS = 300;
+
     private const RECEIPTS = 'v2_vasmax_legacy_traffic_receipts';
 
     public function ingest(Server $node, array $batch, string $body): array
@@ -32,7 +34,9 @@ final class LegacyTrafficLedger
             $last = (int) (clone $receipts)->orderByDesc('batch_sequence')->lockForUpdate()->value('batch_sequence');
             abort_if($last === PHP_INT_MAX || $sequence !== $last + 1, 409, 'Unexpected traffic batch sequence');
 
+            $now = time();
             $collectedAt = $batch['events'][0]['collected_at'];
+            abort_if($collectedAt > $now + self::MAX_FUTURE_SAMPLE_SECONDS, 422, 'Invalid traffic sample time');
             $rate = $server->getCurrentRate($collectedAt);
             abort_if(!is_finite($rate) || $rate < 0 || $rate > 1000, 409, 'Invalid node traffic multiplier');
             $users = $this->authorizedUsers($server, array_column($batch['events'], 'user_id'), true);
@@ -61,7 +65,6 @@ final class LegacyTrafficLedger
                 }
             }
 
-            $now = time();
             ksort($charged, SORT_NUMERIC);
             foreach ($charged as $uid => [$upload, $download]) {
                 if ($upload === 0 && $download === 0) {

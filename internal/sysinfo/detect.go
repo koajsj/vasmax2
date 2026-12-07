@@ -8,6 +8,14 @@ import (
 	"time"
 )
 
+// DetectPublicIP returns a bounded public-address lookup, preferring IPv4.
+func DetectPublicIP() string {
+	if ip := detectPublicIPv4(); ip != "" {
+		return ip
+	}
+	return detectPublicIPv6()
+}
+
 func detectPublicIPv4() string {
 	return detectPublicAddress(true, []string{
 		"https://api.ipify.org",

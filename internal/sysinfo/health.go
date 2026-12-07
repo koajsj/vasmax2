@@ -354,10 +354,7 @@ func checkSubscriptionServerIP(cfg *config.Config) ComponentHealth {
 		}
 		return ComponentHealth{Name: "订阅公网 IP", Status: "healthy", Details: fmt.Sprintf("使用手动配置公网 IP: %s", configured)}
 	}
-	ip := detectPublicIPv4()
-	if ip == "" {
-		ip = detectPublicIPv6()
-	}
+	ip := DetectPublicIP()
 	if ip == "" {
 		return ComponentHealth{Name: "订阅公网 IP", Status: "unhealthy", Details: "自动探测公网 IP 失败；请设置 subscription.server_ip"}
 	}

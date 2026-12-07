@@ -4,7 +4,7 @@ VasmaX2 是供少量成员自托管的非商业个人 VPN。VasmaX Linux 节点�
 
 ## 一台 VPS 安装面板和节点
 
-下面以全新 VPS、单域名和 Hysteria2 为例，安装固定提交 `1f2b8f2c5f71f211784e8858c16e99117c344b8e`。示例域名 `vpn.example.com` 换成你自己的。
+下面以全新 VPS、单域名和 Hysteria2 为例，安装一个已审阅的固定源码提交。下面示例使用 `3033486c735c39a0d490786052bedac0289c955a`，它不是已完成生产验收的版本；改用其他提交时，下载地址和安装命令必须一起替换。示例域名 `vpn.example.com` 换成你自己的。
 
 ### 1. 准备 VPS 和域名
 
@@ -18,7 +18,7 @@ VasmaX2 是供少量成员自托管的非商业个人 VPN。VasmaX Linux 节点�
 
 ### 3. 下载启动源码并上传
 
-在电脑浏览器登录有权限的 GitHub 账号，下载 [固定提交的源码压缩包](https://github.com/koajsj/vasmax2/archive/1f2b8f2c5f71f211784e8858c16e99117c344b8e.tar.gz)。将下载的文件改名为 `vasmax2.tar.gz`，通过 SFTP 上传到 VPS 登录用户的主目录。用电脑终端上传也可以，先替换 `VPS_USER` 和 `VPS_IP`。
+在电脑浏览器登录有权限的 GitHub 账号，下载 [固定提交的源码压缩包](https://github.com/koajsj/vasmax2/archive/3033486c735c39a0d490786052bedac0289c955a.tar.gz)。将下载的文件改名为 `vasmax2.tar.gz`，通过 SFTP 上传到 VPS 登录用户的主目录。用电脑终端上传也可以，先替换 `VPS_USER` 和 `VPS_IP`。
 
 ```bash
 scp ~/Downloads/vasmax2.tar.gz VPS_USER@VPS_IP:vasmax2.tar.gz
@@ -40,7 +40,7 @@ chmod 600 "$HOME/vasmax2.tar.gz" &&
 
 ```bash
 sudo bash ./install.sh vps install --mode all \
-  --commit 1f2b8f2c5f71f211784e8858c16e99117c344b8e \
+  --commit 3033486c735c39a0d490786052bedac0289c955a \
   --panel-domain vpn.example.com --vpn-protocol hysteria2 \
   --install-deps --allow-panel-migrations
 ```
@@ -101,6 +101,6 @@ React 管理中心提供访问策略、账号与设备管理、插件、管理�
 
 使用 [部署说明](deploy/README.md) 安装面板及 Linux 节点。面板从本地 `panel/` 上下文打包，PHP 与前端依赖分别锁定在 `composer.lock` 和 `package-lock.json`。Web 容器使用非 root 用户，数据库与 Redis 通过私网连接。节点继续由 systemd 管理。受控模式每个逻辑节点使用一个已锁定的核心。已有站点先升级面板再升级节点。启用严格模式前完成旧凭证和流量台账交接。生产账户、管理和订阅入口要求 HTTPS，并由面板信任明确配置的反代地址。
 
-[VERSION](VERSION) 标识产品版本，现有节点 `--version` 接口保持可用，面板另记录源码修订，Web 资源由同一修订的 Vite manifest 标识。仓库工作流默认等待手动触发。二进制、镜像和 Release 需单独授权生成与发布。
+[VERSION](VERSION) 标识产品版本，现有节点 `--version` 接口保持可用，面板另记录源码修订，Web 资源由同一修订的 Vite manifest 标识。推送到 `main` 或提交拉取请求会触发静态语法检查。候选二进制和镜像构建由维护者手动触发，Release 仍需独立验收和发布。
 
 [组件许可证](LICENSES.md) · [上游与依赖记录](docs/UPSTREAMS.md) · [原面板文档](panel/README.md) · [前两轮交付记录](panel/docs/vasmax/delivery.md)
