@@ -1,7 +1,13 @@
 @extends('portal.layout', ['title' => '账户安全'])
 
 @section('content')
-    <header><h1 class="portal-title">账户安全</h1></header>
+    <header class="portal-page-heading">
+        <div>
+            <p class="portal-kicker">ACCOUNT / SECURITY</p>
+            <h1 class="portal-title">账户安全</h1>
+            <p class="portal-muted mt-2 text-sm">管理登录密码，查看账户安全记录。</p>
+        </div>
+    </header>
     <x-portal.feedback />
     @if ($passwordOnly)
         <p class="portal-feedback" role="status">首次登录后请先修改初始密码。完成后重新登录即可管理设备和订阅。</p>

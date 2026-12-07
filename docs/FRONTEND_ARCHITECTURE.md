@@ -20,6 +20,19 @@ Alpine 负责密码显隐、表单反馈、验证码交互、邮件链接确认�
 
 Blade 的 Tailwind 扫描范围只包含自己的模板与组件。React 同样使用独立的 Tailwind 扫描范围，保留自己的基础样式。React 与 Blade 共用 `panel/frontend/shared/tokens.css` 中的字体、颜色与圆角，Blade 使用本地 Lucide 图标。两端没有额外的浏览器 CDN 依赖，已有外部验证码仅在管理员配置对应供应商时加载。 [Alpine CSP 构建](https://alpinejs.dev/advanced/csp)
 
+## 界面设计：接入工作台
+
+- [Daylight Computer 获奖案例](https://basement.studio/showcase/daylight-simplicity-in-motion) 借鉴克制的首屏和少而明确的行动入口。个人中心先显示账面剩余额度与订阅入口，账号、设备、分期流量各自保留。
+- [Affinity Studio 官网](https://www.affinity.studio/) 获 2026 Webby 最佳功能视觉设计 People's Voice。借鉴按任务分区而非堆叠所有功能：管理端导航分组，订阅页按选择范围、获取链接、导入与安全组织。 [官方获奖名单](https://winners.webbyawards.com/winners/websites-and-mobile-sites/features-design/best-visual-design-function)
+- 两端用同一苔绿、炭灰和浅纸色设计变量；管理员首屏显示真实接入快照，原有流量表保留并补充轻量 SVG 趋势；缺失采样不作零值。移动端管理菜单可收起，用户导航可换行，各端保留跳转正文和可见焦点。没有引用获奖网站的素材、脚本或字体，也未增加运行时依赖。
+- 验收要在有授权的浏览器环境分别检查 360、768、1280 像素布局、键盘与减少动态效果、受限管理员导航、管理员验证码与首次改密、订阅链接/二维码/设备轮换、未知额度与无趋势数据。源码检查不代表实际浏览器验收。
+
+## 管理端读取与筛选
+
+- 管理总览接口的默认返回仍包含完整数据。前端使用 `scope=snapshot` 和 `scope=traffic` 分开读取，权限及限流沿用原路由。改日期只重查流量。自定义日期以「应用日期」为准，草稿不会触发请求。
+- 用户详情先显示账号，再分别加载策略和设备。设备逐页读取，流量接口只接收本页最多 20 个设备 ID，归属仍由服务端检查。账号、策略、设备和本页流量有各自的加载及重试状态。
+- 账号列表的结果绑定筛选、排序和页码。切换条件或账号时取消旧请求，不把旧响应渲染进新视图。浏览器验收时重点检查快速翻页、局部请求失败、切换账号、空设备页回退和两种统计时区。
+
 ## 认证和凭证
 
 Blade 登录复用现有 Laravel 登录服务、密码哈希、账户状态校验和 Sanctum 令牌撤销。服务端加密会话保管用户的认证令牌，浏览器获取 Secure、HttpOnly、SameSite=Lax 的会话 Cookie。首次托管安装使用现有 Redis 保存会话，已有配置沿用原服务端会话驱动。表单由 Laravel 检查 CSRF。强制改密会话只能改密或退出。修改密码后重新登录。已有 API 凭证继续按原有规则有效，切换自旧 SPA 的浏览器首次访问 Blade 时需登录以建立新会话。

@@ -1,9 +1,12 @@
 @extends('portal.layout', ['title' => '设备管理'])
 
 @section('content')
-    <header>
-        <h1 class="portal-title">设备管理</h1>
-        <p class="portal-muted mt-2 text-sm">管理独立凭证，查看流量和节点应用结果。</p>
+    <header class="portal-page-heading">
+        <div>
+            <p class="portal-kicker">ACCESS / DEVICES</p>
+            <h1 class="portal-title">设备管理</h1>
+            <p class="portal-muted mt-2 text-sm">管理独立凭证，查看流量和节点应用结果。</p>
+        </div>
     </header>
     <x-portal.feedback />
     <section class="portal-card grid gap-3" aria-labelledby="device-register">

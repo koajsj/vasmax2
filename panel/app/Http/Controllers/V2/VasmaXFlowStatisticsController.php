@@ -19,8 +19,13 @@ final class VasmaXFlowStatisticsController
             abort_if($account->is_admin || $account->is_staff, 403);
         }
 
-        $input = $request->validate(['device_id' => ['sometimes', 'string', 'regex:/\A[0-9a-f]{32}\z/']]);
-        return $this->response($statistics->devices((int) ($target ?? $actor->id), time(), $input['device_id'] ?? null));
+        $input = $request->validate([
+            'device_id' => ['sometimes', 'string', 'regex:/\A[0-9a-f]{32}\z/', 'prohibits:device_ids'],
+            'device_ids' => ['sometimes', 'array', 'list', 'min:1', 'max:20'],
+            'device_ids.*' => ['required', 'distinct:strict', 'string', 'regex:/\A[0-9a-f]{32}\z/'],
+        ]);
+        return $this->response($statistics->devices((int) ($target ?? $actor->id), time(),
+            $input['device_id'] ?? null, $input['device_ids'] ?? null));
     }
 
     public function domains(Request $request, FlowStatistics $statistics): JsonResponse

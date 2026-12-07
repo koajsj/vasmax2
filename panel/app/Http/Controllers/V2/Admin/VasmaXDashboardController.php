@@ -20,26 +20,42 @@ final class VasmaXDashboardController
 
     public function __invoke(Request $request, VasmaXConnectionController $connections): JsonResponse
     {
-        $data = $request->validate([
-            'days' => ['nullable', Rule::in(['1', '7', '30'])],
-            'start' => ['required_with:end', 'nullable', 'date_format:Y-m-d'],
-            'end' => ['required_with:start', 'nullable', 'date_format:Y-m-d', 'after_or_equal:start'],
-        ]);
+        $scope = $request->validate(['scope' => ['sometimes', Rule::in(['full', 'snapshot', 'traffic'])]])['scope'] ?? 'full';
         $now = now()->toImmutable();
-        $today = $now->startOfDay();
-        $first = isset($data['start']) ? CarbonImmutable::parse($data['start'], $today->tzName)->startOfDay()
-            : $today->subDays((int) ($data['days'] ?? 7) - 1);
-        $last = isset($data['end']) ? CarbonImmutable::parse($data['end'], $today->tzName)->startOfDay() : $today;
-        abort_if($last->greaterThan($today) || $last->greaterThanOrEqualTo($first->addDays(90)), 422, '日期范围应为过去 90 天以内的一段区间。');
+        $result = ['generated_at' => $now->timestamp];
 
+        if ($scope !== 'snapshot') {
+            $data = $request->validate([
+                'days' => ['nullable', Rule::in(['1', '7', '30'])],
+                'start' => ['required_with:end', 'nullable', 'date_format:Y-m-d'],
+                'end' => ['required_with:start', 'nullable', 'date_format:Y-m-d', 'after_or_equal:start'],
+            ]);
+            $today = $now->startOfDay();
+            $first = isset($data['start']) ? CarbonImmutable::parse($data['start'], $today->tzName)->startOfDay()
+                : $today->subDays((int) ($data['days'] ?? 7) - 1);
+            $last = isset($data['end']) ? CarbonImmutable::parse($data['end'], $today->tzName)->startOfDay() : $today;
+            abort_if($last->greaterThan($today) || $last->greaterThanOrEqualTo($first->addDays(90)), 422, '日期范围应为过去 90 天以内的一段区间。');
+
+            $utcToday = $now->setTimezone('UTC')->startOfDay();
+            $result += [
+                'traffic' => $this->traffic($today, $first, $last->addDay()),
+                'managed_traffic' => $this->flowTraffic(
+                    $data['start'] ?? $utcToday->subDays((int) ($data['days'] ?? 7) - 1)->toDateString(),
+                    $data['end'] ?? $utcToday->toDateString(),
+                ),
+            ];
+        }
+        if ($scope !== 'traffic') {
+            $result += $this->snapshot($connections, $now);
+        }
+
+        return new JsonResponse(['data' => $result], 200, ['Cache-Control' => 'no-store']);
+    }
+
+    private function snapshot(VasmaXConnectionController $connections, CarbonImmutable $now): array
+    {
         $connection = $connections->inventory()['metrics'];
-        $utcToday = $now->setTimezone('UTC')->startOfDay();
-        $managed = $this->flowTraffic(
-            $data['start'] ?? $utcToday->subDays((int) ($data['days'] ?? 7) - 1)->toDateString(),
-            $data['end'] ?? $utcToday->toDateString(),
-        );
-        return new JsonResponse(['data' => [
-            'generated_at' => $now->timestamp,
+        return [
             'accounts' => $this->accounts($now->timestamp) + [
                 'online' => $connection['online_users'], 'observed_online' => $connection['observed_users'],
             ],
@@ -47,16 +63,14 @@ final class VasmaXDashboardController
                 'online' => $connection['online_devices'], 'observed_online' => $connection['observed_devices'],
             ],
             'nodes' => $this->nodes($now->timestamp),
-            'traffic' => $this->traffic($today, $first, $last->addDay()),
-            'managed_traffic' => $managed,
             'online_connections' => [
                 'count' => $connection['online_connections'], 'observed_count' => $connection['observed_connections'],
                 'covered_nodes' => $connection['covered_nodes'], 'total_nodes' => $connection['total_nodes'],
                 'measurement_status' => $connection['online_connections'] !== null ? 'observed'
                     : ($connection['covered_nodes'] ? 'partial' : 'unavailable'),
             ],
-            'today_access_audit' => $this->todayAccessAudit($today->timestamp, $now->timestamp),
-        ]], 200, ['Cache-Control' => 'no-store']);
+            'today_access_audit' => $this->todayAccessAudit($now->startOfDay()->timestamp, $now->timestamp),
+        ];
     }
 
     private function flowTraffic(string $from, string $through): array

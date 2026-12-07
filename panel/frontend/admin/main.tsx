@@ -8,6 +8,8 @@ import { PluginsPage, SystemConfigPage } from "./SettingsPages";
 import { NoticesPage } from "./NoticesPage";
 import { InitialSetup } from "./InitialSetup";
 import { VpsMaintenance } from "./VpsMaintenance";
+import { TrafficSignal } from "./TrafficSignal";
+import { useScopedRead } from "./useScopedRead";
 import { ModalFrame } from "./settings/controls";
 import "./admin.css";
 
@@ -96,6 +98,34 @@ const labels: Record<Section, string> = {
     operations: "操作日志",
     settings: "保留期设置",
 };
+const navigationGroups: { label: string; sections: Section[] }[] = [
+    { label: "工作台", sections: ["overview", "setup"] },
+    { label: "用户与接入", sections: ["users", "devices", "subscriptions", "plans"] },
+    { label: "节点与观测", sections: ["nodes", "online", "traffic", "audit"] },
+    { label: "系统治理", sections: ["maintenance", "notices", "plugins", "administrators", "security", "config", "operations", "settings"] },
+];
+
+const sectionDescriptions: Record<Section, string> = {
+    overview: "汇总账户、节点和流量。未知数据不会视为零。",
+    setup: "按顺序核对面板、节点和第一个访问账号。",
+    maintenance: "查看最近一次服务器检查、备份和资源观测。",
+    users: "管理账户状态、访问范围和流量额度。",
+    devices: "追踪已登记设备、凭证和节点同步状态。",
+    plans: "管理账号所继承的节点、协议和用量规则。",
+    subscriptions: "按账号核对可用节点与订阅格式。",
+    nodes: "查看节点状态、策略和应用回执。",
+    online: "查看已观测到的连接及节点覆盖。",
+    audit: "按节点与时间查找访问记录。",
+    traffic: "分开看托管核心与旧节点计量。",
+    notices: "管理用户中心可见的通知。",
+    plugins: "管理面板插件和运行状态。",
+    administrators: "管理后台账号与页面权限。",
+    security: "管理验证及管理员登录保护。",
+    config: "查看并配置面板行为。",
+    operations: "查阅后台操作记录。",
+    settings: "配置审计记录与汇总的保留期。",
+};
+
 const number = (v: unknown) =>
     v == null ? "—" : Number(v).toLocaleString("zh-CN");
 const bytes = (v: unknown) => {
@@ -657,10 +687,17 @@ function Login({ onLogin }: { onLogin: () => void }) {
     }
     return (
         <div className="login-layout">
-            <form className="login-panel" onSubmit={submit}>
-                <div className="brandmark">V</div>
-                <h1>VasmaX 管理中心</h1>
-                <p>使用管理员账号登录</p>
+            <section className="login-intro signal-surface" aria-label="VasmaX 管理中心">
+                <div className="brandmark" aria-hidden="true">V</div>
+                <div><p className="signal-kicker">VASMAX / ADMIN</p>
+                    <p className="login-display">掌握接入，<br />看清状态。</p>
+                    <p className="login-intro-note">节点、账号与流量的私有管理面板。</p>
+                </div>
+            </section>
+            <form className="login-panel" aria-labelledby="admin-login-title" onSubmit={submit}>
+                <p className="workspace-code">管理员入口</p>
+                <h1 id="admin-login-title">登录管理中心</h1>
+                <p>使用管理员账号登录。</p>
                 {logoutResult && (
                     <p role="status" className={logoutResult === "confirmed" ? "alert success" : "alert error"}>
                         {logoutResult === "confirmed"
@@ -1280,6 +1317,7 @@ function OnlineConnections({
 function App() {
     const [logged, setLogged] = useState(!!sessionStorage.getItem(sessionKey));
     const [signingOut, setSigningOut] = useState(false);
+    const [navOpen, setNavOpen] = useState(false);
     const [requestedSection, setSection] = useState<Section>(() => {
         const section = new URLSearchParams(window.location.search).get("section");
         return section && Object.hasOwn(labels, section) ? section as Section : "overview";
@@ -1300,16 +1338,10 @@ function App() {
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
-    const [overview, setOverview] = useState<RecordValue | null>(null);
     const [days, setDays] = useState("7");
     const [start, setStart] = useState("");
     const [end, setEnd] = useState("");
-    const [list, setList] = useState<RecordValue>({
-        items: [],
-        total: 0,
-        page: 1,
-        per_page: 20,
-    });
+    const [appliedRange, setAppliedRange] = useState("days=7");
     const [query, setQuery] = useState("");
     const [queryDraft, setQueryDraft] = useState("");
     const [stateFilter, setStateFilter] = useState("");
@@ -1318,17 +1350,10 @@ function App() {
     const [direction, setDirection] = useState("desc");
     const [options, setOptions] = useState<RecordValue>({});
     const [optionsError, setOptionsError] = useState("");
-    const [detail, setDetail] = useState<RecordValue | null>(null);
-    const [detailLoading, setDetailLoading] = useState(false);
-    const [detailError, setDetailError] = useState("");
-    const [devices, setDevices] = useState<RecordValue[]>([]);
+    const [detailId, setDetailId] = useState<number | null>(null);
+    const [detailRevision, setDetailRevision] = useState(0);
+    const [detailDevicePage, setDetailDevicePage] = useState(1);
     const [devicePolicy, setDevicePolicy] = useState<RecordValue | null>(null);
-    const [accountPolicy, setAccountPolicy] = useState<RecordValue | null>(
-        null,
-    );
-    const [deviceTraffic, setDeviceTraffic] = useState<
-        Record<string, RecordValue>
-    >({});
     const [form, setForm] = useState<RecordValue | null>(null);
     const originalUserForm = useRef<RecordValue>({});
     const [formMode, setFormMode] = useState<"create" | "edit">("create");
@@ -1352,7 +1377,6 @@ function App() {
     const [flowDomainQuery, setFlowDomainQuery] = useState<URLSearchParams | null>(null);
     const [flowDomainLoading, setFlowDomainLoading] = useState(false);
     const flowDomainRequest = useRef<AbortController | null>(null);
-    const detailRequest = useRef<AbortController | null>(null);
     const detailTarget = useRef<number | null>(null);
     const [reading, setReading] = useState(false);
     const [readError, setReadError] = useState("");
@@ -1390,65 +1414,17 @@ function App() {
             setBusy(false);
         }
     }, []);
-    const loadUsers = useCallback(async (signal: AbortSignal) => {
-        const params = new URLSearchParams({
-            q: query,
-            state: stateFilter,
-            page: String(page),
-            per_page: "20",
-            sort,
-            direction,
-        });
-        const data = await request(`${prefix}/vasmax/users?${params}`, { signal });
-        if (!signal.aborted) setList(data);
-    }, [query, stateFilter, page, sort, direction]);
-    const loadDetail = useCallback(async (id: number, select = false) => {
-        if (!select && detailTarget.current !== id) return;
-        detailRequest.current?.abort();
-        const controller = new AbortController();
-        const { signal } = controller;
-        setDetailError("");
-        if (detailTarget.current !== id) {
-            setDetail(null);
-            setDevices([]);
-            setDeviceTraffic({});
-            setAccountPolicy(null);
+    const loadDetail = (id: number, select = false) => {
+        if (select) {
+            detailTarget.current = id;
+            setDetailId(id);
+            setDetailDevicePage(1);
+            setDevicePolicy(null);
+        } else if (detailTarget.current !== id) {
+            return;
         }
-        detailTarget.current = id;
-        detailRequest.current = controller;
-        setDetailLoading(true);
-        const readAccount = Promise.all([
-            request(`${prefix}/vasmax/users/${id}`, { signal }),
-            request(`${prefix}/user/${id}/devices`, { signal }),
-        ]).then(([user, deviceList]) => {
-            if (signal.aborted) return;
-            setDetail(user);
-            setDevices(deviceList.items || []);
-        });
-        try {
-            const [account, policy, traffic] = await Promise.allSettled([
-                readAccount,
-                request(`${prefix}/vasmax/users/${id}/flow-policy`, { signal }),
-                request(`${prefix}/user/${id}/devices/traffic`, { signal }),
-            ]);
-            if (signal.aborted) return;
-            if (account.status === "rejected") throw account.reason;
-            setAccountPolicy(policy.status === "fulfilled" ? policy.value : null);
-            setDeviceTraffic(traffic.status === "fulfilled" ? Object.fromEntries(
-                traffic.value.devices.map((item: RecordValue) => [item.device_id, item]),
-            ) : {});
-            if (policy.status === "rejected" || traffic.status === "rejected") {
-                setDetailError("部分用户策略或设备流量暂不可用。");
-            }
-        } catch (err) {
-            if (!signal.aborted) setDetailError((err as Error).message);
-        } finally {
-            if (detailRequest.current === controller) {
-                detailRequest.current = null;
-                setDetailLoading(false);
-            }
-        }
-    }, []);
+        setDetailRevision((n) => n + 1);
+    };
     const loadNodes = useCallback(async (signal: AbortSignal) => {
         const result = await adminRequest("vasmax/nodes", { signal });
         if (!signal.aborted) setNodes(Array.isArray(result) ? result : result.items || []);
@@ -1464,8 +1440,43 @@ function App() {
     }, [logged, sessionRetry]);
     const dashboardSection = section === "overview" || section === "traffic";
     const accountSection = section === "users" || section === "subscriptions";
-    const dashboardFilter = dashboardSection ? (days !== "custom" ? `days=${days}` : start && end ? String(new URLSearchParams({ start, end })) : "") : "";
-    const activeUserLoader = accountSection ? loadUsers : null;
+    const customRange = start && end ? new URLSearchParams({ start, end }).toString() : "";
+    const customDraftPending = days === "custom" && customRange !== appliedRange;
+    const snapshotRead = useScopedRead<RecordValue>(logged && section === "overview" ? "dashboard/vasmax?scope=snapshot" : null, adminRequest);
+    const trafficRead = useScopedRead<RecordValue>(
+        logged && dashboardSection ? `dashboard/vasmax?scope=traffic&${appliedRange}` : null, adminRequest,
+    );
+    const snapshot = snapshotRead.data;
+    const traffic = trafficRead.data;
+    const userQuery = new URLSearchParams({
+        q: query, state: stateFilter, page: String(page), per_page: "20", sort, direction,
+    });
+    const usersRead = useScopedRead<{ items: RecordValue[]; total: number; page: number; per_page: number }>(
+        logged && accountSection && detailId === null ? `vasmax/users?${userQuery}` : null, adminRequest, readRevision,
+    );
+    const list = usersRead.data;
+    const detailRead = useScopedRead<RecordValue>(logged && accountSection && detailId !== null ? `vasmax/users/${detailId}` : null,
+        adminRequest, detailRevision);
+    const detail = detailRead.data;
+    const policyRead = useScopedRead<RecordValue>(detail ? `vasmax/users/${detail.id}/flow-policy` : null, adminRequest, detailRevision);
+    const accountPolicy = policyRead.data;
+    const devicesRead = useScopedRead<{ items: RecordValue[]; page: number; has_more: boolean }>(
+        detail ? `user/${detail.id}/devices?page=${detailDevicePage}&per_page=20` : null, adminRequest, detailRevision,
+    );
+    const devices = devicesRead.data?.items ?? [];
+    const deviceParams = new URLSearchParams();
+    for (const device of devices) deviceParams.append("device_ids[]", device.id);
+    const deviceTrafficRead = useScopedRead<{ devices: RecordValue[] }>(
+        detail && devices.length ? `user/${detail.id}/devices/traffic?${deviceParams}` : null, adminRequest, detailRevision,
+    );
+    const deviceTraffic: Record<string, RecordValue> = Object.fromEntries(
+        (deviceTrafficRead.data?.devices ?? []).map((item) => [item.device_id, item]),
+    );
+    useEffect(() => {
+        if (devicesRead.data && !devicesRead.data.items.length && devicesRead.data.page > 1) {
+            setDetailDevicePage(devicesRead.data.page - 1);
+        }
+    }, [devicesRead.data]);
     const directorySection = section === "devices" || section === "security" ? section : null;
     const directoryQuery = directorySection ? String(new URLSearchParams({ page: String(directoryPage), ...(directoryUser ? { user_id: directoryUser } : {}) })) : "";
     const logQuery = section === "operations" ? String(new URLSearchParams({ page: String(logPage), ...logFilter })) : "";
@@ -1486,11 +1497,6 @@ function App() {
         const read = (path: string, update: (value: any) => void) =>
             adminRequest(path, { signal }).then((value) => { if (!signal.aborted) update(value); });
 
-        if (section === "overview" || section === "traffic") {
-            setOverview(null);
-            if (dashboardFilter) pending = read(`dashboard/vasmax?${dashboardFilter}`, setOverview);
-        }
-        if (activeUserLoader) pending = activeUserLoader(signal);
         if (section === "nodes") pending = loadNodes(signal);
         if (directorySection) pending = read(`vasmax/${directorySection}?${directoryQuery}`, setDirectory);
         if (logQuery) pending = read(`vasmax/operations?${logQuery}`, setOperations);
@@ -1501,22 +1507,20 @@ function App() {
             if (!signal.aborted) setReadError(err.message);
         }).finally(() => { if (!signal.aborted) setReading(false); });
         return () => controller.abort();
-    }, [section, logged, dashboardFilter, activeUserLoader, loadNodes, directorySection, directoryQuery, logQuery, readRevision]);
+    }, [section, logged, loadNodes, directorySection, directoryQuery, logQuery, readRevision]);
     useEffect(() => () => {
-        detailRequest.current?.abort();
         flowDomainRequest.current?.abort();
         auditRequest.current?.abort();
     }, []);
     const closeDetail = () => {
         detailTarget.current = null;
-        detailRequest.current?.abort();
-        setDetail(null);
-        setDetailError("");
-        setDetailLoading(false);
+        setDetailId(null);
+        setDetailDevicePage(1);
+        setDevicePolicy(null);
     };
     const openDetail = (id: number) => {
         setError("");
-        void loadDetail(id, true);
+        loadDetail(id, true);
     };
     async function fetchDomainPage(nextPage: number, fresh = false) {
         const params = fresh ? new URLSearchParams({ period: flowDomainPeriod, per_page: "50" })
@@ -1579,7 +1583,7 @@ function App() {
             await send(url, body, method);
             setMessage(success);
             setReadRevision((n) => n + 1);
-            if (detail) await loadDetail(detail.id);
+            if (detail) loadDetail(detail.id);
         });
     }
     async function saveUser(e: React.FormEvent) {
@@ -1635,7 +1639,7 @@ function App() {
             setConfirmPassword("");
             setReadRevision((n) => n + 1);
             if (editedUser !== null) {
-                void loadDetail(editedUser);
+                loadDetail(editedUser);
             }
         }
     }
@@ -1697,6 +1701,8 @@ function App() {
         v ||
         "—";
     const changeSection = (s: Section) => {
+        if (navOpen) document.getElementById("vasmax-admin-content")?.focus();
+        setNavOpen(false);
         setDirectoryPage(1);
         setDirectoryUser("");
         setDirectory(null);
@@ -1733,39 +1739,42 @@ function App() {
     return (
         <div className="shell">
             <a href="#vasmax-admin-content" className="skip-link">跳到主要内容</a>
-            <aside className="sidebar">
-                <div className="brand">
-                    <span className="brandmark">V</span>
-                    <span>
-                        <strong>VasmaX</strong>
-                        <small>管理中心</small>
-                    </span>
-                </div>
-                <nav aria-label="管理导航">
-                    {allowedSections.map((s) => (
-                        <button
-                            key={s}
-                            className={section === s ? "active" : ""}
-                            aria-current={section === s ? "page" : undefined}
-                            onClick={() => changeSection(s)}
-                        >
-                            {labels[s]}
-                        </button>
-                    ))}
-                </nav>
-                <div className="sidebar-foot">
-                    <button onClick={() => void clearLogin()}>
-                        退出登录
+            <aside className="sidebar" data-nav-open={navOpen}>
+                <div className="sidebar-heading">
+                    <div className="brand">
+                        <span className="brandmark" aria-hidden="true">V</span>
+                        <span><strong>VasmaX</strong><small>管理中心</small></span>
+                    </div>
+                    <button type="button" className="nav-toggle" aria-expanded={navOpen}
+                        aria-controls="vasmax-admin-nav" onClick={() => setNavOpen((open) => !open)}>
+                        {navOpen ? "收起" : "菜单"}
                     </button>
                 </div>
+                <nav id="vasmax-admin-nav" aria-label="管理导航">
+                    {navigationGroups.map(({ label, sections }) => {
+                        const visible = sections.filter((item) => allowedSections.includes(item));
+                        return visible.length ? <div className="nav-group" key={label}>
+                            <p className="nav-group-label">{label}</p>
+                            {visible.map((item) => <button key={item} type="button"
+                                className={section === item ? "active" : ""}
+                                aria-current={section === item ? "page" : undefined}
+                                onClick={() => changeSection(item)}>
+                                <span className="nav-indicator" aria-hidden="true" />{labels[item]}
+                            </button>)}
+                        </div> : null;
+                    })}
+                    <div className="sidebar-foot">
+                        <button type="button" onClick={() => void clearLogin()}>退出登录</button>
+                    </div>
+                </nav>
             </aside>
             <main id="vasmax-admin-content" tabIndex={-1}>
-                <header>
+                <header className="workspace-header">
                     <div>
-                        <p className="eyebrow">VasmaX / 管理中心</p>
+                        <p className="workspace-code">{navigationGroups.find(({ sections }) => sections.includes(section))?.label ?? "管理中心"}</p>
                         <h1>{labels[section]}</h1>
+                        <p className="workspace-description">{sectionDescriptions[section]}</p>
                     </div>
-                    <span className="subtle">数据由面板实时读取</span>
                 </header>
                 {section === "setup" && <InitialSetup request={adminRequest} onNodes={() => changeSection("nodes")}
                     onCreateUser={(planId) => { changeSection("users"); startUserForm(planId); }} />}
@@ -1787,113 +1796,72 @@ function App() {
                     访问策略选项读取失败。{optionsError}{" "}
                     <Button variant="outline" onClick={() => setReadRevision((n) => n + 1)}>重试选项</Button>
                 </div>}
-                {detailError && <div className="alert error" role="alert">
-                    {detailError}{" "}
-                    <Button variant="outline" disabled={detailLoading} onClick={() => {
-                        if (detailTarget.current !== null) void loadDetail(detailTarget.current);
-                    }}>重试用户详情</Button>
-                </div>}
-                {(busy || reading || detailLoading) && (
-                    <div className="progress" role="status">
-                        正在处理…
-                    </div>
-                )}
+                {(busy || reading) && <div className="progress" role="status">正在处理…</div>}
                 {section === "administrators" && <AdminRoles request={adminRequest} />}
                 {section === "plans" && <PlansPage request={adminRequest} />}
                 {section === "plugins" && <PluginsPage request={adminRequest} />}
                 {section === "config" && <SystemConfigPage request={adminRequest} />}
                 {fullAccess && section === "notices" && <NoticesPage request={adminRequest} />}
-                {dashboardSection && (
-                        <div className="toolbar">
-                            <label htmlFor="traffic-period">统计周期</label>
-                            <select
-                                id="traffic-period"
-                                value={days}
-                                onChange={(e) => setDays(e.target.value)}
-                            >
-                                <option value="1">今日</option>
-                                <option value="7">最近 7 天</option>
-                                <option value="30">最近 30 天</option>
-                                <option value="custom">自定义日期</option>
-                            </select>
-                            {days === "custom" && (
-                                <>
-                                    <input
-                                        aria-label="开始日期"
-                                        type="date"
-                                        value={start}
-                                        onChange={(e) =>
-                                            setStart(e.target.value)
-                                        }
-                                    />
-                                    <input
-                                        aria-label="结束日期"
-                                        type="date"
-                                        value={end}
-                                        onChange={(e) => setEnd(e.target.value)}
-                                    />
-                                    <span>日期范围最多 90 天。托管流量按 UTC，兼容汇总按面板时区。</span>
-                                </>
-                            )}
+                {section === "overview" && snapshot && (
+                    <section className="overview-signal signal-surface" aria-labelledby="overview-signal-title">
+                        <div className="overview-signal-intro">
+                            <p className="signal-kicker">NETWORK / SNAPSHOT</p>
+                            <h2 id="overview-signal-title">接入快照</h2>
+                            <p>采样读取：{date(snapshot.generated_at)}。不代表每个客户端都已连接。</p>
+                            <div className="overview-actions">
+                                <button type="button" onClick={snapshotRead.retry}>刷新快照</button>
+                                {allowedSections.includes("nodes") && <button type="button" onClick={() => changeSection("nodes")}>查看节点 <span aria-hidden="true">↗</span></button>}
+                                {allowedSections.includes("traffic") && <button type="button" onClick={() => changeSection("traffic")}>查看流量 <span aria-hidden="true">↗</span></button>}
+                            </div>
                         </div>
-                )}
-                {(section === "overview" || section === "traffic") && overview?.managed_traffic && (
-                    <section className="panel">
-                        <h2>托管核心流量（UTC）</h2>
-                        <p>上行和下行合计使用核心适配器口径。Xray 端点写入由本地接口确认，管道计量按内部交接统计。未确认写入单独列出。</p>
-                        {overview.managed_traffic.rows.length ? <div className="table-wrap">
-                            <table>
-                                <thead><tr><th scope="col">日期</th><th scope="col">上行</th><th scope="col">下行</th><th scope="col">Xray 端点写入（上 / 下行）</th><th scope="col">其中 Xray 管道计量</th><th scope="col">未确认上界</th></tr></thead>
-                                <tbody>{overview.managed_traffic.rows.map((row: RecordValue) => <tr key={row.day}>
-                                    <td>{row.day}</td><td>{bytes(row.upload_bytes)}</td>
-                                    <td>{bytes(row.download_bytes)}</td><td>{Number(row.xray_endpoint_upload_bytes) > 0 ? bytes(row.xray_endpoint_upload_bytes) : "—"} / {Number(row.xray_endpoint_download_bytes) > 0 ? bytes(row.xray_endpoint_download_bytes) : "—"}</td><td>{bytes(row.xray_pipe_bytes)}</td><td>{bytes(row.uncertain_bytes)}</td>
-                                </tr>)}</tbody>
-                            </table>
-                        </div> : <p className="empty">这个区间暂无托管核心计量。</p>}
+                        <dl className="overview-signal-data">
+                            <div><dt>在线节点</dt><dd>{number(snapshot.nodes?.fresh)}</dd></div>
+                            <div><dt>登记设备</dt><dd>{number(snapshot.devices?.registered)}</dd></div>
+                            <div><dt>在线连接</dt><dd>{number(snapshot.online_connections?.count)}</dd></div>
+                        </dl>
                     </section>
                 )}
-                {section === "overview" && overview && (
+                {section === "overview" && snapshotRead.pending && <p className="progress" role="status">正在读取接入快照…</p>}
+                {section === "overview" && snapshotRead.error && <div className="alert error" role="alert">
+                    接入快照读取失败：{snapshotRead.error}{" "}
+                    <Button variant="outline" onClick={snapshotRead.retry}>重试快照</Button>
+                </div>}
+                {section === "overview" && snapshot && (
                     <>
-                        {overview.online_connections?.measurement_status === "partial" && (
+                        {snapshot.online_connections?.measurement_status === "partial" && (
                             <p className="subtle">
-                                在线快照覆盖 {number(overview.online_connections.covered_nodes)} / {number(overview.online_connections.total_nodes)} 个节点。
-                                已观测 {number(overview.online_connections.observed_count)} 条连接，{number(overview.devices?.observed_online)} 台设备。
+                                在线快照覆盖 {number(snapshot.online_connections.covered_nodes)} / {number(snapshot.online_connections.total_nodes)} 个节点。
+                                已观测 {number(snapshot.online_connections.observed_count)} 条连接，{number(snapshot.devices?.observed_online)} 台设备。
                             </p>
                         )}
                         <div className="metrics">
                             {[
-                                ["用户总数", overview.accounts?.count],
+                                ["用户总数", snapshot.accounts?.count],
                                 [
                                     "正常用户",
-                                    overview.accounts?.states?.enabled,
+                                    snapshot.accounts?.states?.enabled,
                                 ],
-                                ["封禁用户", overview.accounts?.states?.banned],
+                                ["封禁用户", snapshot.accounts?.states?.banned],
                                 [
                                     "停用用户",
-                                    overview.accounts?.states?.suspended,
+                                    snapshot.accounts?.states?.suspended,
                                 ],
-                                ["登记设备", overview.devices?.registered],
-                                ["在线设备", overview.devices?.online],
-                                ["在线用户", overview.accounts?.online],
-                                ["在线节点", overview.nodes?.fresh],
-                                ["异常节点", overview.nodes?.stale],
+                                ["在线设备", snapshot.devices?.online],
+                                ["在线用户", snapshot.accounts?.online],
+                                ["异常节点", snapshot.nodes?.stale],
                                 [
                                     "今日域名数",
-                                    overview.today_access_audit
+                                    snapshot.today_access_audit
                                         ?.observed_domains,
                                 ],
                                 [
                                     "今日访问记录",
-                                    overview.today_access_audit
+                                    snapshot.today_access_audit
                                         ?.accepted_events,
                                 ],
                                 [
-                                    "在线连接",
-                                    overview.online_connections?.count,
-                                ],
-                                [
                                     "审计采集节点",
-                                    overview.today_access_audit
+                                    snapshot.today_access_audit
                                         ?.active_collectors,
                                 ],
                             ].map(([label, value]) => (
@@ -1903,6 +1871,55 @@ function App() {
                                 </div>
                             ))}
                         </div>
+                    </>
+                )}
+                {dashboardSection && <>
+                    <form className="toolbar wrap" onSubmit={(event) => {
+                        event.preventDefault();
+                        if (customRange && start <= end) setAppliedRange(customRange);
+                    }}>
+                        <label htmlFor="traffic-period">统计周期</label>
+                        <select id="traffic-period" value={days} onChange={(event) => {
+                            const next = event.target.value;
+                            setDays(next);
+                            if (next !== "custom") setAppliedRange(`days=${next}`);
+                        }}>
+                            <option value="1">今日</option>
+                            <option value="7">最近 7 天</option>
+                            <option value="30">最近 30 天</option>
+                            <option value="custom">自定义日期</option>
+                        </select>
+                        {days === "custom" && <>
+                            <input aria-label="开始日期" type="date" required value={start} onChange={(event) => setStart(event.target.value)} />
+                            <input aria-label="结束日期" type="date" required min={start || undefined} value={end} onChange={(event) => setEnd(event.target.value)} />
+                            <Button type="submit" disabled={!customRange || start > end || !customDraftPending}>应用日期</Button>
+                            <span className="subtle">最多 90 天。托管按 UTC，兼容汇总按面板时区。</span>
+                        </>}
+                        {days !== "custom" && <Button type="button" variant="outline" disabled={trafficRead.pending} onClick={trafficRead.retry}>刷新流量</Button>}
+                    </form>
+                    {customDraftPending && <p className="subtle" role="status">日期尚未应用；流量仍按上次查询的区间显示。</p>}
+                    {trafficRead.pending && <p className="progress" role="status">正在读取所选区间的流量…</p>}
+                    {trafficRead.error && <div className="alert error" role="alert">
+                        流量读取失败：{trafficRead.error}{" "}
+                        <Button variant="outline" onClick={trafficRead.retry}>重试流量</Button>
+                    </div>}
+                </>}
+                {(section === "overview" || section === "traffic") && traffic?.managed_traffic && (
+                    <section className="panel">
+                        <h2>托管核心流量（UTC）</h2>
+                        <p>上行和下行合计使用核心适配器口径。Xray 端点写入由本地接口确认，管道计量按内部交接统计。未确认写入单独列出。</p>
+                        {traffic.managed_traffic.rows.length ? <div className="table-wrap">
+                            <table>
+                                <thead><tr><th scope="col">日期</th><th scope="col">上行</th><th scope="col">下行</th><th scope="col">Xray 端点写入（上 / 下行）</th><th scope="col">其中 Xray 管道计量</th><th scope="col">未确认上界</th></tr></thead>
+                                <tbody>{traffic.managed_traffic.rows.map((row: RecordValue) => <tr key={row.day}>
+                                    <td>{row.day}</td><td>{bytes(row.upload_bytes)}</td>
+                                    <td>{bytes(row.download_bytes)}</td><td>{Number(row.xray_endpoint_upload_bytes) > 0 ? bytes(row.xray_endpoint_upload_bytes) : "—"} / {Number(row.xray_endpoint_download_bytes) > 0 ? bytes(row.xray_endpoint_download_bytes) : "—"}</td><td>{bytes(row.xray_pipe_bytes)}</td><td>{bytes(row.uncertain_bytes)}</td>
+                                </tr>)}</tbody>
+                            </table>
+                        </div> : <p className="empty">这个区间暂无托管核心计量。</p>}
+                    </section>
+                )}
+                {section === "overview" && traffic && (
                         <section className="panel">
                             <div className="panel-head">
                                 <div>
@@ -1913,17 +1930,18 @@ function App() {
                                 </div>
                                 <strong>
                                     {bytes(
-                                        overview.traffic?.upload_bytes ==
+                                        traffic.traffic?.upload_bytes ==
                                             null ||
-                                            overview.traffic?.download_bytes ==
+                                            traffic.traffic?.download_bytes ==
                                                 null
                                             ? null
-                                            : overview.traffic.upload_bytes +
-                                                  overview.traffic
+                                            : traffic.traffic.upload_bytes +
+                                                  traffic.traffic
                                                       .download_bytes,
                                     )}
                                 </strong>
                             </div>
+                            <TrafficSignal samples={Array.isArray(traffic.traffic?.trend) ? traffic.traffic.trend : []} formatBytes={bytes} />
                             <div className="table-wrap">
                                 <table>
                                     <thead>
@@ -1935,7 +1953,7 @@ function App() {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {overview.traffic?.trend?.map(
+                                        {traffic.traffic?.trend?.map(
                                             (row: RecordValue) => (
                                                 <tr key={row.date}>
                                                     <td>{row.date}</td>
@@ -1964,10 +1982,8 @@ function App() {
                                 </table>
                             </div>
                         </section>
-                    </>
                 )}
-                {(section === "users" || section === "subscriptions") &&
-                    !detail && (
+                {accountSection && detailId === null && (
                         <>
                             <form className="toolbar wrap" onSubmit={(event) => {
                                 event.preventDefault();
@@ -2029,6 +2045,12 @@ function App() {
                                     添加用户
                                 </Button>
                             </form>
+                            {usersRead.pending && <p className="progress" role="status">正在读取当前筛选结果…</p>}
+                            {usersRead.error && <div className="alert error" role="alert">
+                                用户列表读取失败：{usersRead.error}{" "}
+                                <Button variant="outline" onClick={usersRead.retry}>重试此筛选</Button>
+                            </div>}
+                            {list && <>
                             <section className="panel table-wrap">
                                 <table>
                                     <thead>
@@ -2075,7 +2097,7 @@ function App() {
                                         ))}
                                     </tbody>
                                 </table>
-                                {!reading && !readError && !list.items?.length && (
+                                {!list.items.length && (
                                     <p className="empty">没有匹配的用户</p>
                                 )}
                             </section>
@@ -2083,7 +2105,7 @@ function App() {
                                 <span>共 {number(list.total)} 位用户</span>
                                 <Button
                                     variant="outline"
-                                    disabled={reading || page <= 1}
+                                    disabled={page <= 1}
                                     onClick={() => setPage(page - 1)}
                                 >
                                     上一页
@@ -2092,16 +2114,26 @@ function App() {
                                 <Button
                                     variant="outline"
                                     disabled={
-                                        reading || page * (list.per_page || 20) >=
-                                        list.total
+                                        page * list.per_page >= list.total
                                     }
                                     onClick={() => setPage(page + 1)}
                                 >
                                     下一页
                                 </Button>
                             </div>
+                            </>}
                         </>
                     )}
+                {accountSection && detailId !== null && !detail && (
+                    <section className="panel">
+                        <Button variant="ghost" onClick={closeDetail}>← 返回用户列表</Button>
+                        {detailRead.pending && <p role="status">正在读取账号资料…</p>}
+                        {detailRead.error && <div className="alert error" role="alert">
+                            账号资料读取失败：{detailRead.error}{" "}
+                            <Button variant="outline" onClick={detailRead.retry}>重试账号</Button>
+                        </div>}
+                    </section>
+                )}
                 {(section === "users" || section === "subscriptions") &&
                     detail && (
                         <>
@@ -2398,6 +2430,11 @@ function App() {
                                     </div>
                                 </section>
                             </div>
+                            {policyRead.pending && <p className="progress" role="status">正在读取账号策略…</p>}
+                            {policyRead.error && <div className="alert error" role="alert">
+                                账号策略读取失败：{policyRead.error}{" "}
+                                <Button variant="outline" onClick={policyRead.retry}>重试策略</Button>
+                            </div>}
                             {accountPolicy && (
                                 <section className="panel">
                                     <h2>节点策略执行状态</h2>
@@ -2503,13 +2540,24 @@ function App() {
                                                             crypto.randomUUID(),
                                                     },
                                                 );
-                                                await loadDetail(detail.id);
+                                                loadDetail(detail.id);
                                             }, "设备已登记，等待节点同步。");
                                         }}
                                     >
                                         添加设备
                                     </Button>
                                 </div>
+                                {devicesRead.pending && <p role="status">正在读取第 {detailDevicePage} 页设备…</p>}
+                                {devicesRead.error && <div className="alert error" role="alert">
+                                    设备列表读取失败：{devicesRead.error}{" "}
+                                    <Button variant="outline" onClick={devicesRead.retry}>重试设备</Button>
+                                </div>}
+                                {deviceTrafficRead.pending && <p role="status">正在读取本页设备流量…</p>}
+                                {deviceTrafficRead.error && <div className="alert error" role="alert">
+                                    本页设备流量读取失败：{deviceTrafficRead.error}{" "}
+                                    <Button variant="outline" onClick={deviceTrafficRead.retry}>重试流量</Button>
+                                </div>}
+                                {devicesRead.data && <>
                                 <div className="table-wrap">
                                     <table>
                                         <thead>
@@ -2561,7 +2609,7 @@ function App() {
                                                                 <td
                                                                     key={period}
                                                                 >
-                                                                    未知
+                                                                    {deviceTrafficRead.pending ? "读取中" : "未知"}
                                                                 </td>
                                                             );
                                                         if (bucket.measurement_status === "uncertain") {
@@ -2714,14 +2762,20 @@ function App() {
                                             ))}
                                         </tbody>
                                     </table>
-                                    {!devices.length && (
-                                        <p className="empty">尚无设备</p>
-                                    )}
+                                    {!devices.length && detailDevicePage === 1 && <p className="empty">尚无设备</p>}
                                 </div>
+                                <div className="pagination" aria-label="设备列表分页">
+                                    <Button variant="outline" disabled={detailDevicePage <= 1} onClick={() => setDetailDevicePage((n) => n - 1)}>上一页</Button>
+                                    <span>第 {detailDevicePage} 页</span>
+                                    <Button variant="outline" disabled={!devicesRead.data.has_more} onClick={() => setDetailDevicePage((n) => n + 1)}>下一页</Button>
+                                </div>
+                                </>}
+                                {devicesRead.error && detailDevicePage > 1 &&
+                                    <Button variant="ghost" onClick={() => setDetailDevicePage((n) => n - 1)}>返回上一页</Button>}
                             </section>
                         </>
                     )}
-                {section === "traffic" && overview && (
+                {section === "traffic" && traffic && (
                     <section className="panel">
                         <h2>节点流量趋势</h2>
                         <p>
@@ -2738,7 +2792,7 @@ function App() {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {overview.traffic?.trend?.map(
+                                    {traffic.traffic?.trend?.map(
                                         (row: RecordValue) => (
                                             <tr key={row.date}>
                                                 <td>{row.date}</td>
@@ -3724,7 +3778,7 @@ function App() {
                                     );
                                     setDevicePolicy(null);
                                     setMessage("设备策略已保存，执行情况以节点回执为准。");
-                                    if (detail) await loadDetail(detail.id);
+                                    if (detail) loadDetail(detail.id);
                                 });
                             }}
                         >

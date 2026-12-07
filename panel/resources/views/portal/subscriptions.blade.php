@@ -2,16 +2,17 @@
 
 @section('content')
     @php($refresh = route('portal.account', array_filter(['section' => 'subscription', 'device' => $selectedDevice]), false))
-    <header class="flex flex-wrap items-end justify-between gap-3">
+    <header class="portal-page-heading">
         <div>
+            <p class="portal-kicker">ACCESS / SUBSCRIPTION</p>
             <h1 class="portal-title">订阅中心</h1>
             <p class="portal-muted mt-2 text-sm">选择账号或设备，再按客户端格式获取链接。</p>
         </div>
         <a class="portal-control" href="{{ $refresh }}">刷新订阅目录</a>
     </header>
     <x-portal.feedback />
-    <section class="portal-card grid gap-3" aria-labelledby="subscription-scope">
-        <h2 id="subscription-scope" class="text-lg font-semibold">订阅范围</h2>
+    <section class="portal-card portal-step grid gap-3" aria-labelledby="subscription-scope">
+        <h2 id="subscription-scope" class="portal-step-title"><span>01</span>选择订阅范围</h2>
         <form method="GET" action="{{ route('portal.account', [], false) }}" class="flex flex-wrap items-end gap-2">
             <input type="hidden" name="section" value="subscription">
             <label class="portal-label min-w-0 grow sm:grow-0">账号或设备
@@ -39,9 +40,9 @@
         @if ($catalog['status'] !== 'active')
             <p class="portal-card portal-muted" role="status">{{ App\Support\PortalDisplay::status($catalog['status']) }}。</p>
         @else
-            <section id="subscription-general" class="portal-card grid gap-4" aria-labelledby="subscription-general-title">
+            <section id="subscription-general" class="portal-card portal-step grid gap-4" aria-labelledby="subscription-general-title">
                 <header>
-                    <h2 id="subscription-general-title" class="text-lg font-semibold">{{ $selectedDevice ? '设备订阅' : '通用订阅' }}</h2>
+                    <h2 id="subscription-general-title" class="portal-step-title"><span>02</span>{{ $selectedDevice ? '设备订阅' : '通用订阅' }}</h2>
                     <p class="portal-muted mt-1 text-sm">{{ $catalog['node_count'] }} 个可用节点</p>
                 </header>
                 <x-portal.link-actions :title="$selectedDevice ? '设备订阅' : '通用订阅'" :device="$selectedDevice" />
@@ -110,8 +111,8 @@
         </dialog>
     </div>
 
-    <section class="portal-card grid gap-3" aria-labelledby="subscription-tips">
-        <h2 id="subscription-tips" class="text-lg font-semibold">导入与安全</h2>
+    <section class="portal-card portal-step grid gap-3" aria-labelledby="subscription-tips">
+        <h2 id="subscription-tips" class="portal-step-title"><span>03</span>导入与安全</h2>
         <p class="portal-muted text-sm">打开客户端的订阅管理，选择对应格式并添加链接。支持扫码的客户端也可以直接扫描二维码。请妥善保管链接和二维码。</p>
         @unless ($selectedDevice)
             <details>

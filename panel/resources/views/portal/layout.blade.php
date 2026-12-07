@@ -10,18 +10,14 @@
 <body class="min-h-screen">
     @isset($user)
         <a href="#portal-content" class="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-white focus:p-3">跳到主要内容</a>
-        <header class="border-b border-(--panel-border) bg-white">
-            <div class="portal-width flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
-                <a class="portal-brand flex min-w-0 items-center gap-2 break-words" href="{{ route('portal.account', [], false) }}">
+        <header class="portal-masthead">
+            <div class="portal-width portal-masthead-inner">
+                <a class="portal-brand flex min-w-0 items-center gap-3 break-words" href="{{ route('portal.account', [], false) }}">
                     <span class="portal-mark shrink-0" aria-hidden="true">V</span>
-                    <span>{{ admin_setting('app_name', 'VasmaX2') }}</span>
+                    <span>{{ admin_setting('app_name', 'VasmaX2') }}<small>个人接入</small></span>
                 </a>
-                <form class="shrink-0" method="POST" action="{{ route('portal.logout', [], false) }}" x-data="portalForm" x-on:submit="submit">
-                    @csrf
-                    <button type="submit" class="portal-control" x-bind:disabled="busy"><x-portal.icon name="log-out" />退出</button>
-                </form>
                 @unless ($passwordOnly)
-                    <nav aria-label="用户中心" class="portal-nav order-last flex w-full flex-wrap gap-1 sm:order-none sm:w-auto">
+                    <nav aria-label="用户中心" class="portal-nav">
                         @foreach ([
                             'dashboard' => ['总览', 'house'],
                             'subscription' => ['订阅', 'network'],
@@ -36,10 +32,14 @@
                         @endforeach
                     </nav>
                 @endunless
+                <form class="portal-logout shrink-0" method="POST" action="{{ route('portal.logout', [], false) }}" x-data="portalForm" x-on:submit="submit">
+                    @csrf
+                    <button type="submit" class="portal-control" x-bind:disabled="busy"><x-portal.icon name="log-out" />退出</button>
+                </form>
             </div>
         </header>
     @endisset
-    <main id="portal-content" class="portal-width grid content-start gap-4 py-6 sm:gap-5 sm:py-9" tabindex="-1">
+    <main id="portal-content" class="portal-width grid min-w-0 content-start gap-4 py-6 sm:gap-5 sm:py-9" tabindex="-1">
         @yield('content')
     </main>
 </body>

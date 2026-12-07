@@ -1,7 +1,13 @@
 @extends('portal.layout', ['title' => '公告'])
 
 @section('content')
-    <header><h1 class="portal-title">公告</h1></header>
+    <header class="portal-page-heading">
+        <div>
+            <p class="portal-kicker">ACCOUNT / NOTICE</p>
+            <h1 class="portal-title">公告</h1>
+            <p class="portal-muted mt-2 text-sm">查看面板已发布的通知。</p>
+        </div>
+    </header>
     <x-portal.feedback />
     @forelse ($notices['items'] as $notice)
         <article class="portal-card grid gap-3">

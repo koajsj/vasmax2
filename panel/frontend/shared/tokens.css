@@ -1,14 +1,20 @@
 :root {
     --panel-font: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-    --panel-bg: #f5f7f7;
+    --panel-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    --panel-bg: #f3f3ee;
     --panel-surface: #fff;
-    --panel-ink: #1f2933;
-    --panel-muted: #52635d;
-    --panel-brand: #17685e;
-    --panel-brand-hover: #13544b;
-    --panel-brand-soft: #e5efeb;
-    --panel-border: #dbe3e1;
+    --panel-ink: #202621;
+    --panel-muted: #525b54;
+    --panel-brand: #245648;
+    --panel-brand-hover: #174338;
+    --panel-brand-soft: #e6efe6;
+    --panel-border: #d5dbd3;
     --panel-danger: #9d2a37;
     --panel-danger-soft: #fff1f2;
-    --panel-radius: 9px;
+    --panel-radius: 12px;
+    --signal-dark: #192420;
+    --signal-ink: #f5f6ec;
+    --signal-muted: #b9c8bf;
+    --signal-accent: #d4e78e;
+    --signal-line: #42554c;
 }
