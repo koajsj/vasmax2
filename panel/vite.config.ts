@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
     base: '/build/',
+    publicDir: false,
     plugins: [react(), tailwindcss()],
     build: {
         outDir: 'public/build',

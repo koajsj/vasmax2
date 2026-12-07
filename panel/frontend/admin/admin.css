@@ -98,7 +98,7 @@ a:hover {
 .overview-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .overview-actions button { padding: 8px 12px; min-height: 39px; border: 1px solid #6c8476; color: var(--signal-ink); background: #ffffff0b; border-radius: 7px; }
 .overview-actions button:hover { background: #ffffff19; }
-.overview-actions button span { margin-left: 4px; color: var(--signal-accent); }
+.overview-actions button svg { display: inline-block; margin-left: 4px; vertical-align: -2px; color: var(--signal-accent); }
 .overview-signal-data { min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: center; gap: 7px; margin: 0; }
 .overview-signal-data > div { min-width: 0; border-top: 1px solid #73897b; padding: 15px 5px 8px; }
 .overview-signal-data dt { color: var(--signal-muted); font-size: 12px; }
