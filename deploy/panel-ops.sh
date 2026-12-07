@@ -300,6 +300,150 @@ panel_prepare() {
         panel_image_matches "$tag" || panel_fail '候选面板镜像准备或版本校验失败。'
 }
 
+# Kept private: manifests are for retention decisions, not HTTP serving.
+panel_asset_name() {
+    [[ "$1" =~ ^[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$ && "$1" != .* ]]
+}
+
+panel_asset_manifest_read() {
+    local path="$1" name
+    secret_file "$path" && [[ -s "$path" && "$(stat -c %s -- "$path")" -le 1048576 ]] || return 1
+    while IFS= read -r name || [[ -n "$name" ]]; do
+        panel_asset_name "$name" || return 1
+        printf '%s\n' "$name" || return 1
+    done < "$path"
+}
+
+panel_asset_manifest_save() {
+    local manifest_root="$deploy_state/asset-manifests" receipt names="$1"
+    [[ "$revision" =~ ^[0-9a-f]{40}$ ]] && private_directory "$manifest_root" || return 1
+    receipt="$manifest_root/$revision"
+    if [[ -e "$receipt" || -L "$receipt" ]]; then
+        # A same-source rebuild can produce different hashes. Never forget
+        # files previously published for a retained rollback revision.
+        panel_asset_manifest_read "$receipt" >> "$names" || return 1
+    fi
+    sort -u -o "$names" "$names" &&
+        [[ -s "$names" && "$(stat -c %s -- "$names")" -le 1048576 ]] &&
+        atomic_file "$names" "$receipt" 0600
+}
+
+panel_asset_reactivate() {
+    local id="$1" retired_root="$deploy_state/asset-retired"
+    local receipt="$retired_root/$id"
+    [[ "$id" =~ ^[0-9a-f]{40}$ ]] || return 1
+    [[ -e "$receipt" || -L "$receipt" ]] || return 0
+    [[ -d "$retired_root" && ! -L "$retired_root" && "$(stat -c '%u:%a' -- "$retired_root")" == 0:700 ]] &&
+        secret_file "$receipt" && rm -- "$receipt" && sync "$retired_root"
+}
+
+panel_asset_retention() (
+    local apply="$1" manifest_root="$deploy_state/asset-manifests" retired_root="$deploy_state/asset-retired" dir part id mark name path
+    local root=/var/lib/vasmax2-web asset_dir total=0 eligible=0 eligible_bytes=0 removed=0 blocked=0 manifests_ok=1
+    local now cutoff last_use ref_age size receipt stamp
+    local -A protected=() retired=() active_revisions=() observed=()
+    local -a candidates=()
+    shopt -s nullglob dotglob
+    asset_dir="$root/static/build/assets"
+    if [[ ! -e "$asset_dir" && ! -L "$asset_dir" ]]; then
+        panel_log '没有托管静态资源目录。'
+        return 0
+    fi
+    for dir in "$root" "$root/static" "$root/static/build" "$asset_dir"; do
+        [[ -d "$dir" && ! -L "$dir" && "$(stat -c '%u:%a' -- "$dir")" == 0:755 ]] || return 1
+    done
+    now="$(date +%s)" || return 1
+    cutoff=$((now - 30 * 86400))
+    if [[ ! -d "$manifest_root" || -L "$manifest_root" || "$(stat -c '%u:%a' -- "$manifest_root")" != 0:700 ]]; then
+        blocked=1
+        manifests_ok=0
+    fi
+    for dir in "$releases"/*; do
+        id="${dir##*/}"
+        [[ "$id" =~ ^[0-9a-f]{40}$ ]] || continue
+        [[ -d "$dir" && ! -L "$dir" ]] && secret_file "$dir/deploy-mode" && secret_file "$dir/deploy-revision" &&
+            [[ "$(<"$dir/deploy-revision")" == "$id" ]] || return 1
+        part="$(<"$dir/deploy-mode")"
+        case "$part" in
+            node) continue ;;
+            panel|all) ;;
+            *) return 1 ;;
+        esac
+        active_revisions[$id]=1
+        ((manifests_ok)) || continue
+        if ! mark="$(panel_asset_manifest_read "$manifest_root/$id")"; then
+            panel_log "缺少可校验的保留版本资源清单：$id"
+            blocked=1
+            continue
+        fi
+        while IFS= read -r name; do protected[$name]=1; done <<< "$mark"
+    done
+    if [[ -z "$old_revision" ]] || [[ -z "${active_revisions[$old_revision]+found}" ]]; then blocked=1; fi
+    if ((!blocked)); then
+        for path in "$manifest_root"/*; do
+            id="${path##*/}"
+            [[ "$id" =~ ^[0-9a-f]{40}$ ]] || continue
+            [[ -z "${active_revisions[$id]+found}" ]] || continue
+            mark="$(panel_asset_manifest_read "$path")" || return 1
+            receipt="$retired_root/$id"
+            if [[ -e "$receipt" || -L "$receipt" ]]; then
+                [[ -d "$retired_root" && ! -L "$retired_root" && "$(stat -c '%u:%a' -- "$retired_root")" == 0:700 ]] &&
+                    secret_file "$receipt" && [[ "$(stat -c %s -- "$receipt")" -le 24 ]] || return 1
+                last_use="$(<"$receipt")"
+                [[ "$last_use" =~ ^[1-9][0-9]{0,10}$ ]] && ((last_use <= now)) || return 1
+            else
+                # Start the grace period at observed retirement, not when
+                # the release was built or the asset first written.
+                last_use="$now"
+                observed[$id]=1
+            fi
+            while IFS= read -r name; do
+                ref_age="${retired[$name]:-0}"
+                if ((last_use > ref_age)); then retired[$name]="$last_use"; fi
+            done <<< "$mark"
+        done
+    fi
+    for path in "$asset_dir"/*; do
+        name="${path##*/}"
+        panel_asset_name "$name" && owned_file "$path" || continue
+        size="$(stat -c %s -- "$path")" || return 1
+        [[ "$size" =~ ^[0-9]+$ ]] || return 1
+        total=$((total + size))
+        ((!blocked)) && [[ -z "${protected[$name]+found}" && -n "${retired[$name]+found}" ]] || continue
+        ref_age="$(stat -c %Y -- "$path")" || return 1
+        [[ "$ref_age" =~ ^[0-9]+$ ]] || return 1
+        if ((ref_age <= cutoff && retired[$name] <= cutoff)); then
+            if ((!apply)); then printf '  %s  %s 字节\n' "$name" "$size"; fi
+            candidates+=("$path")
+            eligible=$((eligible + 1))
+            eligible_bytes=$((eligible_bytes + size))
+        fi
+    done
+    panel_log "静态资源：$total 字节。可回收：$eligible 个文件 / $eligible_bytes 字节（保留 30 天）。"
+    if ((blocked)); then
+        panel_log '保留版本清单不完整，只报告占用；不会删除任何文件。'
+        if ((apply)); then return 1; fi
+        return 0
+    fi
+    ((apply)) || return 0
+    if ((${#observed[@]} > 0)); then
+        private_directory "$retired_root" || return 1
+        stamp="$(mktemp "$retired_root/.observed.XXXXXXXX")" || return 1
+        trap 'rm -f -- "$stamp"' EXIT
+        printf '%s\n' "$now" > "$stamp" || return 1
+        for id in "${!observed[@]}"; do
+            atomic_file "$stamp" "$retired_root/$id" 0600 || return 1
+        done
+        panel_log "已开始 ${#observed[@]} 个退役版本的 30 天等待期。"
+    fi
+    for path in "${candidates[@]}"; do
+        owned_file "$path" && rm -- "$path" || return 1
+        removed=$((removed + 1))
+    done
+    if ((removed)); then sync "$asset_dir" || return 1; fi
+    panel_log "已回收 $removed 个已退役资源文件。"
+)
+
 # Publish immutable hashed files before the corresponding image can serve HTML.
 # Old files remain available to open pages and to a recovered or rolled-back image.
 panel_publish_assets() (
@@ -316,7 +460,7 @@ panel_publish_assets() (
         [[ -f "$file" && ! -L "$file" && "${file%/*}" == "$workspace/assets" ]] ||
             { panel_fail '构建资源包含不支持的目录或文件类型。'; return 1; }
         name="${file##*/}"
-        [[ "$name" =~ ^[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$ ]] ||
+        panel_asset_name "$name" ||
             { panel_fail "构建资源名称无效：$name"; return 1; }
         files+=("$file")
     done < <(find "$workspace/assets" -mindepth 1 -print0)
@@ -327,6 +471,7 @@ panel_publish_assets() (
            "$(stat -c %a "$dir")" == 755 ]] ||
             { panel_fail "静态资源目录不安全：$dir"; return 1; }
     done
+    : > "$workspace/published-names"
     for file in "${files[@]}"; do
         name="${file##*/}"; destination="$root/static/build/assets/$name"
         if [[ -e "$destination" || -L "$destination" ]]; then
@@ -338,7 +483,9 @@ panel_publish_assets() (
             rm -f -- "$temp" || return 1
             temp=
         fi
+        printf '%s\n' "$name" >> "$workspace/published-names" || return 1
     done
+    sync "$root/static/build/assets" && panel_asset_manifest_save "$workspace/published-names"
 )
 
 panel_capture_runtime() {

@@ -28,6 +28,7 @@ node_bootstrap_protocol= node_bootstrap_port= node_bootstrap_name= skip_node_boo
 resource_profile= panel_image_id= node_config= panel_domain= init_panel=0 allow_migrations=0 dependencies=0 install_docker=0 transaction=0
 panel_admin_domain= panel_user_domain= panel_ipv4= panel_ipv6= panel_acme_email= panel_cert_file= panel_key_file=
 panel_web_mode= panel_port= panel_web_options=0 panel_web_hosts=() manage_ufw=0
+confirm_asset_prune=0
 allow_changed_migrations=0 compatible_recovery=0 resume_initialization=0 admin_account= admin_password_file= address_family=-4
 node_switched=0 panel_switched=0 node_quiesced=0 panel_quiesced=0 log_file=
 backup_dir= target= verified_backup_members=
@@ -50,6 +51,8 @@ install.sh vps {install|update} [--mode {node|panel|all}]
     [--allow-panel-migrations] [--allow-changed-migrations] [--manage-ufw]
 install.sh vps {status|start|stop|restart|logs|backup|uninstall}
 install.sh vps backup-list
+install.sh vps assets-status
+install.sh vps assets-prune --confirm-asset-prune
 install.sh vps backup-check <backup ID>
 install.sh vps verify-https [--ipv6]
 install.sh vps admin-url
@@ -171,6 +174,9 @@ parse_options() {
                 shift
                 ;;
             --github-https) remote="$github_https"; remote_explicit=1; shift ;;
+            --confirm-asset-prune)
+                [[ "$operation" == assets-prune ]] || die '只能确认当前静态资源清理。'
+                confirm_asset_prune=1; shift ;;
             --allow-panel-migrations) allow_migrations=1; shift ;;
             --allow-changed-migrations) allow_changed_migrations=1; shift ;;
             --confirm-recovery-compatibility)
@@ -478,6 +484,7 @@ publish_candidate() {
 
 set_current() {
     local dir="$1" tmp
+    panel_asset_reactivate "${dir##*/}" || return 1
     tmp="$(mktemp -d "$deploy_state/.switch.XXXXXXXX")" || return 1
     if ! ln -s -- "$dir" "$tmp/current" || ! mv -fT -- "$tmp/current" "$deploy_state/current"; then
         rm -rf -- "$tmp"
@@ -1025,6 +1032,15 @@ main_vps() {
     fi
 
     case "$operation" in
+        assets-status|assets-prune)
+            [[ -n "$previous" ]] || die '暂无可核对的活动部署。'
+            set_mode "$mode"
+            ((has_panel)) || die '当前部署没有托管面板。'
+            if [[ "$operation" == assets-prune ]]; then
+                ((confirm_asset_prune)) || die '请先运行 assets-status 核对，再明确确认清理。'
+            fi
+            panel_asset_retention "$confirm_asset_prune"
+            ;;
         install|update|rollback)
             if [[ "$operation" == update && -z "$previous" && -z "$mode" ]]; then
                 die '首次接管已有节点请显式指定 --mode node。已有独立面板继续使用原环境与升级入口。'

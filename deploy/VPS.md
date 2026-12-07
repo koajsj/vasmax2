@@ -81,6 +81,8 @@ sudo bash /var/lib/vasmax2/current/install.sh vps update --tag v1.2.3 --allow-pa
 
 启用 Xray 新口径前先升级面板与设备、域名的增量表结构，再成对升级 VasmaX 节点程序和 Xray。只有声明相应能力的节点可以读取和确认带端点标记的 WAL。旧面板拒收时，节点保留待上报记录。程序回滚前先确认这些事件已入账且 WAL 已排空，再核对对应备份。旧签名账号回执缺少凭证摘要时，账号订阅等待下一次快照确认。设备回执继续依赖自身凭证版本。 [计量和兼容矩阵](../docs/FULL_PROJECT_REVIEW.md#xray-端点计量)
 
+托管面板的哈希资源按每次发布修订记录。先在 VPS 运行 `install.sh vps assets-status` 查看占用和计划。确需清理时，使用 `install.sh vps assets-prune --confirm-asset-prune`。首次确认只开始新观察到的退役版本的 30 天等待期；已满期的其他文件仍可被回收。活动、可回滚、在途更新和清单不完整的版本优先保护，未登记的旧文件不自动删除。旧的可回滚版本没有清单时只报告占用，不能用手写清单或删除版本目录强行解锁。
+
 GeoData 手工更新与 cron 共用安装锁。一次 Loyalsoldier Release 查询固定两份资产的 Release ID、资产 ID 和 SHA-256。两份文件全部通过校验后发布同一代次，并保存 `upstream-release.json`。上游未标记为不可变时，标签仍由发布者控制，下载内容必须匹配本次查询取得的两个摘要。发布中断时核对 `current.env`、`previous.env`、`applied.env` 和 Xray 状态。已确认的上一代保留在 `/usr/local/xray-core/geodata`。后续更新会持锁清理本项目留下的私有下载暂存目录，不清理已发布代次。此入口由 systemd 管理的 Xray 消费。sing-box 使用独立规则集，旧 GeoData 文件不再复制；独立 OpenRC 部署由维护者管理规则与核心生命周期。 [Release 资产摘要](https://docs.github.com/en/rest/releases/assets)
 
 传统核心菜单从上游 GitHub Release 选择与架构匹配的归档，以官方 HTTPS 元数据的 SHA256 校验下载内容。元数据缺失、限流或摘要不匹配时停止替换。受控版本继续使用固定提交与补丁的工件流程。 [Release 元数据](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
