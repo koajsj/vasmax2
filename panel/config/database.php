@@ -2,6 +2,9 @@
 
 use Illuminate\Support\Str;
 
+// The standalone installer saves an absolute path; base_path() would prepend the app directory.
+$sqliteDatabase = env('DB_DATABASE');
+
 return [
 
     /*
@@ -38,7 +41,9 @@ return [
         'sqlite' => [
             'driver' => 'sqlite',
             'url' => env('DATABASE_URL'),
-            'database' => env('DB_DATABASE') ? base_path(env('DB_DATABASE')) : database_path('database.sqlite'),
+            'database' => !$sqliteDatabase ? database_path('database.sqlite')
+                : (str_starts_with($sqliteDatabase, '/') || $sqliteDatabase === ':memory:'
+                    ? $sqliteDatabase : base_path($sqliteDatabase)),
             'prefix' => '',
             'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
             'busy_timeout' => env('DB_BUSY_TIMEOUT', 30000),

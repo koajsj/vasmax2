@@ -59,8 +59,8 @@ class XboardInstall extends Command
     {
         try {
             $isDocker = file_exists('/.dockerenv');
-            $enableSqlite = getenv('ENABLE_SQLITE', false);
-            $enableRedis = getenv('ENABLE_REDIS', false);
+            $enableSqlite = filter_var(getenv('ENABLE_SQLITE'), FILTER_VALIDATE_BOOLEAN);
+            $enableRedis = filter_var(getenv('ENABLE_REDIS'), FILTER_VALIDATE_BOOLEAN);
             $adminAccount = getenv('ADMIN_ACCOUNT', false);
             $this->info("__    __ ____                      _  ");
             $this->info("\ \  / /| __ )  ___   __ _ _ __ __| | ");

@@ -3,9 +3,8 @@
 
 namespace App\Jobs;
 
-use App\Services\VasmaX\LegacyTrafficLedger;
-
 use App\Models\StatUser;
+use App\Services\VasmaX\LegacyTrafficLedger;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -57,10 +56,44 @@ class StatUserJob implements ShouldQueue
     public function record(int $recordAt): void
     {
         DB::transaction(function () use ($recordAt): void {
+            if (in_array((new StatUser())->getConnection()->getDriverName(), ['mysql', 'mariadb'], true)) {
+                $this->recordMysqlBatches($recordAt);
+                return;
+            }
             foreach ($this->data as $uid => $v) {
                 $this->processUserStat($uid, $v, $recordAt);
             }
         }, 3);
+    }
+
+    private function recordMysqlBatches(int $recordAt): void
+    {
+        $rate = $this->server['rate'];
+        $now = time();
+        $data = $this->data;
+        ksort($data, SORT_NUMERIC);
+        foreach (array_chunk($data, 200, true) as $batch) {
+            $rows = [];
+            foreach ($batch as $uid => [$upload, $download]) {
+                $rows[] = [
+                    'user_id' => $uid,
+                    'server_rate' => $rate,
+                    'record_at' => $recordAt,
+                    'record_type' => $this->recordType,
+                    'u' => $upload * $rate,
+                    'd' => $download * $rate,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
+            // Match the real MySQL unique key and keep additive updates. The
+            // caller's transaction still fences quota, statistics and cutover.
+            StatUser::upsert($rows, ['server_rate', 'user_id', 'record_at'], [
+                'u' => DB::raw('u + VALUES(u)'),
+                'd' => DB::raw('d + VALUES(d)'),
+                'updated_at' => $now,
+            ]);
+        }
     }
 
     protected function processUserStat(int $uid, array $v, int $recordAt): void

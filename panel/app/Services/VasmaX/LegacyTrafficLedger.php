@@ -159,6 +159,8 @@ final class LegacyTrafficLedger
             abort_if($upload < 0 || $download < 0, 409, 'Invalid account traffic charge');
             $posted = User::query()->whereKey($uid)
                 ->where('u', '<=', PHP_INT_MAX - $upload)->where('d', '<=', PHP_INT_MAX - $download)
+                // Eloquent forwards incrementEach but returns the builder, not the affected-row count.
+                ->toBase()
                 ->incrementEach(['u' => $upload, 'd' => $download], ['t' => DB::raw("CASE WHEN COALESCE(t, 0) > {$at} THEN t ELSE {$at} END")]);
             abort_unless($posted === 1, 409, 'Account traffic counter would overflow');
         }
