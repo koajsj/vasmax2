@@ -7,6 +7,7 @@ use App\Jobs\StatUserJob;
 use App\Models\Server;
 use App\Models\User;
 use App\Models\VasmaXNodeCredential;
+use Closure;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -38,7 +39,7 @@ final class LegacyTrafficLedger
             $collectedAt = $batch['events'][0]['collected_at'];
             abort_if($collectedAt > $now + self::MAX_FUTURE_SAMPLE_SECONDS, 422, 'Invalid traffic sample time');
             $rate = $server->getCurrentRate($collectedAt);
-            abort_if(!is_finite($rate) || $rate < 0 || $rate > 1000, 409, 'Invalid node traffic multiplier');
+            $this->validateRate($rate);
             $users = $this->authorizedUsers($server, array_column($batch['events'], 'user_id'), true);
             $raw = [];
             $charged = [];
@@ -65,16 +66,7 @@ final class LegacyTrafficLedger
                 }
             }
 
-            ksort($charged, SORT_NUMERIC);
-            foreach ($charged as $uid => [$upload, $download]) {
-                if ($upload === 0 && $download === 0) {
-                    continue;
-                }
-                $posted = User::query()->whereKey($uid)
-                    ->where('u', '<=', PHP_INT_MAX - $upload)->where('d', '<=', PHP_INT_MAX - $download)
-                    ->incrementEach(['u' => $upload, 'd' => $download], ['t' => $now]);
-                abort_unless($posted === 1, 409, 'Account traffic counter would overflow');
-            }
+            $this->postCharges($charged, $now);
             if ($raw !== []) {
                 $server->rate = $rate;
                 $details = $server->toArray();
@@ -97,6 +89,84 @@ final class LegacyTrafficLedger
             ]);
             return $this->ack($id, $sequence, $accepted, $skipped);
         }, 3);
+    }
+
+    /** Called while the node and selected account rows are locked. */
+    public function creditUnversioned(Collection $users, array $raw, float $rate, int $receivedAt): void
+    {
+        $this->validateRate($rate);
+        $charged = [];
+        foreach ($raw as $id => [$up, $down]) {
+            $reset = $users->get($id)?->last_reset_at;
+            // Coarse wall-clock equality cannot prove the old report belongs
+            // after the reset. Keep it in history, not in the new quota.
+            if ($reset === null || $receivedAt > (int) $reset) {
+                $charged[$id] = [(int) round($up * $rate), (int) round($down * $rate)];
+            }
+        }
+        $this->postCharges($charged, $receivedAt);
+    }
+
+    /** Fence serialized jobs from older releases against the cutover marker. */
+    public function processHistoricalJob(int $serverId, Closure $write): void
+    {
+        DB::transaction(function () use ($serverId, $write): void {
+            $credential = VasmaXNodeCredential::query()->whereKey($serverId)->lockForUpdate()->first();
+            Server::query()->lockForUpdate()->findOrFail($serverId);
+            if ($credential?->flow_journal_from !== null) {
+                throw new \RuntimeException('Historical traffic job requires reconciliation after FlowCore cutover');
+            }
+            $write();
+        }, 3);
+    }
+
+    /** Old serialized jobs carry only a day bucket, not the receive time. */
+    public function creditHistorical(array $raw, float $rate, int $dayStart): void
+    {
+        $this->validateRate($rate);
+        if ($dayStart <= 0) {
+            throw new \RuntimeException('Historical traffic job has no valid recorded day');
+        }
+        $nextDay = strtotime('+1 day', $dayStart);
+        $users = User::query()->whereIntegerInRaw('id', array_keys($raw))->orderBy('id')->lockForUpdate()
+            ->get(['id', 'last_reset_at'])->keyBy('id');
+        $charged = [];
+        foreach ($raw as $id => [$up, $down]) {
+            $user = $users->get($id);
+            if ($user === null) {
+                continue;
+            }
+            $reset = $user->last_reset_at;
+            if ($reset !== null && (int) $reset >= $dayStart) {
+                if ((int) $reset < $nextDay) {
+                    throw new \RuntimeException('Historical traffic job shares the quota reset day and requires reconciliation');
+                }
+                // Its known day is entirely before the current reset.
+                continue;
+            }
+            $charged[$id] = [(int) round($up * $rate), (int) round($down * $rate)];
+        }
+        $this->postCharges($charged, $dayStart);
+    }
+
+    private function postCharges(array $charged, int $at): void
+    {
+        ksort($charged, SORT_NUMERIC);
+        foreach ($charged as $uid => [$upload, $download]) {
+            if ($upload === 0 && $download === 0) {
+                continue;
+            }
+            abort_if($upload < 0 || $download < 0, 409, 'Invalid account traffic charge');
+            $posted = User::query()->whereKey($uid)
+                ->where('u', '<=', PHP_INT_MAX - $upload)->where('d', '<=', PHP_INT_MAX - $download)
+                ->incrementEach(['u' => $upload, 'd' => $download], ['t' => DB::raw("CASE WHEN COALESCE(t, 0) > {$at} THEN t ELSE {$at} END")]);
+            abort_unless($posted === 1, 409, 'Account traffic counter would overflow');
+        }
+    }
+
+    private function validateRate(float $rate): void
+    {
+        abort_if(!is_finite($rate) || $rate < 0 || $rate > 1000, 409, 'Invalid node traffic multiplier');
     }
 
     public function lockTrafficNode(Server $node): array

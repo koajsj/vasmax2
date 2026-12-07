@@ -45,10 +45,12 @@ class MailLinkService
         }
 
         $code = Str::random(48);
-        Cache::put(CacheKey::get('TEMP_TOKEN', $code), [
+        if (!Cache::put(CacheKey::get('TEMP_TOKEN', $code), [
             'user_id' => $user->id,
             'version' => (int) $user->web_session_version,
-        ], $ttl);
+        ], $ttl)) {
+            return null;
+        }
 
         return $this->loginUrl($code, $redirect);
     }

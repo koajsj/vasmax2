@@ -9,7 +9,6 @@ use App\Services\UserService;
 use App\Utils\CacheKey;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Log;
 use App\Services\UserOnlineService;
 use Illuminate\Http\JsonResponse;
 
@@ -56,23 +55,8 @@ class UniProxyController extends Controller
         }
         $node = $this->getNodeInfo($request);
         $nodeType = $node->type;
-        $nodeId = $node->id;
         $accepted = app(UserService::class)->trafficFetch($node, $nodeType, $res);
-
-        // The queue has accepted the report. Optional telemetry must not turn
-        // that result into a failure and prompt the old client to send it again.
-        $key = 'SERVER_' . strtoupper($nodeType);
-        try {
-            $saved = Cache::putMany([
-                CacheKey::get($key . '_ONLINE_USER', $nodeId) => $accepted,
-                CacheKey::get($key . '_LAST_PUSH_AT', $nodeId) => time(),
-            ], 3600);
-        } catch (\RedisException) {
-            $saved = false;
-        }
-        if (!$saved) {
-            Log::warning('Legacy node traffic telemetry cache write failed', ['server_id' => $nodeId]);
-        }
+        ServerService::noteLegacyTraffic($node, $nodeType, $accepted);
 
         return $this->success(true);
     }

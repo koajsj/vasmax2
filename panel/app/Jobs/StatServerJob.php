@@ -3,6 +3,8 @@
 
 namespace App\Jobs;
 
+use App\Services\VasmaX\LegacyTrafficLedger;
+
 use App\Models\StatServer;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -45,12 +47,12 @@ class StatServerJob implements ShouldQueue
         $this->recordType = $recordType;
     }
 
-    public function handle(): void
+    public function handle(LegacyTrafficLedger $ledger): void
     {
         $recordAt = $this->recordType === 'm'
             ? strtotime(date('Y-m-01'))
             : strtotime(date('Y-m-d'));
-        $this->record($recordAt);
+        $ledger->processHistoricalJob((int) $this->server['id'], fn () => $this->record($recordAt));
     }
 
     public function record(int $recordAt): void

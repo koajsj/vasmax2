@@ -1,6 +1,9 @@
 package subscription
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -17,6 +20,10 @@ import (
 	"vasmax/internal/sysinfo"
 	"vasmax/internal/user"
 )
+
+const profileInputsFile = ".published-inputs.sha256"
+
+var errPublicIPProbe = errors.New("failed to resolve public server IP; set subscription.server_ip manually")
 
 // Manager 订阅管理器
 type Manager struct {
@@ -103,7 +110,7 @@ func (m *Manager) withdrawDefaultProfiles() error {
 	}
 	for _, entry := range entries {
 		if entry.IsDir() && isGeneratedSubscribeDir(entry.Name()) {
-			if err := withdrawProfiles(filepath.Join(root, entry.Name()), "default"); err != nil {
+			if err := withdrawProfiles(filepath.Join(root, entry.Name()), "default", profileInputsFile); err != nil {
 				return err
 			}
 		}
@@ -124,12 +131,16 @@ func withdrawProfiles(dir string, profiles ...string) error {
 			errs = append(errs, err)
 		}
 	}
+	return errors.Join(errors.Join(errs...), syncSubscriptionDir(dir))
+}
+
+func syncSubscriptionDir(dir string) error {
 	file, err := os.Open(dir)
 	if err != nil {
-		return errors.Join(errors.Join(errs...), err)
+		return err
 	}
 	defer file.Close()
-	return errors.Join(errors.Join(errs...), file.Sync())
+	return file.Sync()
 }
 
 // RemoveLocalUser withdraws files before changing the local roster, while
@@ -156,7 +167,7 @@ func (m *Manager) RemoveLocalUser(u *user.UserEntry) error {
 			return err
 		}
 		dir := filepath.Join(root, GenerateSubscribePath(u.Email, salt))
-		if err := withdrawProfiles(dir, "default", "clash", "singbox"); err != nil {
+		if err := withdrawProfiles(dir, "default", "clash", "singbox", profileInputsFile); err != nil {
 			return err
 		}
 	} else if !os.IsNotExist(err) {
@@ -197,6 +208,8 @@ func (m *Manager) GenerateAll() error {
 	}
 	pruneErr := m.pruneStaleSubscriptionDirs(expected)
 	remote, aliases, sourceErr := m.fetchRemoteSubscriptions()
+	// Compute the shared identity once even when there are many accounts.
+	inputs := m.publicationInputs(remote, aliases, sourceErr)
 	getServerIP := sync.OnceValues(m.resolveServerIP)
 	var errs []error
 	errs = append(errs, pruneErr, sourceErr)
@@ -204,7 +217,7 @@ func (m *Manager) GenerateAll() error {
 		errs = append(errs, errors.New("本地账号已变化，需重新载入账号后发布完整订阅"))
 	}
 	for _, u := range allUsers {
-		if err := m.publishForUser(u, salt, remote, aliases, sourceErr, getServerIP); err != nil {
+		if err := m.publishForUser(u, salt, remote, aliases, sourceErr, getServerIP, inputs); err != nil {
 			errs = append(errs, fmt.Errorf("用户 %d: %w", u.ID, err))
 		}
 	}
@@ -234,21 +247,79 @@ func (m *Manager) GenerateForUser(u *user.UserEntry) error {
 		return fmt.Errorf("读取订阅密钥: %w", err)
 	}
 	remote, aliases, sourceErr := m.fetchRemoteSubscriptions()
-	return errors.Join(sourceErr, m.publishForUser(u, salt, remote, aliases, sourceErr, sync.OnceValues(m.resolveServerIP)))
+	return errors.Join(sourceErr, m.publishForUser(u, salt, remote, aliases, sourceErr, sync.OnceValues(m.resolveServerIP), m.publicationInputs(remote, aliases, sourceErr)))
 }
 
-func (m *Manager) publishForUser(u *user.UserEntry, salt string, contents [][]byte, aliases []string, sourceErr error, getServerIP func() (string, error)) error {
-	dir := filepath.Join(m.config.Paths.Subscribe, GenerateSubscribePath(u.Email, salt))
-	if err := m.generateForUser(u, salt, contents, aliases, sourceErr == nil, getServerIP); err != nil {
-		if rootErr := checkSubscriptionRoot(filepath.Clean(m.config.Paths.Subscribe)); rootErr != nil {
+// publicationInputs fingerprints the inputs only, never persisting credentials
+// or remote URLs. A remote error cannot prove that an old default is current.
+func (m *Manager) publicationInputs(contents [][]byte, aliases []string, sourceErr error) []byte {
+	if sourceErr != nil {
+		return nil
+	}
+	data, err := json.Marshal(m.config)
+	if err != nil {
+		return nil
+	}
+	names, err := json.Marshal(aliases)
+	if err != nil {
+		return nil
+	}
+	hash := sha256.New()
+	for _, body := range append([][]byte{data, names}, contents...) {
+		sum := sha256.Sum256(body)
+		hash.Write(sum[:])
+	}
+	return hash.Sum(nil)
+}
+
+func profileInputs(shared []byte, u *user.UserEntry) string {
+	if shared == nil {
+		return ""
+	}
+	raw, err := json.Marshal(u)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(append(append([]byte(nil), shared...), raw...))
+	return hex.EncodeToString(sum[:])
+}
+
+func hasPublishedInputs(dir, fingerprint string) bool {
+	if fingerprint == "" || checkSubscriptionDirectory(dir) != nil {
+		return false
+	}
+	path := filepath.Join(dir, profileInputsFile)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() != sha256.Size*2 {
+		return false
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(owner.Uid) != os.Geteuid() {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	return err == nil && string(data) == fingerprint
+}
+
+func (m *Manager) publishForUser(u *user.UserEntry, salt string, contents [][]byte, aliases []string, sourceErr error, getServerIP func() (string, error), inputs []byte) error {
+	root := filepath.Clean(m.config.Paths.Subscribe)
+	dir := filepath.Join(root, GenerateSubscribePath(u.Email, salt))
+	fingerprint := profileInputs(inputs, u)
+	if err := m.generateForUser(u, salt, contents, aliases, sourceErr == nil, getServerIP, fingerprint); err != nil {
+		if rootErr := checkSubscriptionRoot(root); rootErr != nil {
 			return errors.Join(err, rootErr)
 		}
-		return errors.Join(err, withdrawProfiles(dir, "default", "clash", "singbox"))
+		// A transient address lookup error is not a revocation. Keep only a
+		// fully published generation for this exact account and input set.
+		if m.config.Standalone && errors.Is(err, errPublicIPProbe) && hasPublishedInputs(dir, fingerprint) {
+			return fmt.Errorf("保留上次完整订阅: %w", err)
+		}
+		return errors.Join(err, withdrawProfiles(dir, "default", "clash", "singbox", profileInputsFile))
 	}
 	return nil
 }
 
-func (m *Manager) generateForUser(u *user.UserEntry, salt string, remoteContents [][]byte, aliases []string, publishDefault bool, getServerIP func() (string, error)) error {
+func (m *Manager) generateForUser(u *user.UserEntry, salt string, remoteContents [][]byte, aliases []string, publishDefault bool, getServerIP func() (string, error), fingerprint string) error {
 	protocols := m.getInstalledProtocols()
 	apiUser := u.ToAPIUser()
 
@@ -312,10 +383,14 @@ func (m *Manager) generateForUser(u *user.UserEntry, salt string, remoteContents
 	if err != nil {
 		return fmt.Errorf("failed to generate singbox profile: %w", err)
 	}
+	// Invalidate the receipt before replacing any profile. An interrupted
+	// generation must not make a mixed set eligible for fallback later.
+	remove := []string{profileInputsFile}
 	if !publishDefault {
-		if err := withdrawProfiles(subDir, "default"); err != nil {
-			return err
-		}
+		remove = append(remove, "default")
+	}
+	if err := withdrawProfiles(subDir, remove...); err != nil {
+		return err
 	}
 	for _, profile := range []struct {
 		name string
@@ -327,6 +402,12 @@ func (m *Manager) generateForUser(u *user.UserEntry, salt string, remoteContents
 		if err := security.AtomicWrite(filepath.Join(subDir, profile.name), profile.data, 0640); err != nil {
 			return fmt.Errorf("failed to write %s subscription: %w", profile.name, err)
 		}
+	}
+	if fingerprint != "" {
+		if err := security.AtomicWrite(filepath.Join(subDir, profileInputsFile), []byte(fingerprint), 0600); err != nil {
+			return err
+		}
+		return syncSubscriptionDir(subDir)
 	}
 	return nil
 }
@@ -544,5 +625,5 @@ func (m *Manager) resolveServerIP() (string, error) {
 	if ip := sysinfo.DetectPublicIP(); ip != "" {
 		return ip, nil
 	}
-	return "", fmt.Errorf("failed to resolve public server IP; set subscription.server_ip manually")
+	return "", errPublicIPProbe
 }

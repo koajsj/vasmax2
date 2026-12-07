@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	xrayGeoDir   = "/usr/local/xray-core/geodata"
-	xrayGeoEnv   = xrayGeoDir + "/current.env"
-	xrayAssetEnv = "XRAY_LOCATION_ASSET="
+	xrayGeoDir     = "/usr/local/xray-core/geodata"
+	xrayGeoEnv     = xrayGeoDir + "/current.env"
+	xrayAssetEnv   = "XRAY_LOCATION_ASSET="
+	geoStagePrefix = ".download-"
 )
 
 var (
@@ -76,13 +77,17 @@ func (m *Manager) UpdateGeoData(ctx context.Context) error {
 		}
 	}
 
+	if err := cleanGeoStages(); err != nil {
+		return err
+	}
+
 	tasks, release, err := officialReleaseAssets(ctx, "Loyalsoldier/v2ray-rules-dat", func(string) []string {
 		return []string{"geoip.dat", "geosite.dat"}
 	})
 	if err != nil {
 		return err
 	}
-	stage, err := os.MkdirTemp(xrayGeoDir, ".download-")
+	stage, err := os.MkdirTemp(xrayGeoDir, geoStagePrefix)
 	if err != nil {
 		return err
 	}
@@ -230,6 +235,29 @@ func readGeoSelection(path string, allowLegacy bool) (string, error) {
 
 func validGeoDigest(digest string) bool {
 	return len(digest) == 128 && strings.Trim(digest, "0123456789abcdef") == ""
+}
+
+// The cross-process maintenance lock is held. No live downloader can be using
+// a directory with this reserved prefix and MkdirTemp's numeric suffix.
+func cleanGeoStages() error {
+	entries, err := os.ReadDir(xrayGeoDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		suffix, staged := strings.CutPrefix(entry.Name(), geoStagePrefix)
+		if !staged || len(suffix) == 0 || len(suffix) > 10 || strings.Trim(suffix, "0123456789") != "" {
+			continue
+		}
+		dir := filepath.Join(xrayGeoDir, entry.Name())
+		if err := validateGeoDirectory(dir); err != nil {
+			return err
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+	}
+	return syncGeoDirectory(xrayGeoDir)
 }
 
 func pruneGeoGenerations(current, previous string) error {

@@ -45,8 +45,7 @@ class ShadowsocksTidalabController extends Controller
         $server = $request->attributes->get('node_info');
         $data = json_decode($request->getContent(), true);
         $accepted = app(UserService::class)->trafficFetchRows($server, 'shadowsocks', $data);
-        Cache::put(CacheKey::get('SERVER_SHADOWSOCKS_ONLINE_USER', $server->id), $accepted, 3600);
-        Cache::put(CacheKey::get('SERVER_SHADOWSOCKS_LAST_PUSH_AT', $server->id), time(), 3600);
+        ServerService::noteLegacyTraffic($server, 'shadowsocks', $accepted);
 
         return response([
             'ret' => 1,

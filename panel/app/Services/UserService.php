@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Jobs\StatServerJob;
 use App\Jobs\StatUserJob;
-use App\Jobs\TrafficFetchJob;
 use App\Models\Plan;
 use App\Models\Server;
 use Illuminate\Support\Facades\DB;
@@ -97,6 +96,47 @@ class UserService
     public function trafficFetch(Server $server, string $protocol, array $data): int
     {
         abort_if(config('vasmax.require_flow_core'), 409, 'The flow journal is required');
+        $data = self::normalizeTrafficCounters($data);
+        if ($data === []) {
+            return 0;
+        }
+
+        // Unversioned clients do not report their sample time. The panel's
+        // receive time is a compatibility fallback, not a measurement.
+        $receivedAt = time();
+        return DB::transaction(function () use ($server, $protocol, $data, $receivedAt): int {
+            $ledger = app(LegacyTrafficLedger::class);
+            [$server, $credential] = $ledger->lockTrafficNode($server);
+            $ledger->requireUnversionedMode($server, $credential);
+            $allowed = $ledger->authorizedUsers($server, array_keys($data), true);
+            $data = array_intersect_key($data, $allowed->all());
+            if ($data === []) {
+                return 0;
+            }
+
+            $server->rate = $server->getCurrentRate($receivedAt);
+            $details = $server->toArray();
+            [$details, $protocol, $data] = HookManager::filter('traffic.process.before', [$details, $protocol, $data]);
+            [$details, $protocol, $data] = HookManager::filter('traffic.before_process', [$details, $protocol, $data]);
+            $data = self::normalizeTrafficCounters(array_intersect_key($data, $allowed->all()));
+            $details['id'] = $server->id;
+            abort_unless(is_numeric($details['rate'] ?? null), 409, 'Invalid node traffic multiplier');
+            $rate = (float) $details['rate'];
+            $details['rate'] = $rate;
+            $ledger->creditUnversioned($allowed, $data, $rate, $receivedAt);
+            $recordAt = strtotime(date('Y-m-d', $receivedAt));
+            // Commit all projections before releasing the same lock used by
+            // cutover. Do not leave three independently dispatched writes.
+            foreach (array_chunk($data, 1000, true) as $chunk) {
+                (new StatUserJob($details, $chunk, $protocol))->record($recordAt);
+                (new StatServerJob($details, $chunk, $protocol))->record($recordAt);
+            }
+            return count($data);
+        }, 3);
+    }
+
+    private static function normalizeTrafficCounters(array $data): array
+    {
         abort_if(count($data) > 20000, 422, 'Too many traffic accounts');
         foreach ($data as $id => $bytes) {
             self::trafficInteger($id, 1, 4294967295);
@@ -106,34 +146,7 @@ class UserService
                 self::trafficInteger($bytes[1], 0, 9000000000000),
             ];
         }
-        if ($data === []) {
-            return 0;
-        }
-        return DB::transaction(function () use ($server, $protocol, $data): int {
-            $ledger = app(LegacyTrafficLedger::class);
-            [$server, $credential] = $ledger->lockTrafficNode($server);
-            $ledger->requireUnversionedMode($server, $credential);
-            // Older clients still have no stable batch identifier. Keep their
-            // existing queues isolated from the versioned endpoint.
-            $allowed = $ledger->authorizedUsers($server, array_keys($data));
-            $data = array_intersect_key($data, $allowed->all());
-            if ($data === []) {
-                return 0;
-            }
-            $count = count($data);
-            $server->rate = $server->getCurrentRate();
-            abort_if(!is_finite($server->rate) || $server->rate < 0, 409, 'Invalid node traffic multiplier');
-            $details = $server->toArray();
-            [$details, $protocol, $data] = HookManager::filter('traffic.process.before', [$details, $protocol, $data]);
-            [$details, $protocol, $data] = HookManager::filter('traffic.before_process', [$details, $protocol, $data]);
-            $timestamp = strtotime(date('Y-m-d'));
-            collect($data)->chunk(1000)->each(function ($chunk) use ($timestamp, $details, $protocol) {
-                TrafficFetchJob::dispatch($details, $chunk->toArray(), $protocol, $timestamp)->afterCommit();
-                StatUserJob::dispatch($details, $chunk->toArray(), $protocol, 'd')->afterCommit();
-                StatServerJob::dispatch($details, $chunk->toArray(), $protocol, 'd')->afterCommit();
-            });
-            return $count;
-        }, 3);
+        return $data;
     }
 
     /**

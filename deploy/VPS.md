@@ -81,7 +81,7 @@ sudo bash /var/lib/vasmax2/current/install.sh vps update --tag v1.2.3 --allow-pa
 
 启用 Xray 新口径前先升级面板与设备、域名的增量表结构，再成对升级 VasmaX 节点程序和 Xray。只有声明相应能力的节点可以读取和确认带端点标记的 WAL。旧面板拒收时，节点保留待上报记录。程序回滚前先确认这些事件已入账且 WAL 已排空，再核对对应备份。旧签名账号回执缺少凭证摘要时，账号订阅等待下一次快照确认。设备回执继续依赖自身凭证版本。 [计量和兼容矩阵](../docs/FULL_PROJECT_REVIEW.md#xray-端点计量)
 
-GeoData 手工更新与 cron 共用安装锁。一次 Loyalsoldier Release 查询固定两份资产的 Release ID、资产 ID 和 SHA-256。两份文件全部通过校验后发布同一代次，并保存 `upstream-release.json`。上游未标记为不可变时，标签仍由发布者控制，下载内容必须匹配本次查询取得的两个摘要。发布中断时核对 `current.env`、`previous.env`、`applied.env` 和 Xray 状态。已确认的上一代保留在 `/usr/local/xray-core/geodata`。此入口由 systemd 管理的 Xray 消费。sing-box 使用独立规则集，旧 GeoData 文件不再复制；独立 OpenRC 部署由维护者管理规则与核心生命周期。 [Release 资产摘要](https://docs.github.com/en/rest/releases/assets)
+GeoData 手工更新与 cron 共用安装锁。一次 Loyalsoldier Release 查询固定两份资产的 Release ID、资产 ID 和 SHA-256。两份文件全部通过校验后发布同一代次，并保存 `upstream-release.json`。上游未标记为不可变时，标签仍由发布者控制，下载内容必须匹配本次查询取得的两个摘要。发布中断时核对 `current.env`、`previous.env`、`applied.env` 和 Xray 状态。已确认的上一代保留在 `/usr/local/xray-core/geodata`。后续更新会持锁清理本项目留下的私有下载暂存目录，不清理已发布代次。此入口由 systemd 管理的 Xray 消费。sing-box 使用独立规则集，旧 GeoData 文件不再复制；独立 OpenRC 部署由维护者管理规则与核心生命周期。 [Release 资产摘要](https://docs.github.com/en/rest/releases/assets)
 
 传统核心菜单从上游 GitHub Release 选择与架构匹配的归档，以官方 HTTPS 元数据的 SHA256 校验下载内容。元数据缺失、限流或摘要不匹配时停止替换。受控版本继续使用固定提交与补丁的工件流程。 [Release 元数据](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
 
@@ -108,6 +108,8 @@ GeoData 手工更新与 cron 共用安装锁。一次 Loyalsoldier Release 查�
 升级和手动备份使用同一套停写、采集和封存步骤，文件保存在 `/var/lib/vasmax2/backups/`。面板子清单保留原格式，并在封存校验时与外层已核验的摘要比对。面板备份包含 MySQL 事务导出、Redis RDB、应用 storage 和环境文件。托管 Nginx 还封存站点配置、专用 ACME 目录和续期文件，或所配置的自备证书及私钥。外部反代的配置和证书要单独封存。节点备份包含默认配置、核心配置、控制 WAL、密钥、日志、程序、systemd 文件和核心摘要。发现独立子挂载或外置 MySQL／Redis 时停止自动备份。自定义节点路径、插件挂载和外部节点需纳入同一维护窗口。
 
 `backup-info` 记录 UTC 时间、项目提交、部署范围、MySQL 版本和已安装核心摘要。`panel-migrations.tsv` 保存已运行迁移，`panel-flow-watermarks.tsv` 和 `panel-legacy-traffic-watermarks.tsv` 分别保存可用的 FlowCore 与兼容节点确认进度。`wal-*.json` 保存节点 WAL 的 ID、确认与末尾序号、策略版本、未结算意向和尾行状态。默认节点缓存包含在 `node-data.tar.gz` 中，自定义 `paths.cache` 需单独封存。`core-*.provenance.txt` 仅在已安装摘要与历史版本工件一致时随备份保留。只备份节点或只备份面板时，需要单独协调配对快照。备份在 root 私有目录以原格式保存，使用加密卷或独立密钥保护归档及异地副本。SQL 事务一致性要求相关表使用 InnoDB，并在全部写入方停写期间封存。 [MySQL 备份一致性](https://dev.mysql.com/doc/refman/8.4/en/backup-policy.html)
+
+旧无批次接口现在在同一数据库事务内完成额度与统计写入，不再拆成三类队列任务；其日期以面板接收时间为近似，不是节点采样时间。已经序列化到队列的历史任务仍可由旧队列处理，须在启用 FlowCore 前停止所有旧上报、等待在途旧请求结束、排空 `traffic_fetch` 与 `stat`，再核查失败任务和账目。历史任务与重置落在同一天、无法确定归属时，保留失败任务供核对；切换标记写入后，迟到的旧任务也会失败而不是修改账目。不要盲目重试或清空失败队列。上述变更不为无批次客户端补造幂等键，响应丢失仍可能触发重发。
 
 切换兼容计量到 FlowCore 时，先隐藏或排空旧节点，停止旧写入方，核对旧流量作业及本地待发队列。排空后保持停写，比较面板收据顺序和本地最后批次。新版兼容节点会在私有 `legacy-traffic/traffic-ledger.json` 保留 `legacy_acked_payload`（Base64 编码的原始 JSON）及已确认采样终点 `legacy_acknowledged_through`。待发 `pending` 和延后采样 `deferred` 都须为空。不要把面板接收时间当采样终点。
 

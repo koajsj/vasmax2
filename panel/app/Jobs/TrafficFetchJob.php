@@ -2,13 +2,12 @@
 
 namespace App\Jobs;
 
-use App\Models\User;
+use App\Services\VasmaX\LegacyTrafficLedger;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\DB;
 
 class TrafficFetchJob implements ShouldQueue
 {
@@ -34,19 +33,10 @@ class TrafficFetchJob implements ShouldQueue
         $this->timestamp = $timestamp;
     }
 
-    public function handle(): void
+    public function handle(LegacyTrafficLedger $ledger): void
     {
-        $rate = $this->server['rate'];
-        $updatedAt = time();
-        DB::transaction(function () use ($rate, $updatedAt): void {
-            $traffic = $this->data;
-            ksort($traffic, SORT_NUMERIC);
-            foreach ($traffic as $uid => [$upload, $download]) {
-                User::where('id', $uid)->incrementEach(
-                    ['u' => $upload * $rate, 'd' => $download * $rate],
-                    ['t' => $updatedAt]
-                );
-            }
-        }, 3);
+        $ledger->processHistoricalJob((int) $this->server['id'], function () use ($ledger): void {
+            $ledger->creditHistorical($this->data, (float) $this->server['rate'], (int) $this->timestamp);
+        });
     }
 }

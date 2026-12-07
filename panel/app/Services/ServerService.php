@@ -8,8 +8,11 @@ use App\Models\User;
 use App\Services\Plugin\HookManager;
 use App\Services\VasmaX\AccountPolicy;
 use App\Services\VasmaX\FlowPolicy;
+use App\Utils\CacheKey;
 use App\Utils\Helper;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 
 class ServerService
 {
@@ -133,10 +136,27 @@ class ServerService
         });
     }
 
+    /** Optional legacy heartbeat writes must not undo a successful traffic response. */
+    public static function noteLegacyTraffic(Server $node, string $protocol, int $accepted): void
+    {
+        $key = 'SERVER_' . strtoupper($protocol);
+        try {
+            if (Cache::putMany([
+                CacheKey::get($key . '_ONLINE_USER', $node->id) => $accepted,
+                CacheKey::get($key . '_LAST_PUSH_AT', $node->id) => time(),
+            ], 3600)) {
+                return;
+            }
+        } catch (\Exception) {
+            // A legacy resend has no idempotency key; report telemetry separately.
+        }
+        Log::warning('Legacy node traffic telemetry cache write failed', ['server_id' => $node->id]);
+    }
+
     /**
      * Update node metrics and load status
      */
-    public static function updateMetrics(Server $node, array $metrics): void
+    public static function updateMetrics(Server $node, array $metrics): bool
     {
         $nodeType = strtoupper($node->type);
         $nodeId = $node->id;
@@ -162,8 +182,8 @@ class ServerService
             'kernel_status' => (bool) ($metrics['kernel_status'] ?? false),
         ];
 
-        \Illuminate\Support\Facades\Cache::put(
-            \App\Utils\CacheKey::get('SERVER_' . $nodeType . '_METRICS', $nodeId),
+        return Cache::put(
+            CacheKey::get('SERVER_' . $nodeType . '_METRICS', $nodeId),
             $metricsData,
             $cacheTime
         );

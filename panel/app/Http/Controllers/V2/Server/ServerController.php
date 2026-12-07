@@ -154,8 +154,8 @@ class ServerController extends Controller
 
         // handle node metrics (Metrics)
         $metrics = $request->input('metrics');
-        if (is_array($metrics) && !empty($metrics)) {
-            ServerService::updateMetrics($node, $metrics);
+        if (is_array($metrics) && $metrics !== [] && !ServerService::updateMetrics($node, $metrics)) {
+            throw new \RuntimeException('Node metrics cache write failed');
         }
     }
 }

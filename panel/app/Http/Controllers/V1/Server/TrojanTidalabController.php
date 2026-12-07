@@ -53,8 +53,7 @@ class TrojanTidalabController extends Controller
         }
         $data = json_decode($request->getContent(), true);
         $accepted = app(UserService::class)->trafficFetchRows($server, 'trojan', $data);
-        Cache::put(CacheKey::get('SERVER_TROJAN_ONLINE_USER', $server->id), $accepted, 3600);
-        Cache::put(CacheKey::get('SERVER_TROJAN_LAST_PUSH_AT', $server->id), time(), 3600);
+        ServerService::noteLegacyTraffic($server, 'trojan', $accepted);
 
         return response([
             'ret' => 1,
