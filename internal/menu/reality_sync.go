@@ -76,7 +76,7 @@ func snapshotRealityRuntimeFiles(cfg *config.Config) ([]realityRuntimeFileBackup
 func restoreRealityRuntimeFiles(backups []realityRuntimeFileBackup) error {
 	var errs []error
 	for _, backup := range backups {
-		if err := security.AtomicWrite(backup.path, backup.data, 0644); err != nil {
+		if err := security.AtomicWrite(backup.path, backup.data, 0600); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -136,7 +136,7 @@ func rewriteRealityInboundConfigs(cfg *config.Config) (bool, error) {
 				fileChanged = true
 			}
 			if fileChanged {
-				if err := security.AtomicWriteJSON(confPath, doc, 0644); err != nil {
+				if err := security.AtomicWriteJSON(confPath, doc, 0600); err != nil {
 					return changed, err
 				}
 				changed = true
@@ -173,7 +173,7 @@ func rewriteRealityInboundConfigs(cfg *config.Config) (bool, error) {
 		}
 
 		if fileChanged {
-			if err := security.AtomicWriteJSON(confPath, doc, 0644); err != nil {
+			if err := security.AtomicWriteJSON(confPath, doc, 0600); err != nil {
 				return changed, err
 			}
 			changed = true

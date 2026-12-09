@@ -227,15 +227,61 @@ func (m *Manager) UpdateUsers(users []api.User) {
 
 // AddLocalUser 添加本地用户（独立模式）
 func (m *Manager) AddLocalUser(uuid, email string) error {
-	if err := security.ValidateUUID(uuid); err != nil {
-		return fmt.Errorf("无效 UUID: %w", err)
-	}
-
 	lock, err := m.lockLocalMutation()
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
+	return m.addLocalUser(uuid, email)
+}
+
+// PrepareInstallRoster serializes config generation and rollback with local
+// account changes. The default is staged until the core has started.
+func (m *Manager) PrepareInstallRoster(defaultUUID, email string) (*InstallRoster, error) {
+	lock, err := m.lockLocalMutation()
+	if err != nil {
+		return nil, err
+	}
+	roster := &InstallRoster{manager: m, lock: lock, Users: m.GetAllUsers()}
+	if len(roster.Users) == 0 {
+		roster.initial = &UserEntry{ID: m.localSeq - 1, UUID: defaultUUID, Email: email}
+		roster.Users = []*UserEntry{roster.initial}
+	}
+	return roster, nil
+}
+
+type InstallRoster struct {
+	manager *Manager
+	lock    *os.File
+	initial *UserEntry
+	Users   []*UserEntry
+}
+
+func (r *InstallRoster) InitialAccountFile() string {
+	if r.initial == nil {
+		return ""
+	}
+	return r.manager.localFile
+}
+
+func (r *InstallRoster) SaveInitial() error {
+	if r.initial == nil {
+		return nil
+	}
+	return r.manager.addLocalUser(r.initial.UUID, r.initial.Email)
+}
+
+func (r *InstallRoster) Close() error {
+	defer r.lock.Close()
+	// The config transaction may have restored the previous file, including
+	// its original absence. Keep the menu's view consistent with the disk.
+	return r.manager.loadLocalUsers()
+}
+
+func (m *Manager) addLocalUser(uuid, email string) error {
+	if err := security.ValidateUUID(uuid); err != nil {
+		return fmt.Errorf("无效 UUID: %w", err)
+	}
 	old := m.users.Load().(*UserTable)
 
 	// 检查 UUID 是否已存在
@@ -402,6 +448,16 @@ func (m *Manager) Count() int {
 func (m *Manager) RecoverFromXrayConfigs(xrayConfDir string) error {
 	if _, err := os.Lstat(m.localFile); err == nil {
 		return nil // An explicitly empty local account file also takes precedence.
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	lock, err := m.lockLocalMutation()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if _, err := os.Lstat(m.localFile); err == nil {
+		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

@@ -35,7 +35,7 @@ final class DeviceTelemetry
             ->selectRaw('device_id, SUM(upload_bytes) AS upload_bytes, SUM(download_bytes) AS download_bytes, MAX(collected_at) AS last_traffic_at')
             ->groupBy('device_id')->get()->keyBy('device_id');
 
-        $flow = DB::table('v2_vasmax_flow_connections')->where('user_id', $user->id)->whereIn('device_id', $ids)
+        $flow = app(FlowConnectionHistory::class)->activity((int) $user->id, $ids)
             ->groupBy('device_id')->selectRaw('device_id, MAX(last_observed_at) AS last_observed_at')
             ->get()->keyBy('device_id');
         $peers = $includePeer ? DB::table('v2_vasmax_device_peer')->where('user_id', $user->id)

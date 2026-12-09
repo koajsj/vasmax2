@@ -130,6 +130,8 @@ sudo bash /var/lib/vasmax2/current/install.sh vps recover
 
 当旧版本与最新数据兼容时，`rollback` 切到本机已有且符合当前来源校验的历史工件和面板镜像。回滚在补装系统依赖前检查兼容性确认及目标版本。早期缺少制品来源文件的节点版本需要先在隔离环境重新核对工件。已开始迁移或新节点可能写入 WAL 后，失败处理会尝试停止写入并保留事务。核对数据库迁移状态、签名协议以及 WAL 格式，确认旧程序可以安全读写当前数据后使用 `recover --confirm-recovery-compatibility`。首次初始化已写入数据库时用 `recover --resume-initialization` 和原管理员凭据继续事务。续装失败沿用同一停写处理并保留恢复记录。若版本指针尚未建立，从原安装使用的已审阅 checkout 执行 `recover`。若卸载中断，使用 `status` 查看状态并重试 `uninstall`。 [恢复演练与核对顺序](../docs/VPS_ACCEPTANCE.md#数据恢复演练)
 
+历史连接首次压缩后，回滚目标面板须识别归档连接 ID 和最近活动记录。更早的面板版本需要从同一封存恢复点还原数据库及节点 WAL，并核对恢复点之后的流量。源码版本回滚与账本恢复分别核验。 [FlowCore 保留和恢复规则](../panel/docs/vasmax-flow-journal.md)
+
 ## 常见失败
 
 - **私有仓库访问失败**：检查 Deploy Key 所属仓库、SSH Agent、已校验的主机公钥。已部署的源码不会被直接覆盖。

@@ -776,6 +776,16 @@ func applyConfigWrites(writes []configWrite, additionalPaths []string) (func() e
 		backups[path] = backup
 	}
 
+	// A failed first deployment may restore the previous inbound contents,
+	// but must not restore the world-readable mode used by old releases.
+	for _, write := range writes {
+		if write.perm == 0600 {
+			backup := backups[write.path]
+			backup.perm = write.perm
+			backups[write.path] = backup
+		}
+	}
+
 	for i, write := range writes {
 		var err error
 		if write.remove {

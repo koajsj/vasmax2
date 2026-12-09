@@ -23,6 +23,7 @@ type Snapshot struct {
 	CoreVersions  map[string]string `json:"core_versions"`            // {"xray": "1.8.x", "singbox": "1.x.x"}
 	CoreBackups   []CoreBackup      `json:"core_backups,omitempty"`   // 新版核心二进制快照
 	ConfigBackups []BackupItem      `json:"config_backups,omitempty"` // 新版配置备份清单
+	LocalRoster   *BackupItem       `json:"local_roster,omitempty"`
 	ConfigFiles   []string          `json:"config_files,omitempty"`   // 旧版兼容字段，不再用于新快照命名
 	Services      []string          `json:"services"`                 // 需要恢复的 systemd 服务
 	ServiceStates []ServiceState    `json:"service_states,omitempty"` // 新版服务状态快照
@@ -87,8 +88,6 @@ var (
 	}
 	configSnapshotTargets = []configSnapshotTarget{
 		{name: "config.yaml", path: "/etc/vasmax/config.yaml"},
-		{name: "xray_conf", path: "/etc/vasmax/xray/conf/"},
-		{name: "singbox_conf", path: "/etc/vasmax/sing-box/conf/"},
 		{name: "nginx_conf.d", path: "/etc/nginx/conf.d/"},
 		{name: "tls", path: "/etc/vasmax/tls/"},
 	}
@@ -108,8 +107,9 @@ func NewManager(snapshotDir string, logger *logrus.Logger) *Manager {
 	}
 }
 
-// CreateSnapshot 记录安装前状态。extraPaths 用于调用方加入自定义 Nginx 配置目录等路径。
-func (m *Manager) CreateSnapshot(extraPaths ...string) (*Snapshot, error) {
+// CreateSnapshot captures the local roster only when the caller holds its
+// write lock and may create an initial account.
+func (m *Manager) CreateSnapshot(rosterPath string, extraPaths ...string) (*Snapshot, error) {
 	if err := privateDirectory(m.snapshotDir); err != nil {
 		return nil, err
 	}
@@ -162,20 +162,20 @@ func (m *Manager) CreateSnapshot(extraPaths ...string) (*Snapshot, error) {
 		}
 	}
 
-	for _, item := range snapshotItems(directory, extraPaths...) {
-		info, err := os.Lstat(item.Path)
-		if err != nil {
-			if os.IsNotExist(err) {
-				snap.ConfigBackups = append(snap.ConfigBackups, item)
-				snap.ConfigFiles = append(snap.ConfigFiles, item.Path)
-				continue
-			}
-			return nil, fmt.Errorf("检查 %s 失败: %w", item.Path, err)
+	if rosterPath != "" {
+		item := BackupItem{Path: rosterPath, BackupPath: filepath.Join(directory, "local-users.json.bak")}
+		if err := captureBackup(&item); err != nil {
+			return nil, err
 		}
-		item.IsDir = info.IsDir()
-		item.Existed = true
-		if err := copyPath(item.Path, item.BackupPath); err != nil {
-			return nil, fmt.Errorf("备份 %s 失败: %w", item.Path, err)
+		snap.LocalRoster = &item
+	}
+	for _, item := range snapshotItems(directory, extraPaths...) {
+		if rel, err := filepath.Rel(item.Path, directory); err == nil &&
+			rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, fmt.Errorf("配置路径 %s 包含安装快照目录", item.Path)
+		}
+		if err := captureBackup(&item); err != nil {
+			return nil, err
 		}
 		snap.ConfigBackups = append(snap.ConfigBackups, item)
 		snap.ConfigFiles = append(snap.ConfigFiles, item.Path)
@@ -215,6 +215,13 @@ func (m *Manager) CreateSnapshot(extraPaths ...string) (*Snapshot, error) {
 func (m *Manager) Rollback(snap *Snapshot) error {
 	defer snap.lock.Close()
 	var errs []error
+	if snap.LocalRoster != nil {
+		// Local accounts can be restored under the caller's lock even if
+		// systemd cannot stop a core. Report both failures if necessary.
+		if err := restoreBackupItem(*snap.LocalRoster); err != nil {
+			errs = append(errs, fmt.Errorf("恢复本地账号: %w", err))
+		}
+	}
 	services := snap.Services
 	if len(snap.ServiceStates) > 0 {
 		services = make([]string, 0, len(snap.ServiceStates))
@@ -223,7 +230,7 @@ func (m *Manager) Rollback(snap *Snapshot) error {
 		}
 	}
 	if err := stopRollbackServices(services); err != nil {
-		return fmt.Errorf("回滚前无法停止核心服务，配置文件未恢复: %w", err)
+		return errors.Join(errors.Join(errs...), fmt.Errorf("回滚前无法停止核心服务，核心配置未恢复: %w", err))
 	}
 
 	// Restore all files and unit enablement before starting any service.
@@ -424,17 +431,29 @@ func snapshotItems(directory string, extraPaths ...string) []BackupItem {
 			continue
 		}
 		seen[clean] = true
-		var mode uint32
-		if info, err := os.Lstat(clean); err == nil {
-			mode = uint32(info.Mode())
-		}
 		items = append(items, BackupItem{
 			Path:       clean,
 			BackupPath: filepath.Join(directory, p.name+".bak"),
-			Mode:       mode,
 		})
 	}
 	return items
+}
+
+func captureBackup(item *BackupItem) error {
+	info, err := os.Lstat(item.Path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("检查 %s 失败: %w", item.Path, err)
+	}
+	item.IsDir = info.IsDir()
+	item.Existed = true
+	item.Mode = uint32(info.Mode())
+	if err := copyPath(item.Path, item.BackupPath); err != nil {
+		return fmt.Errorf("备份 %s 失败: %w", item.Path, err)
+	}
+	return nil
 }
 
 func safeBackupName(path string) string {
@@ -452,23 +471,27 @@ func copyPath(src, dst string) error {
 	if err != nil {
 		return err
 	}
+	owner := info.Sys().(*syscall.Stat_t)
 	switch {
 	case info.IsDir():
-		return copyDir(src, dst, info.Mode())
+		return copyDir(src, dst, info.Mode(), int(owner.Uid), int(owner.Gid))
 	case info.Mode().IsRegular():
-		return copyFile(src, dst, info.Mode())
+		return copyFile(src, dst, info.Mode(), int(owner.Uid), int(owner.Gid))
 	case info.Mode()&os.ModeSymlink != 0:
 		link, err := os.Readlink(src)
 		if err != nil {
 			return err
 		}
-		return os.Symlink(link, dst)
+		if err := os.Symlink(link, dst); err != nil {
+			return err
+		}
+		return os.Lchown(dst, int(owner.Uid), int(owner.Gid))
 	default:
 		return fmt.Errorf("无法备份特殊文件 %s", src)
 	}
 }
 
-func copyDir(src, dst string, mode os.FileMode) error {
+func copyDir(src, dst string, mode os.FileMode, uid, gid int) error {
 	if err := os.Mkdir(dst, 0700); err != nil {
 		return err
 	}
@@ -483,13 +506,16 @@ func copyDir(src, dst string, mode os.FileMode) error {
 			return err
 		}
 	}
+	if err := os.Chown(dst, uid, gid); err != nil {
+		return err
+	}
 	if err := os.Chmod(dst, mode); err != nil {
 		return err
 	}
 	return syncDirectory(dst)
 }
 
-func copyFile(src, dst string, mode os.FileMode) error {
+func copyFile(src, dst string, mode os.FileMode, uid, gid int) error {
 	source, err := os.Open(src)
 	if err != nil {
 		return err
@@ -501,6 +527,9 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		return err
 	}
 	if _, err = io.Copy(file, source); err == nil {
+		err = file.Chown(uid, gid)
+	}
+	if err == nil {
 		err = file.Chmod(mode)
 	}
 	if err == nil {
@@ -518,27 +547,49 @@ func restorePath(backupPath, targetPath string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(staging)
+	preserve := false
+	defer func() {
+		if !preserve {
+			_ = os.RemoveAll(staging)
+		}
+	}()
 	replacement := filepath.Join(staging, "replacement")
 	if err := copyPath(backupPath, replacement); err != nil {
 		return err
 	}
 
-	var failedPath string
+	previous := filepath.Join(staging, "previous")
+	putBack := func(cause error) error {
+		if !preserve {
+			return cause
+		}
+		if err := os.Rename(previous, targetPath); err != nil {
+			return errors.Join(cause, fmt.Errorf("restore previous target from %s: %w", previous, err))
+		}
+		preserve = false
+		return errors.Join(cause, syncDirectory(parent))
+	}
 	if _, err := os.Lstat(targetPath); err == nil {
-		failedPath = fmt.Sprintf("%s.failed.%d", targetPath, time.Now().UnixNano())
-		if err := os.Rename(targetPath, failedPath); err != nil {
+		if err := os.Rename(targetPath, previous); err != nil {
 			return fmt.Errorf("move current target aside: %w", err)
+		}
+		preserve = true
+		if err := errors.Join(syncDirectory(staging), syncDirectory(parent)); err != nil {
+			return putBack(fmt.Errorf("sync rollback staging: %w", err))
 		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
 	if err := os.Rename(replacement, targetPath); err != nil {
-		if failedPath != "" {
-			return errors.Join(err, os.Rename(failedPath, targetPath))
-		}
-		return err
+		return putBack(err)
 	}
+	if err := syncDirectory(parent); err != nil {
+		return fmt.Errorf("sync restored target; rollback staging kept at %s: %w", staging, err)
+	}
+	if err := os.RemoveAll(staging); err != nil {
+		return fmt.Errorf("remove rollback staging at %s: %w", staging, err)
+	}
+	preserve = false
 	return syncDirectory(parent)
 }
 
@@ -548,10 +599,15 @@ func restoreBackupItem(item BackupItem) error {
 	if item.Existed || pathExists(item.BackupPath) {
 		return restorePath(item.BackupPath, item.Path)
 	}
+	if _, err := os.Lstat(item.Path); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
 	if err := os.RemoveAll(item.Path); err != nil {
 		return fmt.Errorf("remove newly created target: %w", err)
 	}
-	return nil
+	return syncDirectory(filepath.Dir(item.Path))
 }
 
 func pathExists(path string) bool {

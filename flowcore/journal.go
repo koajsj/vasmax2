@@ -170,7 +170,7 @@ func openJournal(path string) (*journal, error) {
 		return nil, err
 	}
 	j := newJournal(file, lock, path)
-	if err := j.recover(); err != nil {
+	if err := j.recover(nil, nil); err != nil {
 		j.close()
 		return nil, err
 	}
@@ -215,10 +215,30 @@ func (j *journal) replay() (partial bool, err error) {
 	}
 }
 
-func (j *journal) recover() error {
+// reopen replays under the existing exclusive lock after all writers have
+// stopped. A failed write or sync may already have reached the file.
+func (j *journal) reopen(closures map[string]journalEntry) (*journal, error) {
+	file, err := openPrivateFile(j.path, syscall.O_RDWR)
+	if err != nil {
+		return nil, err
+	}
+	replayed := newJournal(file, j.lock, j.path)
+	if err := replayed.recover(j, closures); err != nil {
+		_ = replayed.file.Close()
+		return nil, err
+	}
+	_ = j.file.Close()
+	return replayed, nil
+}
+
+func (j *journal) recover(previous *journal, closures map[string]journalEntry) error {
 	partial, err := j.replay()
 	if err != nil {
 		return err
+	}
+	if previous != nil && (j.id != previous.id || j.next < previous.next ||
+		j.acked < previous.acked || j.version < previous.version) {
+		return ErrStore
 	}
 	// All successfully synced records have a newline. An incomplete last line
 	// cannot authorize a transfer or advertise an event.
@@ -226,7 +246,18 @@ func (j *journal) recover() error {
 		if err := j.file.Truncate(j.size); err != nil {
 			return ErrStore
 		}
+	}
+	if partial || previous != nil {
 		if err := j.file.Sync(); err != nil {
+			return ErrStore
+		}
+	}
+	if previous != nil {
+		dir, err := os.Open(filepath.Dir(j.path))
+		if err != nil {
+			return ErrStore
+		}
+		if err := errors.Join(dir.Sync(), dir.Close()); err != nil {
 			return ErrStore
 		}
 	}
@@ -244,9 +275,13 @@ func (j *journal) recover() error {
 			return err
 		}
 	}
-	for _, entry := range j.open {
-		entry.Kind = "lost"
-		entry.RecordedAt = max(entry.RecordedAt, time.Now().Unix())
+	for id, entry := range j.open {
+		if closed, ok := closures[id]; ok {
+			entry = closed
+		} else {
+			entry.Kind = "lost"
+			entry.RecordedAt = max(entry.RecordedAt, time.Now().Unix())
+		}
 		if err := j.event(entry); err != nil {
 			return err
 		}

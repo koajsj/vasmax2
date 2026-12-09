@@ -362,6 +362,9 @@ func (m *Manager) prepareXrayRuntime() error {
 	if err := os.MkdirAll(m.xray.ConfDir, 0755); err != nil {
 		return fmt.Errorf("create xray config dir: %w", err)
 	}
+	if err := protectStoredInbounds(m.xray.ConfDir, "05_"); err != nil {
+		return err
+	}
 	if err := protocol.EnsureBaseConfigs(m.xray.ConfDir, m.config); err != nil {
 		return fmt.Errorf("ensure xray base configs: %w", err)
 	}
@@ -635,6 +638,9 @@ func (m *Manager) restartXrayPrepared() error {
 // MergeSingBoxConfig 合并 sing-box 配置文件到单一 config.json
 func (m *Manager) MergeSingBoxConfig() error {
 	m.syncConfiguredPaths()
+	if err := protectStoredInbounds(m.singbox.ConfDir, "10_"); err != nil {
+		return err
+	}
 	return m.singbox.MergeConfig()
 }
 
@@ -710,6 +716,67 @@ func (m *Manager) syncConfiguredPaths() {
 		m.singbox.ConfDir = confDir
 		m.singbox.ConfigFile = singBoxConfigFileForConfDir(confDir)
 	}
+}
+
+// InstallSnapshotPaths lists the actual files and directories an install can replace.
+func (m *Manager) InstallSnapshotPaths() ([]string, error) {
+	m.syncConfiguredPaths()
+	var paths []string
+	for _, dir := range []string{m.xray.ConfDir, m.singbox.ConfDir} {
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			dir = resolved
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("resolve configuration directory %s: %w", dir, err)
+		}
+		paths = append(paths, dir)
+	}
+	// The merge replaces this file, so snapshot any symlink itself.
+	return append(paths, m.singbox.ConfigFile), nil
+}
+
+// ProtectStoredInbounds also fixes modes from releases that wrote 0644, before
+// a menu transaction snapshots them. Custom files outside these names are untouched.
+func (m *Manager) ProtectStoredInbounds() error {
+	m.syncConfiguredPaths()
+	return errors.Join(protectStoredInbounds(m.xray.ConfDir, "05_"), protectStoredInbounds(m.singbox.ConfDir, "10_"))
+}
+
+func protectStoredInbounds(dir, prefix string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), prefix) || !strings.HasSuffix(entry.Name(), "_inbounds.json") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return fmt.Errorf("open managed inbound %s: %w", path, err)
+		}
+		info, err := file.Stat()
+		if err == nil {
+			switch {
+			case !info.Mode().IsRegular():
+				err = errors.New("managed inbound must be a regular file")
+			case info.Mode().Perm() != 0600:
+				if info.Sys().(*syscall.Stat_t).Nlink != 1 {
+					err = errors.New("managed inbound must not have additional hard links")
+				} else if err = file.Chmod(0600); err == nil {
+					err = file.Sync()
+				}
+			}
+		}
+		if err := errors.Join(err, file.Close()); err != nil {
+			return fmt.Errorf("protect managed inbound %s: %w", path, err)
+		}
+	}
+	return nil
 }
 
 func singBoxConfigFileForConfDir(confDir string) string {

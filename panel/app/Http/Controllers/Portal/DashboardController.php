@@ -12,12 +12,12 @@ use App\Models\VasmaXDevice;
 use App\Services\SubscriptionCatalog;
 use App\Services\VasmaX\DeviceRegistry;
 use App\Services\VasmaX\DeviceTelemetry;
+use App\Services\VasmaX\FlowConnectionHistory;
 use App\Services\VasmaX\FlowStatistics;
 use App\Services\VasmaX\TrafficLedger;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\Str;
@@ -71,7 +71,7 @@ final class DashboardController extends Controller
                 'remaining_bytes' => $user->getRemainingTraffic(),
                 'registered_devices' => VasmaXDevice::where('user_id', $user->id)->whereNull('deleted_at')->count(),
                 'last_login_at' => $user->last_login_at,
-                'last_activity_at' => DB::table('v2_vasmax_flow_connections')->where('user_id', $user->id)->max('last_observed_at'),
+                'last_activity_at' => app(FlowConnectionHistory::class)->activity((int) $user->id)->max('last_observed_at'),
                 'period_traffic' => app(TrafficLedger::class)->summary($user),
             ];
             $data['connectionSummary'] = app(VasmaXConnectionController::class)->ownSummary($request)->getData(true)['data'];

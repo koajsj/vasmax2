@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -62,7 +63,10 @@ func FromEnvironment(coreType string) (*Engine, error) {
 	instance.Lock()
 	defer instance.Unlock()
 	if instance.engine != nil {
-		if instance.engine.coreType != coreType || instance.engine.journal.path != wal {
+		e := instance.engine
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.coreType != coreType || e.journal.path != wal {
 			return nil, errors.New("flow control was already initialized for a different core")
 		}
 		return instance.engine, nil
@@ -176,6 +180,11 @@ func (c *control) health(w http.ResponseWriter, _ *http.Request) {
 func (c *control) connections(w http.ResponseWriter, _ *http.Request) {
 	e := c.engine
 	e.mu.Lock()
+	if e.journal.broken {
+		e.mu.Unlock()
+		http.Error(w, "connection inventory unavailable while recovering the journal", http.StatusServiceUnavailable)
+		return
+	}
 	items := make([]connectionInfo, 0, len(e.flows))
 	for _, flow := range e.flows {
 		item := flow.info
@@ -224,6 +233,11 @@ func (c *control) closeFlows(w http.ResponseWriter, r *http.Request) {
 	}
 	e := c.engine
 	e.mu.Lock()
+	if e.journal.broken {
+		e.mu.Unlock()
+		http.Error(w, "journal unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	targets := e.match(request)
 	for _, flow := range targets {
 		e.terminate(flow)
@@ -247,7 +261,12 @@ func (c *control) closeFlows(w http.ResponseWriter, r *http.Request) {
 	}
 	e.mu.Lock()
 	remaining := len(e.match(request))
+	broken := e.journal.broken
 	e.mu.Unlock()
+	if broken {
+		http.Error(w, "disconnect journal confirmation pending", http.StatusServiceUnavailable)
+		return
+	}
 	jsonResponse(w, map[string]int{"matched": len(targets), "confirmed": confirmed, "remaining": remaining})
 }
 
@@ -338,7 +357,8 @@ func (c *control) state(w http.ResponseWriter, r *http.Request) {
 	hash := sha256.Sum256(data)
 	ttl := time.Unix(request.ExpiresAt, 0).Sub(now)
 	if e.journal.broken || request.Version <= 0 || ttl <= 0 || ttl > maxLease ||
-		request.Version < e.journal.version || (request.Version == e.journal.version && c.hash != hash) {
+		request.Version < e.journal.version ||
+		(request.Version == e.journal.version && (e.expiresAt.IsZero() || c.hash != hash)) {
 		e.mu.Unlock()
 		http.Error(w, "policy is expired, superseded or unavailable", http.StatusConflict)
 		return
@@ -451,9 +471,33 @@ func (e *Engine) sweep() {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	var nextSeal time.Time
+	var nextRecovery time.Time
 	for range ticker.C {
 		e.mu.Lock()
 		now := time.Now()
+		if e.journal.broken {
+			for _, flow := range e.flows {
+				e.terminate(flow)
+			}
+			if len(e.flows) == 0 && !now.Before(nextRecovery) {
+				nextRecovery = now.Add(30 * time.Second)
+				// Stop accepting the old lease until the node applies policy again.
+				e.expiresAt = time.Time{}
+				previous, closures := e.journal, e.unsavedCloses
+				e.mu.Unlock()
+				replayed, err := previous.reopen(closures)
+				if err != nil {
+					log.Printf("flowcore %s: journal recovery still pending", e.coreType)
+					continue
+				}
+				e.mu.Lock()
+				e.journal = replayed
+				e.unsavedCloses = nil
+				log.Printf("flowcore %s: journal recovered; waiting for a new policy", e.coreType)
+			}
+			e.mu.Unlock()
+			continue
+		}
 		if !now.Before(nextSeal) {
 			room := maxPending - 2 - len(e.journal.entries) - len(e.journal.intents) - len(e.flows)
 			e.journal.sealPastGrants(now, min(128, room))
@@ -477,6 +521,11 @@ func (c *control) journalPage(w http.ResponseWriter, r *http.Request) {
 	e := c.engine
 	e.mu.Lock()
 	j := e.journal
+	if j.broken {
+		e.mu.Unlock()
+		http.Error(w, "journal unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	first := sort.Search(len(j.entries), func(i int) bool { return j.entries[i].Sequence > after })
 	page := j.entries[first:min(first+128, len(j.entries))]
 	if lacksEndpointSupport(page, query.Get("endpoint_write") == "1", query.Get("endpoint_download") == "1") {
@@ -514,6 +563,11 @@ func (c *control) acknowledge(w http.ResponseWriter, r *http.Request) {
 	e := c.engine
 	e.mu.Lock()
 	j := e.journal
+	if j.broken {
+		e.mu.Unlock()
+		http.Error(w, "journal unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	if request.JournalID != j.id || request.Sequence < 0 || request.Sequence >= j.next {
 		e.mu.Unlock()
 		http.Error(w, "invalid acknowledgement", http.StatusConflict)

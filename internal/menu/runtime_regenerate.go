@@ -120,11 +120,11 @@ func writeRuntimeInboundConfig(cfg *config.Config, p protocol.Protocol, protoNam
 		confDir = cfg.Paths.XrayConf
 		fileName = fmt.Sprintf("05_%s_inbounds.json", protoName)
 	}
-	if err := os.MkdirAll(confDir, 0755); err != nil {
+	if err := os.MkdirAll(confDir, 0700); err != nil {
 		return fmt.Errorf("创建 %s 配置目录失败: %w", protoName, err)
 	}
 	confPath := filepath.Join(confDir, fileName)
-	if err := security.AtomicWriteJSON(confPath, wrapper, 0644); err != nil {
+	if err := security.AtomicWriteJSON(confPath, wrapper, 0600); err != nil {
 		return fmt.Errorf("写入 %s 运行配置失败: %w", protoName, err)
 	}
 	return nil

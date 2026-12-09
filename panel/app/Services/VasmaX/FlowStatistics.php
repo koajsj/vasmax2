@@ -19,10 +19,23 @@ final class FlowStatistics
         return gmdate('Y-m-d', $now - VasmaXAccessEvent::retentionSeconds() + 86400);
     }
 
-    public function record(int $serverId, string $core, array $events, string $retainedFrom): void
+    public function aggregateRetentionDays(): int
+    {
+        return max(60, min(3650, (int) admin_setting('vasmax_aggregate_retention_days', 365)));
+    }
+
+    public function aggregateRetainedFrom(int $now): string
+    {
+        return gmdate('Y-m-d', $now - $this->aggregateRetentionDays() * 86400);
+    }
+
+    public function record(int $serverId, string $core, array $events, int $now): void
     {
         $devices = [];
         $domains = [];
+        $retainedFrom = $this->domainRetainedFrom($now);
+        $deviceDayFrom = $this->aggregateRetainedFrom($now);
+        $deviceMonthFrom = substr($deviceDayFrom, 0, 7);
         foreach ($events as $event) {
             $day = gmdate('Y-m-d', $event['recorded_at']);
             if ($event['bytes'] === 0 || !in_array($event['kind'], ['transfer', 'uncertain'], true)) {
@@ -32,7 +45,15 @@ final class FlowStatistics
             $endpointCounter = $event['kind'] === 'transfer' && ($event['endpoint_write'] ?? false)
                 ? 'xray_endpoint_' . $event['direction'] . '_bytes' : null;
             if ($event['device_id'] !== null) {
-                foreach ([$day, substr($day, 0, 7), 'total'] as $period) {
+                $month = substr($day, 0, 7);
+                $periods = ['total'];
+                if ($day >= $deviceDayFrom) {
+                    $periods[] = $day;
+                }
+                if ($month >= $deviceMonthFrom) {
+                    $periods[] = $month;
+                }
+                foreach ($periods as $period) {
                     $key = ['user_id' => $event['user_id'], 'device_id' => $event['device_id'], 'period' => $period];
                     $this->add($devices, implode('|', $key), $key, $counter, $event['bytes'], $endpointCounter);
                 }
@@ -49,6 +70,31 @@ final class FlowStatistics
         }
         $this->increment('v2_vasmax_flow_device_periods', $devices);
         $this->increment('v2_vasmax_flow_domain_days', $domains);
+    }
+
+    public function pruneDevicePeriods(string $dayFrom): int
+    {
+        $deleted = 0;
+        $table = DB::table('v2_vasmax_flow_device_periods');
+        foreach ([10 => $dayFrom, 7 => substr($dayFrom, 0, 7)] as $length => $from) {
+            for ($batch = 0; $batch < 20; $batch++) {
+                $keys = (clone $table)->where('period', '<', $from)->whereRaw('LENGTH(period) = ?', [$length])
+                    ->orderBy('period')->orderBy('user_id')->orderBy('device_id')
+                    ->limit(250)->get(['user_id', 'device_id', 'period']);
+                if ($keys->isEmpty()) {
+                    break;
+                }
+                $deleted += (clone $table)->where(function (Builder $query) use ($keys): void {
+                    foreach ($keys as $key) {
+                        $query->orWhere(fn (Builder $row) => $row->where((array) $key));
+                    }
+                })->delete();
+                if ($keys->count() < 250) {
+                    break;
+                }
+            }
+        }
+        return $deleted;
     }
 
     public function devices(int $userId, int $now, ?string $deviceId = null, ?array $deviceIds = null): array

@@ -1,10 +1,7 @@
 package menu
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -458,7 +455,7 @@ func (m *ProtocolMenus) applySingleProtocolRuntime(protoName string) error {
 	if err != nil {
 		return fmt.Errorf("生成 %s 入站配置失败: %w", protoName, err)
 	}
-	if err := m.writeRuntimeInbound(p, protoName, inbounds); err != nil {
+	if err := writeRuntimeInboundConfig(m.config, p, protoName, inbounds); err != nil {
 		return err
 	}
 	if p.CoreType() == "singbox" {
@@ -510,25 +507,4 @@ func (m *ProtocolMenus) runtimeParamsForProtocol(p protocol.Protocol, protoName 
 	}
 	applyProtocolSpecificInboundParams(params, m.config, protoName)
 	return params, nil
-}
-
-func (m *ProtocolMenus) writeRuntimeInbound(p protocol.Protocol, protoName string, inbounds []json.RawMessage) error {
-	wrapper := map[string]interface{}{"inbounds": inbounds}
-	var confDir, fileName string
-	switch p.CoreType() {
-	case "singbox":
-		confDir = m.config.Paths.SingBoxConf
-		fileName = fmt.Sprintf("10_%s_inbounds.json", protoName)
-	default:
-		confDir = m.config.Paths.XrayConf
-		fileName = fmt.Sprintf("05_%s_inbounds.json", protoName)
-	}
-	if err := os.MkdirAll(confDir, 0755); err != nil {
-		return fmt.Errorf("创建 %s 配置目录失败: %w", protoName, err)
-	}
-	confPath := filepath.Join(confDir, fileName)
-	if err := security.AtomicWriteJSON(confPath, wrapper, 0644); err != nil {
-		return fmt.Errorf("写入 %s 运行配置失败: %w", protoName, err)
-	}
-	return nil
 }

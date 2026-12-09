@@ -11,7 +11,11 @@ use Illuminate\Support\Facades\DB;
 
 final class FlowJournal
 {
-    public function __construct(private readonly FlowPolicy $policy, private readonly FlowStatistics $statistics) {}
+    public function __construct(
+        private readonly FlowPolicy $policy,
+        private readonly FlowStatistics $statistics,
+        private readonly FlowConnectionHistory $history,
+    ) {}
 
     public function ingest(VasmaXNodeCredential $credential, string $core, string $journalId, array $events, int $now): array
     {
@@ -58,7 +62,7 @@ final class FlowJournal
             $flows = array_filter($new, fn (array $event): bool => $event['kind'] !== 'grant_sealed');
             $this->recordConnections($serverId, $rowId, $flows);
             $this->credit($serverId, $core, $journalId, $new, $users);
-            $this->statistics->record($serverId, $core, $flows, $this->statistics->domainRetainedFrom($now));
+            $this->statistics->record($serverId, $core, $flows, $now);
             DB::table('v2_vasmax_flow_event_receipts')->insert($receipts);
             (clone $journals)->where('id', $rowId)->update(['last_sequence' => $ack]);
         }
@@ -77,13 +81,15 @@ final class FlowJournal
         $old = (clone $table)->where('journal_row_id', $journalRowId)
             ->whereIn('connection_id', array_unique(array_column($events, 'connection_id')))
             ->get()->keyBy('connection_id');
+        $openings = array_filter($events, fn (array $event): bool => $event['kind'] === 'opened');
+        $archived = $this->history->archivedIds($journalRowId, array_column($openings, 'connection_id'));
         $changes = [];
         foreach ($events as $event) {
             $id = $event['connection_id'];
             $current = $changes[$id] ?? (array) $old->get($id);
             $seen = $event['recorded_at'];
             if ($event['kind'] === 'opened') {
-                abort_if($current !== [], 409, 'Connection is already recorded');
+                abort_if($current !== [] || isset($archived[$id]), 409, 'Connection is already recorded');
                 $this->authorizeOpening($serverId, $event);
                 $changes[$id] = [
                     'journal_row_id' => $journalRowId, 'connection_id' => $id,

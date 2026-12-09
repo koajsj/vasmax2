@@ -69,24 +69,27 @@ func NewInstallMenu(cfg *config.Config, coreMgr *core.Manager, reg *protocol.Reg
 	return &InstallMenu{config: cfg, coreMgr: coreMgr, registry: reg, rollbackMgr: rbMgr, nginxMgr: nginxMgr, userMgr: userMgr, subMgr: subMgr, logger: logger}
 }
 
-func (m *InstallMenu) beginRuntimeTransaction(name string) (func(success bool), bool) {
+func (m *InstallMenu) beginRuntimeTransaction(name string, roster *user.InstallRoster) (func(success bool), bool) {
 	cfgBefore, err := m.config.Clone()
 	if err != nil {
 		PrintError(fmt.Sprintf("创建%s内存配置快照失败: %v", name, err))
 		return nil, false
 	}
-	if m.rollbackMgr == nil {
-		return func(success bool) {
-			if !success && cfgBefore != nil && m.config != nil {
-				*m.config = *cfgBefore
-			}
-		}, true
+	if err := m.coreMgr.ProtectStoredInbounds(); err != nil {
+		PrintError(fmt.Sprintf("收紧核心入站配置权限失败: %v", err))
+		return nil, false
 	}
-	var extraPaths []string
-	if m.config != nil && strings.TrimSpace(m.config.Paths.NginxConf) != "" {
-		extraPaths = append(extraPaths, m.config.Paths.NginxConf)
+	rosterPath := ""
+	if roster != nil {
+		rosterPath = roster.InitialAccountFile()
 	}
-	snap, err := m.rollbackMgr.CreateSnapshot(extraPaths...)
+	extraPaths, err := m.coreMgr.InstallSnapshotPaths()
+	if err != nil {
+		PrintError(fmt.Sprintf("读取核心配置路径失败: %v", err))
+		return nil, false
+	}
+	extraPaths = append(extraPaths, m.config.Paths.NginxConf)
+	snap, err := m.rollbackMgr.CreateSnapshot(rosterPath, extraPaths...)
 	if err != nil {
 		PrintError(fmt.Sprintf("创建%s回滚快照失败: %v", name, err))
 		return nil, false
@@ -113,6 +116,21 @@ func (m *InstallMenu) beginRuntimeTransaction(name string) (func(success bool), 
 			*m.config = *cfgBefore
 		}
 	}, true
+}
+
+func (m *InstallMenu) prepareInstallRoster() (*user.InstallRoster, bool) {
+	uuid := generateUUID()
+	roster, err := m.userMgr.PrepareInstallRoster(uuid, fmt.Sprintf("user_%.8s", uuid))
+	if err != nil {
+		PrintError(fmt.Sprintf("准备本地账号失败: %v", err))
+	}
+	return roster, err == nil
+}
+
+func closeInstallRoster(roster *user.InstallRoster) {
+	if err := roster.Close(); err != nil {
+		PrintError(fmt.Sprintf("重新读取本地账号失败: %v", err))
+	}
 }
 
 func (m *InstallMenu) logWarn(err error, msg string) {
@@ -403,7 +421,13 @@ func (m *InstallMenu) installCombination() {
 		}
 	}
 
-	finishInstall, ok := m.beginRuntimeTransaction("域名组合安装")
+	roster, ok := m.prepareInstallRoster()
+	if !ok {
+		return
+	}
+	defer closeInstallRoster(roster)
+
+	finishInstall, ok := m.beginRuntimeTransaction("域名组合安装", roster)
 	if !ok {
 		return
 	}
@@ -447,19 +471,7 @@ func (m *InstallMenu) installCombination() {
 		ensureDefaultRealityVisionTargets(m.config, selected, portOverrides)
 	}
 
-	// 自动创建默认用户（如果没有用户）
-	users := m.userMgr.GetAllUsers()
-	if len(users) == 0 {
-		PrintInfo("正在创建默认用户...")
-		uuid := generateUUID()
-		email := fmt.Sprintf("user_%s", uuid[:8])
-		if err := m.userMgr.AddLocalUser(uuid, email); err != nil {
-			PrintError(fmt.Sprintf("创建用户失败: %v", err))
-			return
-		}
-		PrintSuccess(fmt.Sprintf("默认用户已创建: %s", uuid))
-		users = m.userMgr.GetAllUsers()
-	}
+	users := roster.Users
 
 	// 安装核心并记录协议
 	ctx := context.Background()
@@ -583,29 +595,9 @@ func (m *InstallMenu) installCombination() {
 			return
 		}
 
-		// 根据核心类型包装和写入
-		var confPath string
-		switch p.CoreType() {
-		case "singbox":
-			// sing-box partial 配置写入 confdir，启动前由 core manager 合并为 config.json
-			wrapper := map[string]interface{}{
-				"inbounds": inboundJSONs,
-			}
-			confPath = filepath.Join(m.config.Paths.SingBoxConf, fmt.Sprintf("10_%s_inbounds.json", p.Name()))
-			if err := security.AtomicWriteJSON(confPath, wrapper, 0644); err != nil {
-				PrintError(fmt.Sprintf("写入 %s 配置失败: %v", p.Name(), err))
-				return
-			}
-		default:
-			// Xray 写入 confdir
-			wrapper := map[string]interface{}{
-				"inbounds": inboundJSONs,
-			}
-			confPath = filepath.Join(m.config.Paths.XrayConf, fmt.Sprintf("05_%s_inbounds.json", p.Name()))
-			if err := security.AtomicWriteJSON(confPath, wrapper, 0644); err != nil {
-				PrintError(fmt.Sprintf("写入 %s 配置失败: %v", p.Name(), err))
-				return
-			}
+		if err := writeRuntimeInboundConfig(m.config, p, p.Name(), inboundJSONs); err != nil {
+			PrintError(fmt.Sprintf("写入 %s 配置失败: %v", p.Name(), err))
+			return
 		}
 		PrintSuccess(fmt.Sprintf("%s 配置已生成", p.Name()))
 	}
@@ -678,6 +670,11 @@ func (m *InstallMenu) installCombination() {
 	}
 	if (hasXrayProto && !status["xray"].Running) || (hasSingBoxProto && !status["singbox"].Running) {
 		PrintError("本次安装所需的代理核心未运行")
+		return
+	}
+
+	if err := roster.SaveInitial(); err != nil {
+		PrintError(fmt.Sprintf("保存初始账号失败: %v", err))
 		return
 	}
 
@@ -783,7 +780,13 @@ func (m *InstallMenu) installReality() {
 	preferRealityVision443ForDirectOnly(promptCfg, selected)
 	portOverrides := promptDirectProtocolPorts(promptCfg, selected, directProtos)
 
-	finishInstall, ok := m.beginRuntimeTransaction("Reality 组合安装")
+	roster, ok := m.prepareInstallRoster()
+	if !ok {
+		return
+	}
+	defer closeInstallRoster(roster)
+
+	finishInstall, ok := m.beginRuntimeTransaction("Reality 组合安装", roster)
 	if !ok {
 		return
 	}
@@ -871,19 +874,7 @@ func (m *InstallMenu) installReality() {
 		}
 	}
 
-	// 6. 自动创建默认用户（如果没有用户）
-	users := m.userMgr.GetAllUsers()
-	if len(users) == 0 {
-		PrintInfo("正在创建默认用户...")
-		uuid := generateUUID()
-		email := fmt.Sprintf("user_%s", uuid[:8])
-		if err := m.userMgr.AddLocalUser(uuid, email); err != nil {
-			PrintError(fmt.Sprintf("创建用户失败: %v", err))
-			return
-		}
-		PrintSuccess(fmt.Sprintf("默认用户已创建: %s", uuid))
-		users = m.userMgr.GetAllUsers()
-	}
+	users := roster.Users
 
 	// 6.5 安装 sing-box core（如果选择了 sing-box 协议）
 	if hasSingBoxProto {
@@ -961,20 +952,7 @@ func (m *InstallMenu) installReality() {
 			return
 		}
 
-		wrapper := map[string]interface{}{
-			"inbounds": inboundJSONs,
-		}
-
-		// 根据核心类型写入对应目录
-		var confPath string
-		switch p.CoreType() {
-		case "singbox":
-			confPath = filepath.Join(m.config.Paths.SingBoxConf, fmt.Sprintf("10_%s_inbounds.json", p.Name()))
-		default:
-			confPath = filepath.Join(m.config.Paths.XrayConf, fmt.Sprintf("05_%s_inbounds.json", p.Name()))
-		}
-
-		if err := security.AtomicWriteJSON(confPath, wrapper, 0644); err != nil {
+		if err := writeRuntimeInboundConfig(m.config, p, p.Name(), inboundJSONs); err != nil {
 			PrintError(fmt.Sprintf("写入 %s 配置失败: %v", p.Name(), err))
 			return
 		}
@@ -1030,6 +1008,10 @@ func (m *InstallMenu) installReality() {
 	status := m.coreMgr.GetStatus()
 	if (hasXrayProto && !status["xray"].Running) || (hasSingBoxProto && !status["singbox"].Running) {
 		PrintError("本次安装所需的代理核心未运行")
+		return
+	}
+	if err := roster.SaveInitial(); err != nil {
+		PrintError(fmt.Sprintf("保存初始账号失败: %v", err))
 		return
 	}
 	criticalComplete = true
@@ -1508,7 +1490,7 @@ func (m *InstallMenu) uninstallProtocol() {
 		return
 	}
 
-	finishUninstall, ok := m.beginRuntimeTransaction("协议卸载")
+	finishUninstall, ok := m.beginRuntimeTransaction("协议卸载", nil)
 	if !ok {
 		return
 	}
@@ -2534,7 +2516,7 @@ func (m *InstallMenu) migrateInboundPorts() {
 		m.logWarn(cfgErr, "创建端口迁移配置快照失败，跳过自动迁移")
 		return
 	}
-	fileBackups := make(map[string]portMigrationBackup)
+	fileBackups := make(map[string][]byte)
 	needRestartXray := false
 	needRestartSingBox := false
 	changed := false
@@ -2593,7 +2575,6 @@ func (m *InstallMenu) migrateInboundPorts() {
 		if err != nil {
 			continue
 		}
-		mode := info.Mode().Perm()
 
 		var document map[string]json.RawMessage
 		var inbounds []json.RawMessage
@@ -2620,8 +2601,8 @@ func (m *InstallMenu) migrateInboundPorts() {
 				continue
 			}
 			if didChange {
-				snapshotMigrationFile(fileBackups, confPath, data, mode)
-				if err := security.AtomicWriteJSON(confPath, newDoc, mode); err != nil {
+				snapshotMigrationFile(fileBackups, confPath, data)
+				if err := security.AtomicWriteJSON(confPath, newDoc, 0600); err != nil {
 					rollbackMigration(fmt.Errorf("迁移 %s 端口失败: %w", protoName, err))
 					return
 				}
@@ -2675,8 +2656,8 @@ func (m *InstallMenu) migrateInboundPorts() {
 			rollbackMigration(err)
 			return
 		}
-		snapshotMigrationFile(fileBackups, confPath, data, mode)
-		if err := security.AtomicWriteJSON(confPath, document, mode); err != nil {
+		snapshotMigrationFile(fileBackups, confPath, data)
+		if err := security.AtomicWriteJSON(confPath, document, 0600); err != nil {
 			rollbackMigration(fmt.Errorf("迁移 %s 端口失败: %w", protoName, err))
 			return
 		}
@@ -2735,21 +2716,16 @@ func (m *InstallMenu) migrateInboundPorts() {
 	}
 }
 
-type portMigrationBackup struct {
-	data []byte
-	mode os.FileMode
-}
-
-func snapshotMigrationFile(backups map[string]portMigrationBackup, path string, data []byte, mode os.FileMode) {
+func snapshotMigrationFile(backups map[string][]byte, path string, data []byte) {
 	if _, ok := backups[path]; !ok {
-		backups[path] = portMigrationBackup{data: data, mode: mode}
+		backups[path] = data
 	}
 }
 
-func restoreMigrationFileBackups(backups map[string]portMigrationBackup) error {
+func restoreMigrationFileBackups(backups map[string][]byte) error {
 	var errs []error
 	for path, backup := range backups {
-		if err := security.AtomicWrite(path, backup.data, backup.mode); err != nil {
+		if err := security.AtomicWrite(path, backup, 0600); err != nil {
 			errs = append(errs, err)
 		}
 	}
