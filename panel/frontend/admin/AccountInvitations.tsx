@@ -6,10 +6,10 @@ import { date } from "./display";
 
 type Invite = {
     id: number; plan_id: number | null; plan_name: string | null; user_id: number | null;
-    expires_at: number; status: "available" | "used" | "revoked" | "expired";
+    expires_at: number; status: "available" | "used" | "revoked" | "expired" | "plan_unavailable";
 };
 type InvitePage = { items: Invite[]; page: number; has_more: boolean };
-const labels = { available: "未使用", used: "已使用", revoked: "已撤销", expired: "已过期" };
+const labels = { available: "未使用", used: "已使用", revoked: "已撤销", expired: "已过期", plan_unavailable: "策略不可用" };
 
 export function AccountInvitations({ request, plans }: {
     request: (path: string, init?: RequestInit) => Promise<any>;
@@ -51,13 +51,9 @@ export function AccountInvitations({ request, plans }: {
         });
     }
 
-    return <details className="panel" onToggle={(event) => {
-        const visible = event.currentTarget.open;
-        setOpen(visible);
-        if (!visible) { setIssued(null); setFeedback(""); }
-    }}>
+    return <details className="panel" onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary>注册邀请码</summary>
-        <p>邀请码仅可用一次，24 小时过期。只在生成时显示，注册后不需要邀请码登录。</p>
+        <p>邀请码仅可用一次，24 小时过期。生成后请私下交付，清除或离开本页后无法再次查看。</p>
         <form className="toolbar wrap" onSubmit={issue}>
             <label>注册后访问策略 <select value={plan} onChange={(event) => setPlan(event.target.value)}>
                 <option value="">仅注册，不开通代理</option>
@@ -77,7 +73,7 @@ export function AccountInvitations({ request, plans }: {
                     () => setFeedback("无法自动复制，请选中后手动复制。"),
                 );
             }}>复制</Button>
-            <Button type="button" variant="outline" onClick={() => { setIssued(null); setFeedback(""); }}>隐藏邀请码</Button>
+            <Button type="button" variant="outline" onClick={() => { setIssued(null); setFeedback(""); }}>清除本页显示</Button>
             <small>到期：{date(issued.expires_at)}</small>
         </div>}
         {feedback && <p role="status">{feedback}</p>}
@@ -91,7 +87,7 @@ export function AccountInvitations({ request, plans }: {
                     <tbody>{invites.data.items.map((invite) => <tr key={invite.id}>
                         <td>{invite.id}</td><td>{invite.plan_name ?? (invite.plan_id ? "策略不可用" : "不分配")}</td>
                         <td>{date(invite.expires_at)}</td><td>{labels[invite.status]}{invite.user_id ? ` · 用户 ${invite.user_id}` : ""}</td>
-                        <td>{invite.status === "available" && <Button variant="outline" disabled={busy}
+                        <td>{(invite.status === "available" || invite.status === "plan_unavailable") && <Button variant="outline" disabled={busy}
                             onClick={() => {
                                 if (!window.confirm(`撤销邀请码 #${invite.id}？`)) return;
                                 void change(async () => {

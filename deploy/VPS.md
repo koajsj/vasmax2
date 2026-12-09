@@ -75,6 +75,8 @@ sudo bash /var/lib/vasmax2/current/install.sh vps update --tag v1.2.3 --allow-pa
 
 升级前从隔离目录准备源码、核心补丁和工件。面板更新先停止 Web、队列和调度写入，节点停止经核对的自有服务，随后对数据做备份。所有面板版本升级要求 `--allow-panel-migrations`。发现新增、修改或移除的 Laravel 迁移时，另需 `--allow-changed-migrations`。先审阅每个变更的升级动作、批量数据修改和兼容方向，再显式开启。检查通过后才切换 `/var/lib/vasmax2/current`。节点健康检查确认 systemd 服务状态，节点是否完成策略下发及代理端到端工作需在面板核对。面板还检查本机账户页面和 Supervisor 子进程。
 
+从未包含邀请码的版本升级到邀请码版本时，审阅新增的 `2026_12_07_000001_create_vasmax_account_invitations.php` 和目标提交中的其他迁移后，可用 `update --commit "$TARGET_COMMIT" --allow-panel-migrations --allow-changed-migrations`。低配 VPS 可选用预导入的同提交面板镜像。
+
 `start`、`stop` 和 `restart` 按部署范围操作。源码卸载先核对服务归属及各现存二进制与活动版本的摘要。校验失败时保留程序并报告路径。卸载后保留配置、账本、卷、已停机的 MySQL／Redis 容器、历史镜像及版本目录。要重新启用，保留审阅过的入口版本并执行 `install`。普通 Laravel 更新复用数据库和 Redis 的既有容器，数据库引擎升级单独安排。运维步骤日志在 `/var/lib/vasmax2/logs/`，备份和错误上下文仅限 root。托管 Nginx 访问日志采用固定字段，含请求 ID、状态码和耗时。确认发行版的 Nginx logrotate 覆盖 `vasmax-panel-access.log` 并按实际运维要求限制读权限、大小和留存。保留站点错误日志的脱敏边界，排查时通过请求 ID 与服务健康对照。
 
 面板和签名节点分开升级时，先升级面板。新版节点要求签名快照包含基础配置和面板统一节点 ID。核对 `node_id` 对应所登记的签名凭据，升级后在后台查看对应节点的应用回执。 [面板升级次序](../panel/docs/vasmax/deployment.md#初始化与升级次序)
@@ -126,7 +128,7 @@ sudo bash /var/lib/vasmax2/current/install.sh vps recover
 
 执行前设置 `BACKUP_ID` 或 `TARGET_COMMIT`。`restore` 仅复制封存清单内的常规文件，复核摘要和归档目录后发布到 `/var/lib/vasmax2/restore-points/`。更新事务未完成时仍可用已审阅的入口暂存恢复件，不导入活动数据库。数据恢复先在隔离环境验证，将同个恢复点的 SQL 导入专用 MySQL、按照 Redis 运行版本和 AOF 策略正确导入 RDB，再验证配对的环境密钥、面板数据和节点 WAL。禁止把旧 WAL 直接合并到新账本。 [面板数据恢复流程](../panel/docs/vasmax/deployment.md#备份与恢复)
 
-当旧版本与最新数据兼容时，`rollback` 切到本机已有且符合当前来源校验的历史工件和面板镜像。早期缺少制品来源文件的节点版本需要先在隔离环境重新核对工件。自动恢复在已开始迁移或新节点可能写入 WAL 后保留事务并停止写入。应先核对数据库迁移状态、签名协议以及 WAL 格式。确认旧程序可以安全读写当前数据后使用 `recover --confirm-recovery-compatibility`。首次初始化已写入数据库时用 `recover --resume-initialization` 和原管理员凭据继续事务。首次安装中断时若版本指针尚未建立，从原安装使用的已审阅 checkout 执行 `recover`。若卸载中断，使用 `status` 查看状态并重试 `uninstall`。 [恢复演练与核对顺序](../docs/VPS_ACCEPTANCE.md#数据恢复演练)
+当旧版本与最新数据兼容时，`rollback` 切到本机已有且符合当前来源校验的历史工件和面板镜像。回滚在补装系统依赖前检查兼容性确认及目标版本。早期缺少制品来源文件的节点版本需要先在隔离环境重新核对工件。已开始迁移或新节点可能写入 WAL 后，失败处理会尝试停止写入并保留事务。核对数据库迁移状态、签名协议以及 WAL 格式，确认旧程序可以安全读写当前数据后使用 `recover --confirm-recovery-compatibility`。首次初始化已写入数据库时用 `recover --resume-initialization` 和原管理员凭据继续事务。续装失败沿用同一停写处理并保留恢复记录。若版本指针尚未建立，从原安装使用的已审阅 checkout 执行 `recover`。若卸载中断，使用 `status` 查看状态并重试 `uninstall`。 [恢复演练与核对顺序](../docs/VPS_ACCEPTANCE.md#数据恢复演练)
 
 ## 常见失败
 

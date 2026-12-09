@@ -205,6 +205,9 @@ parse_options() {
                 ;;
         esac
     done
+    if ((resume_initialization && compatible_recovery)); then
+        die '请选择继续首次初始化或确认旧版本恢复，两者不能同时使用。'
+    fi
 }
 
 set_mode() {
@@ -1056,6 +1059,14 @@ main_vps() {
             if [[ -n "$panel_image_id" ]] && ((!has_panel)); then
                 die '仅节点部署不使用面板镜像。'
             fi
+            if [[ "$operation" == rollback ]]; then
+                ((compatible_recovery)) || die '先核对目标版本与当前数据库、面板协议及 WAL 的兼容性，再确认回滚。'
+                [[ -n "$previous" && "$target" =~ ^[0-9a-f]{40}$ && "$target" != "$old_revision" ]] ||
+                    die '请选择不同的已安装历史提交。'
+                revision="$target"; candidate="$releases/$revision"
+                verify_release "$candidate" "$revision"
+                [[ "$(cat "$candidate/deploy-mode")" == "$mode" ]] || die '历史版本的部署模式不同。'
+            fi
             set_step environment '检查 VPS 环境。'
             inventory
             install_prerequisites git git curl curl openssl openssl
@@ -1064,14 +1075,7 @@ main_vps() {
             if ((has_node && has_panel)); then min_disk=12582912; fi
             check_free_space "$deploy_state" "$min_disk"
             if ((has_node)); then node_preflight; fi
-            if [[ "$operation" == rollback ]]; then
-                ((compatible_recovery)) || die '先核对目标版本与当前数据库、面板协议及 WAL 的兼容性，再确认回滚。'
-                [[ -n "$previous" && "$target" =~ ^[0-9a-f]{40}$ && "$target" != "$old_revision" ]] ||
-                    die '请选择不同的已安装历史提交。'
-                revision="$target"; candidate="$releases/$revision"
-                verify_release "$candidate" "$revision"
-                [[ "$(cat "$candidate/deploy-mode")" == "$mode" ]] || die '历史版本的部署模式不同。'
-            else
+            if [[ "$operation" != rollback ]]; then
                 set_step source '获取并核对目标源码。'
                 prepare_source
                 if [[ "$revision" == "$old_revision" && ! -e "$deploy_state/uninstalled" ]]; then
@@ -1207,8 +1211,11 @@ main_vps() {
                 if ((has_node)); then
                     node_preflight
                     node_artifacts_verify "$candidate/node-artifacts"
-                    if ((node_switched)); then node_stop; fi
                 fi
+                # A failed resume must stop writers using the same checkpoints as
+                # an interrupted first install.
+                transaction=1
+                if ((node_switched)); then node_stop; fi
                 panel_service stop-writers
                 panel_activate
                 vpn_ufw_apply
@@ -1223,6 +1230,7 @@ main_vps() {
                 local show_setup=0
                 if [[ -e "$pending/node-bootstrap" ]]; then show_setup=1; fi
                 stop_transaction
+                transaction=0
                 panel_ops_report || message '面板运维摘要暂未写入。'
                 panel_show_first_steps "$show_setup"
             else

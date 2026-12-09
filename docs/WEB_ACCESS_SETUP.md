@@ -64,7 +64,7 @@ VPS 安装器写入 `/etc/vasmax2/panel/panel.env`。自行维护的安装可以
 | `CORS_ALLOWED_ORIGINS` | 同源部署保持空值 |
 | `APP_HSTS` | 托管模式开启；自管模式在正式 HTTPS 稳定后开启 |
 
-Blade 用户中心使用 Laravel 加密会话和表单 CSRF。浏览器的会话 Cookie 保持 HttpOnly、Secure 和 SameSite=Lax。React 管理端继续通过 `Authorization` 发送 Sanctum Bearer 凭证。不同主机名分别建立浏览器会话。管理接口保持后端管理员角色、权限、登录限速及既有验证码和密保卡流程。用户需要管理员分配的账号，登录后可改密码、管理设备及复制或扫码导入订阅。
+Blade 用户中心使用 Laravel 加密会话和表单 CSRF。浏览器的会话 Cookie 保持 HttpOnly、Secure 和 SameSite=Lax。React 管理端继续通过 `Authorization` 发送 Sanctum Bearer 凭证。不同主机名分别建立浏览器会话。管理接口保持后端管理员角色、权限、登录限速及既有验证码和密保卡流程。用户可使用管理员创建的账号，或在 HTTPS 的 `/register` 页面凭管理员签发的一次性邀请码建号。登录后可改密码、管理设备及复制或扫码导入订阅。
 
 缺少 `APP_ENV` 时，应用与会话均采用生产默认值。即使没有设置 `APP_DOMAIN`，生产模式也拒绝明文 HTTP；不要用开发模式绕过。托管安装仍显式写入生产环境与 Secure Cookie。订阅操作按需通过同源请求取得凭证，并在触发按钮附近显示结果。
 

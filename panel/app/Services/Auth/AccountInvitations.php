@@ -39,18 +39,22 @@ final class AccountInvitations
             ->orderByDesc('invitations.id')
             ->simplePaginate(20, [
                 'invitations.id', 'invitations.plan_id', 'plan.name as plan_name',
+                'plan.archived_at as plan_archived_at',
                 'invitations.user_id', 'invitations.created_at', 'invitations.expires_at',
                 'invitations.consumed_at', 'invitations.revoked_at',
             ], 'page', $page);
         return [
-            'items' => $items->getCollection()->map(static fn (object $item): array => (array) $item + [
-                'status' => match (true) {
+            'items' => $items->getCollection()->map(static function (object $item) use ($now): array {
+                $status = match (true) {
                     $item->consumed_at !== null => 'used',
                     $item->revoked_at !== null => 'revoked',
                     (int) $item->expires_at <= $now => 'expired',
+                    $item->plan_id !== null && ($item->plan_name === null || $item->plan_archived_at !== null) => 'plan_unavailable',
                     default => 'available',
-                },
-            ])->all(),
+                };
+                unset($item->plan_archived_at);
+                return (array) $item + ['status' => $status];
+            })->all(),
             'page' => $page,
             'has_more' => $items->hasMorePages(),
         ];
