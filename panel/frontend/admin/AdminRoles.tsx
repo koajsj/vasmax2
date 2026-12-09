@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "./ResponsiveTable";
 import React, { useEffect, useState } from "react";
 import { Button } from "./components/ui/button";
 
@@ -96,7 +97,7 @@ export function AdminRoles({ request }: { request: AdminRequest }) {
                 <Button type="submit" variant="outline">搜索</Button>
             </form>
             {loading ? <p role="status">加载管理员…</p> : !rows.length ? <p className="empty">暂无匹配管理员</p> :
-                <div className="table-wrap"><table>
+                <ResponsiveTable label="管理员列表"><table>
                     <thead><tr><th>ID</th><th>账号</th><th>权限</th><th>最近登录</th><th>操作</th></tr></thead>
                     <tbody>{rows.map((row) => <tr key={row.id}>
                         <td>{row.id}</td><td>{row.username || row.email || "—"}</td>
@@ -106,7 +107,7 @@ export function AdminRoles({ request }: { request: AdminRequest }) {
                             setId(String(row.id)); setRole(row.administrator_role!);
                         }}>选择</button>}</td>
                     </tr>)}</tbody>
-                </table></div>}
+                </table></ResponsiveTable>}
             <div className="toolbar">
                 <Button variant="outline" disabled={loading || page === 1} onClick={() => setPage(page - 1)}>上一页</Button>
                 <span>第 {page} 页</span>

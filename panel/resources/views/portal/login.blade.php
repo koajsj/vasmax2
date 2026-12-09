@@ -22,7 +22,7 @@
             <header>
                 <p class="portal-kicker">用户入口</p>
                 <h1 id="login-title" class="portal-title">登录用户中心</h1>
-                <p class="portal-muted mt-2 text-sm">使用管理员分配的账号登录。</p>
+                <p class="portal-muted mt-2 text-sm">使用已有账号登录。</p>
             </header>
             <x-portal.feedback />
             <div x-data="mailExchange" x-show="ready" x-cloak class="portal-feedback">
@@ -64,6 +64,7 @@
                     <a class="w-fit text-sm underline underline-offset-4" href="{{ route('portal.account', [], false) }}">刷新验证码</a>
                 @endif
             </form>
+            <a class="w-fit text-sm underline underline-offset-4" href="{{ route('portal.register', [], false) }}">有邀请码？注册账号</a>
         </section>
     </div>
 @endsection

@@ -36,7 +36,7 @@ final class PortalSession
         $passwordOnly = $user && WebCredentials::requiresPasswordChange($user, $token);
         $request->attributes->set('web.password_only', (bool) $passwordOnly);
         $nonce = Vite::useCspNonce();
-        if (!$user && !$request->routeIs('portal.home', 'portal.account', 'portal.login', 'portal.exchange')) {
+        if (!$user && !$request->routeIs('portal.home', 'portal.account', 'portal.login', 'portal.exchange', 'portal.register', 'portal.register.store')) {
             $response = $request->expectsJson()
                 ? response()->json(['message' => '请重新登录。'], 401)
                 : redirect()->route('portal.account')->withErrors(['portal' => '登录已过期，请重新登录。']);

@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "./ResponsiveTable";
 import { useState } from "react";
 import { Button } from "./components/ui/button";
 import { TrafficSignal } from "./TrafficSignal";
@@ -139,14 +140,14 @@ export function DashboardPages({ section, request, canOpenNodes, onOpenNodes, ca
             <section className="panel">
                 <h2>托管核心流量（UTC）</h2>
                 <p>上行和下行合计使用核心适配器口径。Xray 端点写入由本地接口确认，管道计量按内部交接统计。未确认写入单独列出。</p>
-                {traffic.managed_traffic.rows.length ? <div className="table-wrap">
+                {traffic.managed_traffic.rows.length ? <div><ResponsiveTable label="托管核心流量">
                     <table>
                         <thead><tr><th scope="col">日期</th><th scope="col">上行</th><th scope="col">下行</th><th scope="col">Xray 端点写入（上 / 下行）</th><th scope="col">其中 Xray 管道计量</th><th scope="col">未确认上界</th></tr></thead>
                         <tbody>{traffic.managed_traffic.rows.map((row: RecordValue) => <tr key={row.day}>
                             <td>{row.day}</td><td>{bytes(row.upload_bytes)}</td>
                             <td>{bytes(row.download_bytes)}</td><td>{Number(row.xray_endpoint_upload_bytes) > 0 ? bytes(row.xray_endpoint_upload_bytes) : "—"} / {Number(row.xray_endpoint_download_bytes) > 0 ? bytes(row.xray_endpoint_download_bytes) : "—"}</td><td>{bytes(row.xray_pipe_bytes)}</td><td>{bytes(row.uncertain_bytes)}</td>
                         </tr>)}</tbody>
-                    </table>
+                    </table></ResponsiveTable>
                 </div> : <p className="empty">这个区间暂无托管核心计量。</p>}
             </section>
         )}
@@ -173,7 +174,7 @@ export function DashboardPages({ section, request, canOpenNodes, onOpenNodes, ca
                         </strong>
                     </div>
                     <TrafficSignal samples={Array.isArray(traffic.traffic?.trend) ? traffic.traffic.trend : []} formatBytes={bytes} />
-                    <div className="table-wrap">
+                    <div><ResponsiveTable label="节点流量">
                         <table>
                             <thead>
                                 <tr>
@@ -210,7 +211,7 @@ export function DashboardPages({ section, request, canOpenNodes, onOpenNodes, ca
                                     ),
                                 )}
                             </tbody>
-                        </table>
+                        </table></ResponsiveTable>
                     </div>
                 </section>
         )}
@@ -220,7 +221,7 @@ export function DashboardPages({ section, request, canOpenNodes, onOpenNodes, ca
                 <p>
                     旧节点日统计与签名采样的合计。缺失样本显示为未知，托管核心流量见上方。
                 </p>
-                <div className="table-wrap">
+                <div><ResponsiveTable label="用户流量">
                     <table>
                         <thead>
                             <tr>
@@ -251,7 +252,7 @@ export function DashboardPages({ section, request, canOpenNodes, onOpenNodes, ca
                                 ),
                             )}
                         </tbody>
-                    </table>
+                    </table></ResponsiveTable>
                 </div>
             </section>
         )}

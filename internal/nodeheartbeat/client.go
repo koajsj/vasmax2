@@ -108,7 +108,7 @@ func readKey(path string) ([32]byte, error) {
 	if !ok || int(stat.Uid) != os.Geteuid() || (info.Mode().Perm() != 0o400 && info.Mode().Perm() != 0o600) {
 		return key, errors.New("node_heartbeat.secret_file must be owned by VasmaX with permissions 0400 or 0600")
 	}
-	buf, err := io.ReadAll(io.LimitReader(file, hex.EncodedLen(len(key))+2))
+	buf, err := io.ReadAll(io.LimitReader(file, int64(hex.EncodedLen(len(key))+2)))
 	defer clear(buf)
 	encoded := bytes.TrimSuffix(buf, []byte{'\n'})
 	if err != nil || !keyPattern.Match(encoded) {

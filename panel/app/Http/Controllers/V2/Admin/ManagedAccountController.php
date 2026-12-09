@@ -4,6 +4,7 @@ namespace App\Http\Controllers\V2\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Models\VasmaXDevice;
 use App\Services\Auth\WebCredentials;
 use App\Services\SubscriptionCatalog;
 use App\Services\UserService;
@@ -12,6 +13,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class ManagedAccountController extends Controller
@@ -118,20 +120,35 @@ class ManagedAccountController extends Controller
             'reason' => ['required_unless:state,active', 'nullable', 'string', 'max:512'],
         ]);
 
-        DB::transaction(function () use ($request, $data, $credentials): void {
+        $revoked = DB::transaction(function () use ($request, $data, $credentials): bool {
             $target = User::lockForUpdate()->findOrFail($data['id']);
             abort_if($target->is_admin || $target->is_staff, 403);
             abort_if($target->closed_at !== null && $data['state'] !== 'closed', 409);
             $target->banned = $data['state'] === 'banned';
             $target->suspended_at = $data['state'] === 'suspended' ? ($target->suspended_at ?? time()) : null;
             $target->closed_at = $data['state'] === 'closed' ? ($target->closed_at ?? time()) : null;
+            $revokeProxy = $data['state'] === 'banned' || ($data['state'] === 'closed' && $target->isDirty());
+            if ($revokeProxy) {
+                $now = time();
+                $target->token = bin2hex(random_bytes(16));
+                $target->uuid = (string) Str::uuid();
+                $target->subscription_updated_at = $now;
+                VasmaXDevice::query()->where('user_id', $target->id)
+                    ->whereNull('deleted_at')->whereNull('revoked_at')->update([
+                        'credential_uuid' => null,
+                        'credential_version' => DB::raw('credential_version + 1'),
+                        'revoked_at' => $now,
+                    ]);
+            }
             if ($target->isDirty()) {
                 $credentials->revoke($target);
-                WebCredentials::record($target, $request->user()->id, 'account_' . $data['state'], $request->ip(), $data['reason'] ?? null);
+                $action = $data['state'] === 'banned' ? 'account_banned_and_revoked' : 'account_' . $data['state'];
+                WebCredentials::record($target, $request->user()->id, $action, $request->ip(), $data['reason'] ?? null);
             }
-        });
+            return $revokeProxy;
+        }, 3);
 
-        // Polling nodes pick up eligibility on their next successful apply.
-        return $this->success(['state' => $data['state'], 'node_sync_confirmed' => false]);
+        // The node's next signed policy apply can withdraw old access; never claim immediate disconnection.
+        return $this->success(['state' => $data['state'], 'credentials_revoked' => $revoked, 'node_sync_confirmed' => false]);
     }
 }

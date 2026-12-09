@@ -91,14 +91,14 @@ final class FlowStatistics
         $period = $filters['period'] ?? 'daily';
         $page = (int) ($filters['page'] ?? 1);
         $perPage = (int) ($filters['per_page'] ?? 50);
-        $today = gmdate('Y-m-d', $now);
+        $through = $filters['period_to'] ?? gmdate('Y-m-d', $now);
         $retainedFrom = $this->domainRetainedFrom($now);
         $from = match ($period) {
-            'daily' => $today,
-            'monthly' => max(gmdate('Y-m-01', $now), $retainedFrom),
+            'daily' => $through,
+            'monthly' => max(substr($through, 0, 7) . '-01', $retainedFrom),
             default => $retainedFrom,
         };
-        $base = DB::table('v2_vasmax_flow_domain_days')->whereBetween('day', [$from, $today])
+        $base = DB::table('v2_vasmax_flow_domain_days')->whereBetween('day', [max($from, $retainedFrom), $through])
             ->whereRaw('upload_bytes + download_bytes + uncertain_upload_bytes + uncertain_download_bytes > 0');
         foreach (['server_id', 'core', 'user_id', 'device_id'] as $column) {
             if (isset($filters[$column])) {
@@ -106,19 +106,21 @@ final class FlowStatistics
             }
         }
 
-        $knownQuery = (clone $base)->where('domain', '<>', '');
-        $known = $this->sumCounters(clone $knownQuery)->selectRaw('COUNT(*) AS bucket_count')->first();
-        $unknown = $this->sumCounters((clone $base)->where('domain', ''))->selectRaw('COUNT(*) AS bucket_count')->first();
+        $totals = $this->sumCounters(clone $base)
+            ->selectRaw("CASE WHEN domain = '' THEN 0 ELSE 1 END AS attributed")
+            ->groupBy('attributed')->get()->keyBy('attributed');
+        $knownQuery = $base->where('domain', '<>', '');
         $rows = $this->sumCounters($knownQuery->select('domain'))
             ->groupBy('domain')->orderByRaw('SUM(upload_bytes) + SUM(download_bytes) DESC')->orderBy('domain')
             ->offset(($page - 1) * $perPage)->limit($perPage + 1)->get();
 
         return [
-            'timezone' => 'UTC', 'period' => $period, 'period_from' => $from, 'retained_from' => $retainedFrom,
-            'measurement_status' => ($known->bucket_count || $unknown->bucket_count) ? 'observed' : 'unavailable',
+            'timezone' => 'UTC', 'period' => $period, 'period_from' => $from, 'period_to' => $through,
+            'retained_from' => $retainedFrom,
+            'measurement_status' => $totals->isNotEmpty() ? 'observed' : 'unavailable',
             'measurement_basis' => 'core_adapter',
-            'known' => $this->bucket($known->bucket_count ? $known : null),
-            'unknown' => $this->bucket($unknown->bucket_count ? $unknown : null),
+            'known' => $this->bucket($totals->get(1)),
+            'unknown' => $this->bucket($totals->get(0)),
             'rows' => $rows->take($perPage)->map(fn ($row): array => ['domain' => $row->domain] + $this->bucket($row))->all(),
             'has_more' => $rows->count() > $perPage,
         ];

@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "./ResponsiveTable";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "./components/ui/button";
 
@@ -241,7 +242,7 @@ export function PlansPage({ request }: PageProps) {
             <Feedback error={operation.error} message={operation.message} />
             {(groups.error || options.error) && <Feedback error={`无法加载权限组或协议选项。${groups.error ?? options.error}`} />}
             <Result {...planList} retry={planList.refresh} empty={!filtered.length ? "没有匹配的访问策略" : undefined}>
-                <div className="table-wrap"><table>
+                <ResponsiveTable label="访问策略列表"><table>
                     <thead><tr><th scope="col">访问策略</th><th scope="col">节点组</th>
                         <th scope="col">流量 / 速率 / 设备</th><th scope="col">用户</th><th scope="col">操作</th></tr></thead>
                     <tbody>{filtered.slice((current - 1) * pageSize, current * pageSize).map((plan) => {
@@ -260,7 +261,7 @@ export function PlansPage({ request }: PageProps) {
                             </div></td>
                         </tr>;
                     })}</tbody>
-                </table></div>
+                </table></ResponsiveTable>
                 <Pagination page={current} pages={pages} total={filtered.length} onPage={setPage} />
             </Result>
         </section>

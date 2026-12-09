@@ -35,14 +35,20 @@ func (w *WARPManager) Install() error {
 		return fmt.Errorf("failed to detect OS: %w", err)
 	}
 
+	// Only the machine's existing, administrator-trusted package sources may install software.
 	switch osType {
 	case "debian", "ubuntu":
-		return w.installDebian()
+		if err := runSystemCmd("apt-get", "install", "-y", "cloudflare-warp"); err != nil {
+			return fmt.Errorf("请先按供应商文档从可信的软件源安装 cloudflare-warp: %w", err)
+		}
 	case "centos", "rhel", "fedora":
-		return w.installRHEL()
+		if err := runSystemCmd("yum", "install", "-y", "cloudflare-warp"); err != nil {
+			return fmt.Errorf("请先按供应商文档从可信的软件源安装 cloudflare-warp: %w", err)
+		}
 	default:
 		return fmt.Errorf("unsupported OS for WARP: %s", osType)
 	}
+	return nil
 }
 
 // Setup registers and configures WARP in proxy mode.
@@ -128,44 +134,6 @@ func (w *WARPManager) Uninstall() error {
 func (w *WARPManager) IsInstalled() bool {
 	_, err := exec.LookPath("warp-cli")
 	return err == nil
-}
-
-// installDebian installs WARP on Debian/Ubuntu.
-func (w *WARPManager) installDebian() error {
-	cmds := [][]string{
-		{"apt-get", "update"},
-		{"apt-get", "install", "-y", "curl", "gnupg"},
-	}
-	for _, c := range cmds {
-		if err := runSystemCmd(c[0], c[1:]...); err != nil {
-			return err
-		}
-	}
-
-	// Add Cloudflare GPG key and repo.
-	if err := runSystemCmd("bash", "-c",
-		"curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg"); err != nil {
-		return fmt.Errorf("failed to add WARP GPG key: %w", err)
-	}
-
-	if err := runSystemCmd("bash", "-c",
-		`echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" > /etc/apt/sources.list.d/cloudflare-client.list`); err != nil {
-		return fmt.Errorf("failed to add WARP repo: %w", err)
-	}
-
-	if err := runSystemCmd("apt-get", "update"); err != nil {
-		return err
-	}
-	return runSystemCmd("apt-get", "install", "-y", "cloudflare-warp")
-}
-
-// installRHEL installs WARP on CentOS/RHEL/Fedora.
-func (w *WARPManager) installRHEL() error {
-	if err := runSystemCmd("bash", "-c",
-		"curl -fsSl https://pkg.cloudflareclient.com/cloudflare-warp-ascii.repo > /etc/yum.repos.d/cloudflare-warp.repo"); err != nil {
-		return fmt.Errorf("failed to add WARP repo: %w", err)
-	}
-	return runSystemCmd("yum", "install", "-y", "cloudflare-warp")
 }
 
 // runWarpCmd runs a warp-cli command.

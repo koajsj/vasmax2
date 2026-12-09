@@ -1,7 +1,10 @@
+import { captchaWidgetSize } from "../shared/captcha-size";
+import { ResponsiveTable } from "./ResponsiveTable";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Button } from "./components/ui/button";
 import { AdminRoles } from "./AdminRoles";
+import { AccountInvitations } from "./AccountInvitations";
 import { NodeDetails } from "./NodeDetails";
 import { PlansPage } from "./PlansPage";
 import { PluginsPage, SystemConfigPage } from "./SettingsPages";
@@ -42,6 +45,25 @@ function userFormPayload(form: RecordValue): RecordValue {
     return data;
 }
 
+const quotaFields = new Set(["transfer_enable", "daily_quota_bytes", "monthly_quota_bytes"]);
+const bytesPerGB = 1_000_000_000n;
+const maxUserQuota = 9_007_199_254_740_991n;
+
+function quotaGB(value: unknown): string {
+    if (value === "" || value == null || !/^\d+$/.test(String(value))) return "";
+    const bytes = BigInt(String(value));
+    const fraction = String(bytes % bytesPerGB).padStart(9, "0").replace(/0+$/, "");
+    return `${bytes / bytesPerGB}${fraction ? `.${fraction}` : ""}`;
+}
+
+function quotaBytes(value: string): string | null {
+    if (!value) return "";
+    if (!/^\d{1,7}(?:\.\d{1,9})?$/.test(value)) return null;
+    const [whole, fraction = ""] = value.split(".");
+    const bytes = BigInt(whole) * bytesPerGB + BigInt(fraction.padEnd(9, "0"));
+    return bytes <= maxUserQuota ? bytes.toString() : null;
+}
+
 type Section =
     | "setup"
     | "maintenance"
@@ -57,7 +79,6 @@ type Section =
     | "nodes"
     | "devices"
     | "security"
-    | "subscriptions"
     | "audit"
     | "operations"
     | "settings";
@@ -87,7 +108,6 @@ const labels: Record<Section, string> = {
     users: "用户管理",
     devices: "设备管理",
     plans: "访问策略",
-    subscriptions: "订阅管理",
     nodes: "节点管理",
     online: "在线监控",
     audit: "网站访问审计",
@@ -100,11 +120,15 @@ const labels: Record<Section, string> = {
     operations: "操作日志",
     settings: "保留期设置",
 };
-const navigationGroups: { label: string; sections: Section[] }[] = [
-    { label: "工作台", sections: ["overview", "setup"] },
-    { label: "用户与接入", sections: ["users", "devices", "subscriptions", "plans"] },
-    { label: "节点与观测", sections: ["nodes", "online", "traffic", "audit"] },
-    { label: "系统治理", sections: ["maintenance", "notices", "plugins", "administrators", "security", "config", "operations", "settings"] },
+const navigationGroups: { label: string; sections: Section[]; advanced?: Section[] }[] = [
+    { label: "概览", sections: ["overview", "setup"] },
+    { label: "用户", sections: ["users", "plans", "devices"] },
+    { label: "节点", sections: ["nodes", "online"] },
+    { label: "用量", sections: ["traffic", "audit"] },
+    {
+        label: "系统", sections: ["maintenance", "security", "administrators", "config"],
+        advanced: ["operations", "settings", "notices", "plugins"],
+    },
 ];
 
 const sectionDescriptions: Record<Section, string> = {
@@ -114,7 +138,6 @@ const sectionDescriptions: Record<Section, string> = {
     users: "管理账户状态、访问范围和流量额度。",
     devices: "追踪已登记设备、凭证和节点同步状态。",
     plans: "管理账号所继承的节点、协议和用量规则。",
-    subscriptions: "按账号核对可用节点与订阅格式。",
     nodes: "查看节点状态、策略和应用回执。",
     online: "查看已观测到的连接及节点覆盖。",
     audit: "按节点与时间查找访问记录。",
@@ -240,6 +263,30 @@ async function request(path: string, init?: RequestInit, auth = true): Promise<a
     return payload.data;
 }
 const adminRequest = (path: string, init?: RequestInit) => request(`${prefix}/${path}`, init);
+
+async function downloadCsv(path: string, fallbackName: string) {
+    const token = sessionStorage.getItem(sessionKey);
+    const response = await fetchResponse(path);
+    if (!response.headers.get("Content-Type")?.toLowerCase().startsWith("text/csv")) {
+        throw new Error("服务端没有返回 CSV 文件。");
+    }
+    const filename = /filename="?([a-zA-Z0-9_.-]+)"?/i.exec(response.headers.get("Content-Disposition") ?? "")?.[1];
+    const csv = await response.blob();
+    if (sessionStorage.getItem(sessionKey) !== token) return;
+    const objectUrl = URL.createObjectURL(csv);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = filename || fallbackName;
+    document.body.append(link);
+    try {
+        link.click();
+    } finally {
+        link.remove();
+        // Some mobile browsers resolve the blob after the click handler has returned.
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+    }
+}
+
 
 type AdminSession = { role: string; sections: Section[] | null; initial_setup_pending: boolean };
 
@@ -388,7 +435,7 @@ function AdminSecurityCard() {
                 </p>
             )}
             {card && (
-                <div className="table-wrap">
+                <div><ResponsiveTable label="密保卡">
                     <table aria-label="密保卡">
                         <thead>
                             <tr>
@@ -412,7 +459,7 @@ function AdminSecurityCard() {
                                 </tr>
                             ))}
                         </tbody>
-                    </table>
+                    </table></ResponsiveTable>
                 </div>
             )}
         </section>
@@ -584,6 +631,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
                     captchaHost.current.replaceChildren();
                     providerRef.current.render(captchaHost.current, {
                         sitekey: key,
+                        size: captchaWidgetSize(captchaHost.current),
                         callback: (value: string) => { if (active) setExternalToken(value); },
                         "expired-callback": () => { if (active) setExternalToken(""); },
                         "error-callback": () => {
@@ -1040,7 +1088,7 @@ function OnlineConnections({
                     {number(metrics.online_devices ?? metrics.observed_devices)}
                 </p>
             )}
-            <div className="table-scroll">
+            <div><ResponsiveTable label="节点在线快照">
                 <table>
                     <thead>
                         <tr>
@@ -1084,7 +1132,7 @@ function OnlineConnections({
                             </tr>
                         ))}
                     </tbody>
-                </table>
+                </table></ResponsiveTable>
             </div>
             {nodes.some((node) => node.status === "ready") && (
                 <form
@@ -1167,7 +1215,7 @@ function OnlineConnections({
                                 · 显示 {view.items.length} / {view.count} 条
                                 {view.truncated ? "，结果已截断" : ""}
                             </p>
-                            {view.items.length === 0 ? <p className="empty">当前快照没有匹配的连接。</p> : <div className="table-scroll">
+                            {view.items.length === 0 ? <p className="empty">当前快照没有匹配的连接。</p> : <div><ResponsiveTable label="连接快照结果">
                                 <table>
                                     <thead>
                                         <tr>
@@ -1259,7 +1307,7 @@ function OnlineConnections({
                                             );
                                         })}
                                     </tbody>
-                                </table>
+                                </table></ResponsiveTable>
                             </div>}
                         </div>
                     ),
@@ -1300,8 +1348,10 @@ function App() {
     const [logged, setLogged] = useState(!!sessionStorage.getItem(sessionKey));
     const [signingOut, setSigningOut] = useState(false);
     const [navOpen, setNavOpen] = useState(false);
+    const navTrigger = useRef<HTMLButtonElement>(null);
     const [requestedSection, setSection] = useState<Section>(() => {
         const section = new URLSearchParams(window.location.search).get("section");
+        if (section === "subscriptions") return "users"; // Preserve old bookmarks to the merged user page.
         return section && Object.hasOwn(labels, section) ? section as Section : "overview";
     });
     const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
@@ -1416,7 +1466,7 @@ function App() {
             .catch((err: Error) => { if (!controller.signal.aborted) setAdminSessionError(err.message); });
         return () => controller.abort();
     }, [logged, sessionRetry]);
-    const accountSection = section === "users" || section === "subscriptions";
+    const accountSection = section === "users";
     const userQuery = new URLSearchParams({
         q: query, state: stateFilter, page: String(page), per_page: "20", sort, direction,
     });
@@ -1491,16 +1541,19 @@ function App() {
         setError("");
         loadDetail(id, true);
     };
+    const domainDraft = new URLSearchParams({ period: flowDomainPeriod });
+    if (auditUser) domainDraft.set("user_id", auditUser);
+    if (auditServer) domainDraft.set("server_id", auditServer);
+    if (flowDomainDevice) domainDraft.set("device_id", flowDomainDevice);
+    if (flowDomainCore) domainDraft.set("core", flowDomainCore);
+    const domainFilterFields = ["period", "user_id", "server_id", "device_id", "core"];
+    const domainMatches = flowDomainQuery !== null
+        && domainFilterFields.every((key) => domainDraft.get(key) === flowDomainQuery.get(key));
+
     async function fetchDomainPage(nextPage: number, fresh = false) {
-        const params = fresh ? new URLSearchParams({ period: flowDomainPeriod, per_page: "50" })
-            : flowDomainQuery && new URLSearchParams(flowDomainQuery);
+        const params = fresh ? new URLSearchParams(domainDraft) : flowDomainQuery && new URLSearchParams(flowDomainQuery);
         if (!params) return;
-        if (fresh) {
-            if (auditUser) params.set("user_id", auditUser);
-            if (auditServer) params.set("server_id", auditServer);
-            if (flowDomainDevice) params.set("device_id", flowDomainDevice);
-            if (flowDomainCore) params.set("core", flowDomainCore);
-        }
+        params.set("per_page", "50");
         params.set("page", String(nextPage));
         flowDomainRequest.current?.abort();
         const controller = new AbortController();
@@ -1511,6 +1564,7 @@ function App() {
         try {
             const data = await adminRequest(`vasmax/flows/domains?${params}`, { signal });
             if (signal.aborted) return;
+            params.set("period_to", data.period_to);
             setFlowDomainQuery(params);
             setFlowDomainPage(nextPage);
             setFlowDomainData(data);
@@ -1692,32 +1746,41 @@ function App() {
         });
     };
     const currentNodePage = Math.min(nodePage, Math.max(1, Math.ceil(visibleNodes.length / 20)));
+    const group = navigationGroups.find(({ sections, advanced }) => sections.includes(section) || advanced?.includes(section));
+    const groupPages = group?.sections.filter((item) => allowedSections.includes(item)) ?? [];
+    const advancedPages = group?.advanced?.filter((item) => allowedSections.includes(item)) ?? [];
+    const pageButton = (item: Section) => <button key={item} type="button"
+        aria-current={section === item ? "page" : undefined}
+        onClick={() => changeSection(item)}>{labels[item]}</button>;
     return (
         <div className="shell">
             <a href="#vasmax-admin-content" className="skip-link">跳到主要内容</a>
-            <aside className="sidebar" data-nav-open={navOpen}>
+            <aside className="sidebar" data-nav-open={navOpen} onKeyDown={(event) => {
+                if (event.key === "Escape" && navOpen) {
+                    event.preventDefault();
+                    setNavOpen(false);
+                    navTrigger.current?.focus();
+                }
+            }}>
                 <div className="sidebar-heading">
                     <div className="brand">
                         <span className="brandmark" aria-hidden="true">V</span>
                         <span><strong>VasmaX</strong><small>管理中心</small></span>
                     </div>
-                    <button type="button" className="nav-toggle" aria-expanded={navOpen}
+                    <button ref={navTrigger} type="button" className="nav-toggle" aria-expanded={navOpen}
                         aria-controls="vasmax-admin-nav" onClick={() => setNavOpen((open) => !open)}>
                         {navOpen ? "收起" : "菜单"}
                     </button>
                 </div>
                 <nav id="vasmax-admin-nav" aria-label="管理导航">
-                    {navigationGroups.map(({ label, sections }) => {
-                        const visible = sections.filter((item) => allowedSections.includes(item));
-                        return visible.length ? <div className="nav-group" key={label}>
-                            <p className="nav-group-label">{label}</p>
-                            {visible.map((item) => <button key={item} type="button"
-                                className={section === item ? "active" : ""}
-                                aria-current={section === item ? "page" : undefined}
-                                onClick={() => changeSection(item)}>
-                                <span className="nav-indicator" aria-hidden="true" />{labels[item]}
-                            </button>)}
-                        </div> : null;
+                    {navigationGroups.map(({ label, sections, advanced }) => {
+                        const visible = [...sections, ...(advanced ?? [])].filter((item) => allowedSections.includes(item));
+                        const selected = visible.includes(section);
+                        if (!visible.length) return null;
+                        return <button key={label} type="button" className={selected ? "active" : ""}
+                            aria-current={selected ? "true" : undefined} onClick={() => changeSection(visible[0])}>
+                            <span className="nav-indicator" aria-hidden="true" />{label}
+                        </button>;
                     })}
                     <div className="sidebar-foot">
                         <button type="button" onClick={() => void clearLogin()}>退出登录</button>
@@ -1727,11 +1790,18 @@ function App() {
             <main id="vasmax-admin-content" tabIndex={-1}>
                 <header className="workspace-header">
                     <div>
-                        <p className="workspace-code">{navigationGroups.find(({ sections }) => sections.includes(section))?.label ?? "管理中心"}</p>
+                        <p className="workspace-code">{group?.label ?? "管理中心"}</p>
                         <h1>{labels[section]}</h1>
                         <p className="workspace-description">{sectionDescriptions[section]}</p>
                     </div>
                 </header>
+                {groupPages.length > 1 && <nav className="workspace-tabs" aria-label={(group?.label ?? "管理") + "子导航"}>
+                    {groupPages.map(pageButton)}
+                </nav>}
+                {!!advancedPages.length && <details className="workspace-advanced" open={advancedPages.includes(section) || undefined}>
+                    <summary>高级工具</summary>
+                    <nav className="workspace-tabs" aria-label="高级工具">{advancedPages.map(pageButton)}</nav>
+                </details>}
                 {section === "setup" && <InitialSetup request={adminRequest} onNodes={() => changeSection("nodes")}
                     onCreateUser={(planId) => { changeSection("users"); startUserForm(planId); }} />}
                 {section === "maintenance" && <VpsMaintenance request={adminRequest} />}
@@ -1762,6 +1832,8 @@ function App() {
                     request={adminRequest} canOpenNodes={allowedSections.includes("nodes")}
                     onOpenNodes={() => changeSection("nodes")} canOpenTraffic={allowedSections.includes("traffic")}
                     onOpenTraffic={() => changeSection("traffic")} />
+                {fullAccess && section === "users" && detailId === null &&
+                    <AccountInvitations request={adminRequest} plans={options.plans ?? []} />}
                 {accountSection && detailId === null && (
                         <>
                             <form className="toolbar wrap" onSubmit={(event) => {
@@ -1830,22 +1902,22 @@ function App() {
                                 <Button variant="outline" onClick={usersRead.retry}>重试此筛选</Button>
                             </div>}
                             {list && <>
-                            <section className="panel table-wrap">
-                                <table>
-                                    <thead>
-                                        <tr>
-                                            <th>用户</th>
-                                            <th>状态</th>
-                                            <th>有效期</th>
-                                            <th>已用流量</th>
-                                            <th>设备上限</th>
-                                            <th></th>
+                            <section className="panel"><ResponsiveTable label="用户列表">
+                                <table className="mobile-cards" role="table" aria-label="用户列表">
+                                    <thead role="rowgroup">
+                                        <tr role="row">
+                                            <th scope="col" role="columnheader">用户</th>
+                                            <th scope="col" role="columnheader">状态</th>
+                                            <th scope="col" role="columnheader">有效期</th>
+                                            <th scope="col" role="columnheader">已用流量</th>
+                                            <th scope="col" role="columnheader">设备上限</th>
+                                            <th scope="col" role="columnheader">操作</th>
                                         </tr>
                                     </thead>
-                                    <tbody>
+                                    <tbody role="rowgroup">
                                         {list.items?.map((u: RecordValue) => (
-                                            <tr key={u.id}>
-                                                <td>
+                                            <tr role="row" key={u.id}>
+                                                <td role="cell">
                                                     <strong>
                                                         {u.username ||
                                                             u.email ||
@@ -1856,15 +1928,15 @@ function App() {
                                                             `ID ${u.id}`}
                                                     </small>
                                                 </td>
-                                                <td>{stateLabel(u.state)}</td>
-                                                <td>{date(u.expired_at)}</td>
-                                                <td>
+                                                <td role="cell"><span className="mobile-cell-label" aria-hidden="true">状态</span>{stateLabel(u.state)}</td>
+                                                <td role="cell"><span className="mobile-cell-label" aria-hidden="true">有效期</span>{date(u.expired_at)}</td>
+                                                <td role="cell"><span className="mobile-cell-label" aria-hidden="true">已用流量</span>
                                                     {combinedBytes(u.u, u.d)}
                                                 </td>
-                                                <td>
+                                                <td role="cell"><span className="mobile-cell-label" aria-hidden="true">设备上限</span>
                                                     {number(u.device_limit)}
                                                 </td>
-                                                <td>
+                                                <td role="cell"><span className="mobile-cell-label" aria-hidden="true">操作</span>
                                                     <Button
                                                         variant="outline"
                                                         onClick={() => openDetail(u.id)}
@@ -1875,7 +1947,7 @@ function App() {
                                             </tr>
                                         ))}
                                     </tbody>
-                                </table>
+                                </table></ResponsiveTable>
                                 {!list.items.length && (
                                     <p className="empty">没有匹配的用户</p>
                                 )}
@@ -1962,27 +2034,27 @@ function App() {
                         <div className="toolbar">
                             <label>搜索节点 <input value={nodeSearch} onChange={(e) => { setNodeSearch(e.target.value); setNodePage(1); }} /></label>
                         </div>
-                        <div className="table-wrap">
-                            <table>
-                                <thead>
-                                    <tr>
-                                        <th>节点</th>
-                                        <th>协议</th>
-                                        <th>最近心跳</th>
-                                        <th>应用状态</th>
-                                        <th>操作</th>
+                        <div><ResponsiveTable label="节点列表">
+                            <table className="mobile-cards" role="table" aria-label="节点列表">
+                                <thead role="rowgroup">
+                                    <tr role="row">
+                                        <th scope="col" role="columnheader">节点</th>
+                                        <th scope="col" role="columnheader">协议</th>
+                                        <th scope="col" role="columnheader">最近心跳</th>
+                                        <th scope="col" role="columnheader">应用状态</th>
+                                        <th scope="col" role="columnheader">操作</th>
                                     </tr>
                                 </thead>
-                                <tbody>
+                                <tbody role="rowgroup">
                                     {visibleNodes.slice((currentNodePage - 1) * 20, currentNodePage * 20).map((n) => (
-                                        <tr key={n.id}>
-                                            <td>
+                                        <tr role="row" key={n.id}>
+                                            <td role="cell">
                                                 <strong>{n.name}</strong>
                                                 <small>ID {n.id}</small>
                                             </td>
-                                            <td>{n.type || "—"}</td>
-                                            <td>{date(n.last_seen_at)}</td>
-                                            <td>
+                                            <td role="cell"><span className="mobile-cell-label" aria-hidden="true">协议</span>{n.type || "—"}</td>
+                                            <td role="cell"><span className="mobile-cell-label" aria-hidden="true">最近心跳</span>{date(n.last_seen_at)}</td>
+                                            <td role="cell"><span className="mobile-cell-label" aria-hidden="true">应用状态</span>
                                                 {n.sync_status || "未确认"}
                                                 {n.error_code && (
                                                     <small>
@@ -1990,7 +2062,7 @@ function App() {
                                                     </small>
                                                 )}
                                             </td>
-                                            <td>
+                                            <td role="cell"><span className="mobile-cell-label" aria-hidden="true">操作</span>
                                                 <div className="inline-actions">
                                                     <button onClick={() => setNodeDetailsId(n.id)}>详情</button>
                                                     {fullAccess && <><button
@@ -2056,7 +2128,7 @@ function App() {
                                         </tr>
                                     ))}
                                 </tbody>
-                            </table>
+                            </table></ResponsiveTable>
                             {!visibleNodes.length && !busy && <p className="empty">没有匹配的节点</p>}
                         </div>
                         <div className="toolbar">
@@ -2066,14 +2138,18 @@ function App() {
                         </div>
                     </section>
                 )}
+                {section === "audit" && <nav className="audit-jump" aria-label="审计页面快捷入口">
+                    <a href="#audit-domain-usage">域名流量</a>
+                    <a href="#audit-access-events">访问记录</a>
+                </nav>}
                 {section === "audit" && (
-                    <section className="panel">
+                    <section className="panel" id="audit-domain-usage">
                         <h2>域名流量统计</h2>
                         <p>
                             显示节点实际记录的上下载字节，时间边界为
                             UTC。未知目标的字节单独列出。
                         </p>
-                        <div className="toolbar wrap">
+                        <div className="toolbar wrap audit-filters domain-filters">
                             <label>
                                 统计周期
                                 <select
@@ -2107,7 +2183,7 @@ function App() {
                                     }
                                 />
                             </label>
-                            <label>
+                            <label className="audit-domain-filter">
                                 设备 ID（可选）
                                 <input
                                     value={flowDomainDevice}
@@ -2132,20 +2208,28 @@ function App() {
                             <Button disabled={flowDomainLoading} onClick={() => void fetchDomainPage(1, true)}>
                                 {flowDomainLoading ? "查询中…" : "查询统计"}
                             </Button>
+                            {fullAccess && <Button variant="outline" disabled={!domainMatches || !flowDomainData || busy || flowDomainLoading}
+                                onClick={() => {
+                                    if (!flowDomainQuery || !domainMatches) return;
+                                    const params = new URLSearchParams(flowDomainQuery);
+                                    params.delete("page");
+                                    params.delete("per_page");
+                                    void run(() => downloadCsv(prefix + "/vasmax/flows/domains/export?" + params, "vasmax-domain-traffic.csv"));
+                                }}>导出流量 CSV</Button>}
                         </div>
+                        {!domainMatches && <p className="subtle">先查询所选范围，再翻页{fullAccess ? "或导出" : ""}。</p>}
                         {flowDomainData && (
                             <>
                                 <p>
-                                    UTC 保留起始日期{" "}
-                                    {flowDomainData.retained_from || "未知"}
-                                    。统计按核心适配器的记录汇总。只有能够归属到连接的域名才单列。
+                                    UTC 日期范围 {flowDomainData.period_from} 至 {flowDomainData.period_to}，最早保留日期 {flowDomainData.retained_from}。
+                                    分页和导出会读取最新汇总，结果可能随新入账流量变化。只有能够归属到连接的域名才单列。
                                     {flowDomainQuery?.get("core") !== "sing-box" && " Xray 上、下行可能含管道计量。端点写入是其中已确认的子集。"}
                                     {flowDomainData.measurement_status ===
                                         "unavailable" &&
                                         " 当前范围没有计量样本。"}
                                 </p>
-                                <div className="table-wrap">
-                                    <table>
+                                <div><ResponsiveTable label="域名流量统计">
+                                    <table className="audit-rows">
                                         <thead>
                                             <tr>
                                                 <th>域名</th>
@@ -2201,12 +2285,12 @@ function App() {
                                                 </td>
                                             </tr>
                                         </tbody>
-                                    </table>
+                                    </table></ResponsiveTable>
                                 </div>
                                 <div className="pagination">
                                     <Button
                                         variant="outline"
-                                        disabled={flowDomainLoading || flowDomainPage <= 1}
+                                        disabled={!domainMatches || flowDomainLoading || flowDomainPage <= 1}
                                         onClick={() => void fetchDomainPage(flowDomainPage - 1)}
                                     >
                                         上一页
@@ -2214,7 +2298,7 @@ function App() {
                                     <span>第 {flowDomainPage} 页</span>
                                     <Button
                                         variant="outline"
-                                        disabled={flowDomainLoading || !flowDomainData.has_more}
+                                        disabled={!domainMatches || flowDomainLoading || !flowDomainData.has_more}
                                         onClick={() => void fetchDomainPage(flowDomainPage + 1)}
                                     >
                                         下一页
@@ -2225,16 +2309,16 @@ function App() {
                     </section>
                 )}
                 {section === "audit" && (
-                    <section className="panel">
+                    <section className="panel" id="audit-access-events">
                         <h2>访问记录</h2>
                         <p>
                             查询单个节点最近 24 小时的访问记录。访问事件不含字节计量，未知字段显示为 —。
                         </p>
-                        <div className="toolbar wrap">
+                        <div className="toolbar wrap audit-filters">
                             <label>
                                 节点 ID
                                 <input
-                                    type="number"
+                                    type="number" inputMode="numeric"
                                     min="1"
                                     value={auditServer}
                                     onChange={(e) =>
@@ -2245,7 +2329,7 @@ function App() {
                             <label>
                                 用户 ID
                                 <input
-                                    type="number"
+                                    type="number" inputMode="numeric"
                                     min="1"
                                     value={auditUser}
                                     onChange={(e) =>
@@ -2253,9 +2337,9 @@ function App() {
                                     }
                                 />
                             </label>
-                            <label>
+                            <label className="audit-domain-filter">
                                 域名
-                                <input
+                                <input inputMode="url" autoCapitalize="none" spellCheck={false}
                                     value={auditDomain}
                                     onChange={(e) =>
                                         setAuditDomain(e.target.value)
@@ -2266,68 +2350,45 @@ function App() {
                                 查询
                             </Button>
                             {fullAccess && (
-                            <Button
-                                variant="outline"
-                                disabled={!auditServer || busy}
-                                onClick={() =>
-                                    void run(async () => {
-                                        const params = new URLSearchParams(auditFilters);
-                                        if (currentAudit) {
-                                            params.set("from", String(currentAudit.window.from));
-                                            params.set("to", String(currentAudit.window.to));
-                                        }
-                                        const response = await fetchResponse(
-                                            `${prefix}/server/vasmax/audit/export?${params}`,
-                                        );
-                                        const url = URL.createObjectURL(
-                                            await response.blob(),
-                                        );
-                                        const link =
-                                            document.createElement("a");
-                                        link.href = url;
-                                        link.download =
-                                            "vasmax-access-events.csv";
-                                        link.click();
-                                        URL.revokeObjectURL(url);
-                                    })
-                                }
-                            >
-                                导出 CSV
-                            </Button>
+                            <Button variant="outline" disabled={!currentAudit || busy}
+                                onClick={() => {
+                                    if (!currentAudit) return;
+                                    const params = new URLSearchParams(currentAudit.filters);
+                                    params.set("from", String(currentAudit.window.from));
+                                    params.set("to", String(currentAudit.window.to));
+                                    void run(() => downloadCsv(prefix + "/server/vasmax/audit/export?" + params, "vasmax-access-events.csv"));
+                                }}>导出 CSV</Button>
                             )}
                         </div>
-                        <div className="table-wrap">
-                            <table>
+                        <div><ResponsiveTable label="访问审计结果">
+                            <table className="audit-rows" aria-label="访问记录">
                                 <thead>
                                     <tr>
-                                        <th>时间</th>
-                                        <th>用户</th>
-                                        <th>设备</th>
-                                        <th>域名 / 地址</th>
-                                        <th>上传 / 下载</th>
-                                        <th>归属</th>
+                                        <th scope="col">域名 / 地址</th>
+                                        <th scope="col">时间</th>
+                                        <th scope="col">用户 ID</th>
+                                        <th scope="col">设备</th>
+                                        <th scope="col">归属</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {currentAudit?.data.map((e) => (
                                         <tr key={e.event_id}>
+                                            <td>{e.domain || e.target_ip || "—"}</td>
                                             <td>{date(e.recorded_at)}</td>
                                             <td>{e.user_id}</td>
                                             <td>{e.device_id || "—"}</td>
                                             <td>
-                                                {e.domain || e.target_ip || "—"}
-                                            </td>
-                                            <td>
-                                                {bytes(e.upload_bytes)} /{" "}
-                                                {bytes(e.download_bytes)}
-                                            </td>
-                                            <td>
-                                                {e.attribution_status || "未知"}
+                                                {({
+                                                    device_node_reported: "节点报告 · 设备",
+                                                    user_node_reported: "节点报告 · 用户",
+                                                    device_unverified: "设备未核验",
+                                                } as Record<string, string>)[e.attribution_status] || e.attribution_status || "未知"}
                                             </td>
                                         </tr>
                                     ))}
                                 </tbody>
-                            </table>
+                            </table></ResponsiveTable>
                             {currentAudit && currentAudit.data.length === 0 && (
                                 <p className="empty">所选时段没有匹配记录。</p>
                             )}
@@ -2372,7 +2433,7 @@ function App() {
                                 />
                             </label>
                         </div>
-                        <div className="table-wrap">
+                        <div><ResponsiveTable label={section === "devices" ? "设备目录" : "账号安全事件"}>
                             <table>
                                 <thead>
                                     {section === "devices" ? (
@@ -2442,7 +2503,7 @@ function App() {
                                             ),
                                     )}
                                 </tbody>
-                            </table>
+                            </table></ResponsiveTable>
                         </div>
                         {directory && !directory.items.length && (
                             <p className="empty">当前没有记录。</p>
@@ -2496,7 +2557,7 @@ function App() {
                             </select></label>
                             <Button type="submit" disabled={busy}>查询</Button>
                         </form>
-                        <div className="table-wrap">
+                        <div><ResponsiveTable label="后台操作日志">
                             <table>
                                 <thead>
                                     <tr>
@@ -2516,7 +2577,7 @@ function App() {
                                         </tr>
                                     ))}
                                 </tbody>
-                            </table>
+                            </table></ResponsiveTable>
                             {operations?.items?.length === 0 && !busy && (
                                 <p className="empty">没有匹配的操作记录</p>
                             )}
@@ -2618,17 +2679,17 @@ function App() {
                                     ],
                                     [
                                         "transfer_enable",
-                                        formMode === "create" ? "总流量配额（字节，留空沿用访问策略）" : "总流量配额（字节）",
+                                        formMode === "create" ? "总流量配额（GB，留空沿用访问策略）" : "总流量配额（GB）",
                                         "number",
                                     ],
                                     [
                                         "daily_quota_bytes",
-                                        "每日配额（字节）",
+                                        "每日配额（GB）",
                                         "number",
                                     ],
                                     [
                                         "monthly_quota_bytes",
-                                        "每月配额（字节）",
+                                        "每月配额（GB）",
                                         "number",
                                     ],
                                     [
@@ -2656,7 +2717,16 @@ function App() {
                                 ].map(([key, label, type]) => (
                                     <label key={key}>
                                         {label}
-                                        <input
+                                        {quotaFields.has(key) ? <input
+                                            type="text" inputMode="decimal" maxLength={17}
+                                            required={key === "transfer_enable" && formMode === "edit"}
+                                            defaultValue={quotaGB(form[key])}
+                                            onChange={(e) => {
+                                                const value = quotaBytes(e.target.value.trim());
+                                                e.target.setCustomValidity(value === null ? "请输入有效的 GB 数值（最多 9 位小数）。" : "");
+                                                if (value !== null) setForm({ ...form, [key]: value });
+                                            }}
+                                        /> : <input
                                             type={type}
                                             min={
                                                 type === "number"
@@ -2671,7 +2741,7 @@ function App() {
                                                     [key]: e.target.value,
                                                 })
                                             }
-                                        />
+                                        />}
                                     </label>
                                 ))}
                                 <label>

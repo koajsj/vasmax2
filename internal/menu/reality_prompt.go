@@ -189,12 +189,12 @@ func applyAndSyncRealityRuntime(coreMgr *core.Manager, cfg *config.Config, subMg
 		PrintError("配置为空，无法更新 Reality 参数")
 		return false
 	}
-	oldCfg, err := cloneConfig(cfg)
+	oldCfg, err := cfg.Clone()
 	if err != nil {
 		PrintError(fmt.Sprintf("创建 Reality 配置快照失败: %v", err))
 		return false
 	}
-	nextCfg, err := cloneConfig(cfg)
+	nextCfg, err := cfg.Clone()
 	if err != nil {
 		PrintError(fmt.Sprintf("复制 Reality 配置失败: %v", err))
 		return false

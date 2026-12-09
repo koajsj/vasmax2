@@ -449,6 +449,7 @@ panel_asset_retention() (
 panel_publish_assets() (
     local root=/var/lib/vasmax2-web dir file name destination container= workspace temp=
     local -a files=()
+    shopt -s nullglob dotglob
     panel_image_matches || { panel_fail '面板镜像版本校验失败。'; return 1; }
     workspace="$(mktemp -d "$deploy_state/.panel-assets.XXXXXXXX")" || return 1
     trap '[[ -z "$container" ]] || panel_docker rm -f "$container" >/dev/null 2>&1; [[ -z "$temp" ]] || rm -f -- "$temp"; rm -rf -- "$workspace"' EXIT
@@ -456,15 +457,15 @@ panel_publish_assets() (
     [[ "$container" =~ ^[0-9a-f]{64}$ ]] || return 1
     panel_docker cp "$container:/www/public/build/assets" "$workspace/assets" || return 1
     [[ -d "$workspace/assets" && ! -L "$workspace/assets" ]] || return 1
-    while IFS= read -r -d '' file; do
-        [[ -f "$file" && ! -L "$file" && "${file%/*}" == "$workspace/assets" ]] ||
+    files=("$workspace/assets"/*)
+    ((${#files[@]})) || { panel_fail '面板镜像没有构建资源。'; return 1; }
+    for file in "${files[@]}"; do
+        [[ -f "$file" && ! -L "$file" ]] ||
             { panel_fail '构建资源包含不支持的目录或文件类型。'; return 1; }
         name="${file##*/}"
         panel_asset_name "$name" ||
             { panel_fail "构建资源名称无效：$name"; return 1; }
-        files+=("$file")
-    done < <(find "$workspace/assets" -mindepth 1 -print0)
-    ((${#files[@]})) || { panel_fail '面板镜像没有构建资源。'; return 1; }
+    done
     for dir in "$root" "$root/static" "$root/static/build" "$root/static/build/assets"; do
         if [[ ! -e "$dir" && ! -L "$dir" ]]; then mkdir -m 0755 -- "$dir" || return 1; fi
         [[ -d "$dir" && ! -L "$dir" && "$(stat -c %u "$dir")" == 0 &&
@@ -475,8 +476,9 @@ panel_publish_assets() (
     for file in "${files[@]}"; do
         name="${file##*/}"; destination="$root/static/build/assets/$name"
         if [[ -e "$destination" || -L "$destination" ]]; then
-            [[ -f "$destination" && ! -L "$destination" ]] && cmp -s -- "$file" "$destination" ||
-                { panel_fail "静态资源文件名冲突：$name"; return 1; }
+            owned_file "$destination" ||
+                { panel_fail "现存静态资源归属或权限不正确：$name"; return 1; }
+            cmp -s -- "$file" "$destination" || { panel_fail "静态资源文件名冲突：$name"; return 1; }
         else
             temp="$(mktemp "$root/static/build/assets/.asset.XXXXXXXX")" || return 1
             install -m 0644 -- "$file" "$temp" && ln -- "$temp" "$destination" || return 1

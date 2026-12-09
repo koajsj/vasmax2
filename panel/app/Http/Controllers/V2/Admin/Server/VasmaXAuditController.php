@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\V2\Admin\Server;
 
 use App\Models\VasmaXAccessEvent;
+use App\Services\Auth\AdminAccess;
+use App\Services\VasmaX\AuditCsv;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -59,22 +61,18 @@ final class VasmaXAuditController
 
     public function export(Request $request): StreamedResponse
     {
-        [$query] = $this->filtered($request);
-        $query->orderByDesc('recorded_at')->orderByDesc('id');
-        abort_if((clone $query)->offset(self::CSV_LIMIT)->limit(1)->exists(), 413, 'Narrow the filters to export at most 5000 events');
+        abort_unless($request->user()?->is_admin && AdminAccess::isFull($request->user()), 403);
+        [$query, , $window] = $this->filtered($request);
+        $events = $query->toBase()->orderByDesc('recorded_at')->orderByDesc('id')
+            ->limit(self::CSV_LIMIT + 1)->get(self::COLUMNS);
+        abort_if($events->count() > self::CSV_LIMIT, 413, '请缩小筛选范围，一次最多导出 5000 条访问记录。');
 
-        return response()->streamDownload(function () use ($query): void {
-            $output = fopen('php://output', 'w');
-            fputcsv($output, self::COLUMNS, ',', '"', '');
-            foreach ($query->limit(self::CSV_LIMIT)->cursor() as $event) {
-                $columns = array_map(fn (string $name) => $event->{$name}, self::COLUMNS);
-                fputcsv($output, $columns, ',', '"', '');
+        $rows = static function () use ($events): iterable {
+            foreach ($events as $event) {
+                yield array_map(static fn (string $name) => $event->{$name}, self::COLUMNS);
             }
-            fclose($output);
-        }, 'vasmax-access-events.csv', [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-            'Cache-Control' => 'no-store',
-        ]);
+        };
+        return AuditCsv::download('vasmax-access-events-' . gmdate('Ymd-His', $window['to']) . '.csv', self::COLUMNS, $rows());
     }
 
     /** @return array{Builder, array, array} */

@@ -18,8 +18,10 @@ final class ValidateWebOrigin
             ]);
 
             abort_unless(in_array($request->getHost(), $hosts, true), 421);
-            abort_if(app()->environment('production') && !$request->isSecure(), 400);
         }
+
+        // Even without a host allowlist, refuse plaintext production requests.
+        abort_if(app()->environment('production') && !$request->isSecure(), 400, 'HTTPS required');
 
         return $next($request);
     }

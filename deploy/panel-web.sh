@@ -187,7 +187,7 @@ panel_web_render() {
     pattern="${pattern// /|}"
     [[ -n "$panel_ipv6" ]] || edits+=(-e '/listen \[::\]/d')
     if [[ "$phase" == bootstrap ]]; then
-        edits+=(-e '/^# TLS site/,$d' -e 's|return 308 https://\$host\$request_uri;|return 503;|')
+        edits+=(-e '/^# TLS site/,$d' -e 's|return 308 https://\$host\$uri;|return 503;|')
     fi
     sed -E "${edits[@]}" \
         -e "s/^([[:space:]]*server_name) panel\.example\.invalid;/\1 $names;/" \

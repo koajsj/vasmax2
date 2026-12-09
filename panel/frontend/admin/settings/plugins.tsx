@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "../ResponsiveTable";
 import { useState, type FormEvent } from "react";
 import { Button } from "../components/ui/button";
 import {
@@ -262,7 +263,7 @@ export function PluginsPage({ request }: Props) {
                 retry={plugins.refresh}
                 empty={visible.length === 0 ? "暂无匹配的插件。" : undefined}
             >
-                <div className="table-wrap">
+                <div><ResponsiveTable label="插件目录">
                     <table className="plugin-table" aria-label="插件目录">
                         <thead>
                             <tr>
@@ -378,7 +379,7 @@ export function PluginsPage({ request }: Props) {
                                 );
                             })}
                         </tbody>
-                    </table>
+                    </table></ResponsiveTable>
                 </div>
                 <Pagination page={current} last={last} change={setPage} />
             </Result>

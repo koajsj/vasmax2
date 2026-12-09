@@ -2454,16 +2454,8 @@ func (m *InstallMenu) autoConfigNginxMultiDomain(installed []protocol.Protocol, 
 		}
 	}
 
-	// Check for replacement approval before upgrading a legacy Nginx package.
 	if nginx.NeedUpgrade() {
-		oldVer := nginx.NginxVersionString()
-		PrintWarning(fmt.Sprintf("Nginx 版本过低（%s），需要 1.25.1+ 才支持 http2 指令", oldVer))
-		PrintInfo("正在自动升级 Nginx 到最新稳定版...")
-		if err := nginx.UpgradeNginx(); err != nil {
-			return fmt.Errorf("nginx 升级失败: %w", err)
-		}
-		newVer := nginx.NginxVersionString()
-		PrintSuccess(fmt.Sprintf("Nginx 已升级: %s → %s", oldVer, newVer))
+		return fmt.Errorf("Nginx %s 不支持当前节点配置；请通过已验证的软件源升级到 1.25.1 或更新版本后重试", nginx.NginxVersionString())
 	}
 
 	tx := m.nginxMgr.BeginConfigTransaction()

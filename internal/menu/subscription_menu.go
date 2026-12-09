@@ -172,7 +172,7 @@ func (m *SubscriptionMenu) remoteSubMenu() {
 	for {
 		PrintTitle("远程订阅管理")
 		PrintInfo("将其他 VasmaX 服务器（或任意 Base64 订阅链接）合并到本机订阅中")
-		PrintInfo("重新生成订阅时，远程节点会追加到本机通用订阅。")
+		PrintInfo("重新生成订阅时，远程节点会追加到本机通用订阅。旧 HTTP 来源不会拉取。")
 		PrintSeparator()
 		subs, err := subscription.LoadRemoteSubscriptions(m.config.Paths.Subscribe)
 		if err != nil {
@@ -202,7 +202,7 @@ func (m *SubscriptionMenu) remoteSubMenu() {
 		case choice == fmt.Sprintf("%d", len(subs)+1):
 			PrintInfo("请输入格式: 完整订阅 URL:别名")
 			PrintInfo("示例: https://hk.example.com/s/abc123def456/default:香港节点")
-			PrintInfo("说明: URL 必须带 http:// 或 https://；别名用于区分节点来源")
+			PrintInfo("说明: URL 必须使用 HTTPS；旧 HTTP 来源可删除后重新添加")
 			input := ReadInput("请输入完整订阅 URL:别名")
 			if input == "" {
 				continue

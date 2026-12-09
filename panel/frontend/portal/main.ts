@@ -1,3 +1,4 @@
+import { captchaWidgetSize } from "../shared/captcha-size";
 import Alpine from "@alpinejs/csp";
 import "./portal.css";
 
@@ -93,8 +94,11 @@ Alpine.data("loginForm", () => ({
                 input.value = "";
                 this.ready = false;
             };
-            this.client.render(form.querySelector<HTMLElement>("[data-captcha-widget]")!, {
+            const widget = form.querySelector<HTMLElement>("[data-captcha-widget]");
+            if (!widget) throw new Error("验证码区域不可用");
+            this.client.render(widget, {
                 sitekey: this.key,
+                size: captchaWidgetSize(widget),
                 "response-field": false,
                 callback: (token: string) => {
                     input.value = token;

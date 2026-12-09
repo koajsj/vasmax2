@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "./ResponsiveTable";
 import { useState } from "react";
 import type { AdminRequest } from "./AdminRoles";
 import { Button } from "./components/ui/button";
@@ -36,7 +37,7 @@ export function NoticesPage({ request }: { request: AdminRequest }) {
             </div>
             <Feedback error={operation.error} message={operation.message} />
             <Result {...contents} retry={contents.refresh} empty={contents.data?.length === 0 ? "暂无公告。" : undefined}>
-                {contents.data && <div className="table-wrap">
+                {contents.data && <div><ResponsiveTable label="公告列表">
                     <table>
                         <thead><tr>
                             <th scope="col">标题</th>
@@ -55,7 +56,7 @@ export function NoticesPage({ request }: { request: AdminRequest }) {
                                 </div>
                             </td>
                         </tr>)}</tbody>
-                    </table>
+                    </table></ResponsiveTable>
                 </div>}
             </Result>
             {editor !== null && <ContentEditor key={editor === "new" ? editor : editor.id}

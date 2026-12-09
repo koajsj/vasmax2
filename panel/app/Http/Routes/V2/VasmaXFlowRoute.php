@@ -21,6 +21,8 @@ final class VasmaXFlowRoute
             'middleware' => ['admin', 'log', 'throttle:60,1,vasmax-flow-statistics'],
         ], function (Registrar $route): void {
             $route->get('vasmax/flows/domains', [VasmaXFlowStatisticsController::class, 'domains']);
+            $route->get('vasmax/flows/domains/export', [VasmaXFlowStatisticsController::class, 'exportDomains'])
+                ->middleware('throttle:5,1,vasmax-domain-export');
             $route->get('user/{userId}/devices/traffic', [VasmaXFlowStatisticsController::class, 'devices'])
                 ->where('userId', '[1-9][0-9]{0,9}');
         });

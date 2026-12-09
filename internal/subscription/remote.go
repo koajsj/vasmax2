@@ -25,10 +25,20 @@ type RemoteSubscription struct {
 const remoteSubscriptionFile = "subscribe_remote/remoteSubscribeUrl"
 const privateSubscriptionBase = "/etc/vasmax"
 
-// ParseRemoteSubscription 解析远程订阅输入（格式：URL:别名）
-// URL 必须以 http:// 或 https:// 开头，别名不能为空
-// 示例: https://hk.example.com/s/abc123/default:香港
+// ParseRemoteSubscription parses a new HTTPS source in the URL:alias format.
 func ParseRemoteSubscription(input string) (*RemoteSubscription, error) {
+	sub, err := parseStoredRemoteSubscription(input)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateRemoteSubscriptionURL(sub.URL); err != nil {
+		return nil, err
+	}
+	return sub, nil
+}
+
+// Keep older entries readable so an operator can remove them without making a request.
+func parseStoredRemoteSubscription(input string) (*RemoteSubscription, error) {
 	// 从末尾找最后一个冒号作为 URL 和别名的分隔符
 	// 因为 URL 本身含冒号（https://），所以从右往左找
 	lastColon := strings.LastIndex(input, ":")
@@ -47,11 +57,25 @@ func ParseRemoteSubscription(input string) (*RemoteSubscription, error) {
 	return &RemoteSubscription{URL: rawURL, Alias: alias}, nil
 }
 
-// FetchRemote 获取远程订阅内容（直接请求完整 URL）
+func validateRemoteSubscriptionURL(rawURL string) error {
+	if err := security.ValidateURL(rawURL); err != nil {
+		return errors.New("远程订阅必须使用 HTTPS")
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" {
+		return errors.New("远程订阅 URL 必须有主机名，不能包含用户信息或片段")
+	}
+	return nil
+}
+
+// FetchRemote retrieves a remote subscription over verified HTTPS.
 func FetchRemote(sub *RemoteSubscription) ([]byte, error) {
+	if err := validateRemoteSubscriptionURL(sub.URL); err != nil {
+		return nil, err
+	}
 	const maxRemoteSubscription = 4 << 20
 	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(next *http.Request, previous []*http.Request) error {
-		if len(previous) >= 5 || (next.URL.Scheme != "https" && next.URL.Scheme != previous[len(previous)-1].URL.Scheme) || next.URL.User != nil {
+		if len(previous) >= 5 || validateRemoteSubscriptionURL(next.URL.String()) != nil {
 			return http.ErrUseLastResponse
 		}
 		next.Header.Del("Referer")
@@ -150,7 +174,7 @@ func LoadRemoteSubscriptions(subscribeDir string) ([]RemoteSubscription, error) 
 		if line == "" {
 			continue
 		}
-		sub, err := ParseRemoteSubscription(line)
+		sub, err := parseStoredRemoteSubscription(line)
 		if err != nil {
 			return nil, fmt.Errorf("第 %d 行远程订阅配置无效", index+1)
 		}

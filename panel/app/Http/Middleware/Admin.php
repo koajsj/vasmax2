@@ -33,6 +33,9 @@ class Admin
         abort_unless(AdminAccess::allows($user, $request), 403);
         Auth::shouldUse('sanctum');
 
-        return $next($request);
+        $response = $next($request);
+        $response->headers->set('Cache-Control', 'private, no-store, max-age=0');
+
+        return $response;
     }
 }

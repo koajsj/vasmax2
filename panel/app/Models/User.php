@@ -16,12 +16,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string $password 密码
  * @property string|null $password_algo 加密方式
  * @property string|null $password_salt 加密盐
- * @property string $token 邀请码
+ * @property string $token 订阅令牌
  * @property string $uuid
  * @property int|null $invite_user_id 邀请人
  * @property int|null $plan_id 订阅ID
  * @property int|null $group_id 权限组ID
- * @property int|null $transfer_enable 流量(KB)
+ * @property int|null $transfer_enable 流量配额（字节）
  * @property int|null $speed_limit 限速Mbps
  * @property int|null $u 上行流量
  * @property int|null $d 下行流量

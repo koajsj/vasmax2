@@ -3,6 +3,7 @@
 use App\Http\Controllers\Portal\DashboardController;
 use App\Http\Controllers\Portal\DeviceController;
 use App\Http\Controllers\Portal\SessionController;
+use App\Http\Controllers\Portal\RegistrationController;
 use App\Http\Controllers\Portal\SubscriptionController;
 use App\Http\Controllers\VasmaXWebController;
 use Illuminate\Support\Facades\Route;
@@ -19,9 +20,11 @@ use Illuminate\Support\Facades\Route;
 */
 
 
-Route::match(['get', 'post'], '/register', [\App\Http\Controllers\V1\Passport\AuthController::class, 'register']);
-
 Route::middleware('portal')->group(function (): void {
+    Route::get('/register', [RegistrationController::class, 'show'])
+        ->middleware('throttle:30,1,invite-form')->name('portal.register');
+    Route::post('/register', [RegistrationController::class, 'store'])
+        ->middleware('throttle:5,1,invite-register')->name('portal.register.store');
     Route::get('/', [DashboardController::class, 'show'])->name('portal.home');
     Route::get('/account', [DashboardController::class, 'show'])->name('portal.account');
 

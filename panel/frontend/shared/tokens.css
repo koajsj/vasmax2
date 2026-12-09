@@ -1,4 +1,8 @@
 :root {
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
     --panel-font: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
     --panel-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
     --panel-bg: #f3f3ee;

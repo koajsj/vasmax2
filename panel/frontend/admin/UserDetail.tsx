@@ -1,8 +1,13 @@
+import { ResponsiveTable } from "./ResponsiveTable";
 import React, { type Dispatch, type SetStateAction } from "react";
 import { Button } from "./components/ui/button";
 import { number, bytes, date, stateLabel } from "./display";
 
 type RecordValue = Record<string, any>;
+function rateStatus(status?: string): string {
+    const labels: Record<string, string> = { unavailable: "暂无节点回执", applied: "已确认", pending: "等待节点回执", partial: "部分节点已确认", confirmed: "已确认" };
+    return status ? labels[status] ?? status : "等待节点回执";
+}
 type Pane<T> = { data: T | null; pending: boolean; error: string; retry: () => void };
 type DeviceList = { items: RecordValue[]; page: number; has_more: boolean };
 type UserDetailProps = {
@@ -83,11 +88,7 @@ export function UserDetail({
                     </dd>
                     <dt>速率执行状态</dt>
                     <dd>
-                        {accountPolicy
-                            ? accountPolicy.status ||
-                              accountPolicy.rate_enforcement ||
-                              "等待节点回执"
-                            : "未收到状态"}
+                        {accountPolicy ? rateStatus(accountPolicy.status || accountPolicy.rate_enforcement) : "未收到状态"}
                     </dd>
                     {([
                         ["daily", "今日"],
@@ -123,7 +124,7 @@ export function UserDetail({
                 <p>
                     回执只确认已应用的代理认证变更。离线节点的执行结果仍需等待。
                 </p>
-                <div className="table-wrap">
+                <div><ResponsiveTable label="节点下发与执行">
                     <table>
                         <thead>
                             <tr>
@@ -170,7 +171,7 @@ export function UserDetail({
                                 </tr>
                             ))}
                         </tbody>
-                    </table>
+                    </table></ResponsiveTable>
                     {!detail.node_operations?.length && (
                         <p className="empty">
                             没有关联节点。
@@ -282,8 +283,12 @@ export function UserDetail({
                                         state: s,
                                         reason,
                                     },
-                                    `确认将账号设为${stateLabel(s)}？节点可能仍在同步。`,
-                                    "账号状态已保存，等待节点确认。",
+                                    s === "banned"
+                                        ? "封锁账号并撤权？旧会话和订阅会立即失效，旧代理凭据等节点应用后失效。恢复账号不会恢复旧凭据。"
+                                        : `确认将账号设为${stateLabel(s)}？节点可能仍在同步。`,
+                                    s === "banned"
+                                        ? "面板已封锁并撤销旧凭据。节点等待同步，已有连接尚未确认断开。"
+                                        : "账号状态已保存，等待节点确认。",
                                 );
                             }}
                         >
@@ -293,7 +298,7 @@ export function UserDetail({
                                         active: "恢复账号",
                                         suspended:
                                             "停用账号",
-                                        banned: "封禁账号",
+                                        banned: "封锁并撤权",
                                         closed: "关闭账号",
                                     } as RecordValue
                                 )[s]
@@ -314,7 +319,7 @@ export function UserDetail({
                 <p>
                     仅当前有效的签名回执可确认为已应用，过期或离线节点会单独列出。
                 </p>
-                <div className="table-wrap">
+                <div><ResponsiveTable label="节点策略执行">
                     <table>
                         <thead>
                             <tr>
@@ -382,7 +387,7 @@ export function UserDetail({
                                 ),
                             )}
                         </tbody>
-                    </table>
+                    </table></ResponsiveTable>
                 </div>
             </section>
         )}
@@ -431,7 +436,7 @@ export function UserDetail({
                 <Button variant="outline" onClick={deviceTrafficRead.retry}>重试流量</Button>
             </div>}
             {devicesRead.data && <>
-            <div className="table-wrap">
+            <div><ResponsiveTable label="账号设备列表">
                 <table>
                     <thead>
                         <tr>
@@ -634,7 +639,7 @@ export function UserDetail({
                             </tr>
                         ))}
                     </tbody>
-                </table>
+                </table></ResponsiveTable>
                 {!devices.length && detailDevicePage === 1 && <p className="empty">尚无设备</p>}
             </div>
             <div className="pagination" aria-label="设备列表分页">

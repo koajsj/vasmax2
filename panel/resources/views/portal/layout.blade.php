@@ -2,12 +2,12 @@
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="referrer" content="no-referrer">
     <title>{{ $title ?? '用户中心' }} · {{ admin_setting('app_name', 'VasmaX2') }}</title>
     @vite('frontend/portal/main.ts')
 </head>
-<body class="min-h-screen">
+<body class="min-h-screen @if (isset($user) && !$passwordOnly) portal-signed-in @endif">
     @isset($user)
         <a href="#portal-content" class="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-white focus:p-3">跳到主要内容</a>
         <header class="portal-masthead">
@@ -22,8 +22,6 @@
                             'dashboard' => ['总览', 'house'],
                             'subscription' => ['订阅', 'network'],
                             'devices' => ['设备', 'monitor'],
-                            'notices' => ['公告', 'bell'],
-                            'security' => ['安全', 'shield-check'],
                         ] as $tab => [$label, $icon])
                             <a href="{{ route('portal.account', $tab === 'dashboard' ? [] : ['section' => $tab], false) }}"
                                @if ($section === $tab) aria-current="page" @endif>
@@ -42,5 +40,15 @@
     <main id="portal-content" class="portal-width grid min-w-0 content-start gap-4 py-6 sm:gap-5 sm:py-9" tabindex="-1">
         @yield('content')
     </main>
+    @if (isset($user) && !$passwordOnly)
+        <footer class="portal-width pb-6 text-sm">
+            <nav aria-label="账户辅助入口" class="flex flex-wrap gap-5 border-t border-(--panel-border) pt-4">
+                <a class="portal-muted underline underline-offset-4" href="{{ route('portal.account', ['section' => 'security'], false) }}"
+                   @if ($section === 'security') aria-current="page" @endif>账户安全</a>
+                <a class="portal-muted underline underline-offset-4" href="{{ route('portal.account', ['section' => 'notices'], false) }}"
+                   @if ($section === 'notices') aria-current="page" @endif>公告</a>
+            </nav>
+        </footer>
+    @endif
 </body>
 </html>

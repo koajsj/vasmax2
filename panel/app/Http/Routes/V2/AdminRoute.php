@@ -9,6 +9,7 @@ use App\Http\Controllers\V2\Admin\Server\ManageController;
 use App\Http\Controllers\V2\Admin\Server\ParseShareLinkController;
 use App\Http\Controllers\V2\Admin\SecurityCardController;
 use App\Http\Controllers\V2\Admin\ManagedAccountController;
+use App\Http\Controllers\V2\Admin\AccountInvitationController;
 use App\Http\Controllers\V2\Admin\UserController;
 use App\Http\Controllers\V2\Admin\StatController;
 use App\Http\Controllers\V2\Admin\NoticeController;
@@ -26,6 +27,11 @@ class AdminRoute
             'prefix' => VasmaXWebController::adminPath(),
             'middleware' => ['admin', 'log'],
         ], function ($router) {
+            $router->group(['prefix' => 'invitations', 'middleware' => 'throttle:30,1,account-invites'], function ($router) {
+                $router->get('/', [AccountInvitationController::class, 'index']);
+                $router->post('/', [AccountInvitationController::class, 'store'])->middleware('throttle:5,1,invite-issue');
+                $router->delete('/{id}', [AccountInvitationController::class, 'destroy'])->where('id', '[1-9][0-9]{0,9}');
+            });
             // Config
             $router->group([
                 'prefix' => 'config'

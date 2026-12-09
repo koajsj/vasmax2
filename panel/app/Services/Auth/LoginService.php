@@ -46,17 +46,8 @@ class LoginService
             return $this->loginThrottled($key);
         }
 
-        if (!$user || !WebCredentials::verifies($password, $user)) {
-            return [false, [400, __('Incorrect account or password')]];
-        }
-        if (!$user->allowsWebLogin()) {
-            $message = match (true) {
-                $user->banned => '账号已被封禁。',
-                $user->closed_at !== null => '账号已关闭。',
-                $user->suspended_at !== null => '账号已停用。',
-                default => '账号已到期。',
-            };
-            return [false, [403, $message]];
+        if (!$user || !WebCredentials::verifies($password, $user) || !$user->allowsWebLogin()) {
+            return [false, [400, '无法登录，请核对凭据或联系管理员。']];
         }
 
         if (!$verifySecondFactor($user)) {

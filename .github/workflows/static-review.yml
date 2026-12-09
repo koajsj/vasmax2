@@ -16,6 +16,19 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check Go builds statically on both Linux architectures
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GOTOOLCHAIN=local GOOS=linux CGO_ENABLED=0
+          for arch in amd64 arm64; do
+            GOARCH="$arch" go vet -mod=readonly ./...
+            (cd flowcore && GOARCH="$arch" go vet -mod=readonly ./...)
+          done
       - name: Inspect tracked source syntax
         shell: bash
         run: |

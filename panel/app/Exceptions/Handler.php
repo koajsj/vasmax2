@@ -33,6 +33,7 @@ class Handler extends ExceptionHandler
     protected $dontFlash = [
         'password',
         'password_confirmation',
+        'invitation_code',
         'old_password',
         'new_password',
         'new_password_confirmation',

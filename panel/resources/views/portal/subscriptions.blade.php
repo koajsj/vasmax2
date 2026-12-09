@@ -98,7 +98,7 @@
             <div class="grid gap-3">
                 <h2 id="credential-title" class="break-all text-lg font-semibold" x-text="title"></h2>
                 <p class="portal-muted text-sm" x-text="feedback" role="status"></p>
-                <img x-show="png" x-bind:src="png || null" class="mx-auto size-56 max-h-full max-w-full object-contain" width="224" height="224" alt="当前链接的二维码">
+                <img x-show="png" x-bind:src="png || null" class="mx-auto max-w-full object-contain" width="224" height="224" alt="当前链接的二维码">
                 <label class="portal-label">当前链接
                     <textarea class="portal-input break-all" rows="3" readonly x-bind:value="url"></textarea>
                 </label>

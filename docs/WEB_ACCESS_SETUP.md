@@ -32,7 +32,7 @@ sudo bash ./install.sh vps install --mode panel --panel-domain panel.example.com
 
 ## 3. Nginx、Laravel 和前端路由
 
-托管模式把站点写入 `/etc/nginx/conf.d/vasmax2-panel.conf`。HTTP 签发阶段只服务 ACME challenge。安装可信证书后，常规 HTTP 页面访问跳转 HTTPS，明文写入请求在入口被拒绝。已有同域名站点或人工修改过的同名配置需要先由部署者处理。写入后会检查 Nginx 是否实际加载该文件，再启动或重载 Nginx。失败时恢复该次操作前的配置。
+托管模式把站点写入 `/etc/nginx/conf.d/vasmax2-panel.conf`。HTTP 签发阶段只服务 ACME challenge。安装可信证书后，不带查询参数的公开入口可以跳转 HTTPS，其他明文请求在入口被拒绝。已有同域名站点或人工修改过的同名配置需要先由部署者处理。写入后会检查 Nginx 是否实际加载该文件，再启动或重载 Nginx。失败时恢复该次操作前的配置。
 
 | 浏览器请求 | 实际处理位置 |
 | --- | --- |
@@ -43,9 +43,9 @@ sudo bash ./install.sh vps install --mode panel --panel-domain panel.example.com
 | `/api/v1/…`、`/api/v2/…` | Laravel API，管理 API 继续使用 `/api/v2/{secure_path}/…` |
 | `/s/…` | 默认订阅前缀，沿用当前面板订阅路径配置 |
 
-Nginx 以 HTTP/1.1 反代到回环端口，站点上传上限 4 MiB，连接超时 5 秒，读写超时 65 秒。Compose 面板使用 Octane，Web 根为容器内 `/www/public`，对应源码的 `panel/public/`。托管 Nginx 另外从宿主机发布区直供带哈希的 Vite 静态资源。HTTP 的文件服务用于 ACME challenge。普通站点请求不使用 Monorepo 作为文件根。MySQL、Redis 只在 Compose 内部网络通信。面板 WebSocket 默认关闭，两套前端和节点 HTTPS API 可在此模式运行。
+Nginx 以 HTTP/1.1 反代到回环端口，站点上传上限 4 MiB，连接超时 5 秒，读写超时 65 秒。Compose 面板使用 Octane，Web 根为容器内 `/www/public`，对应源码的 `panel/public/`。托管 Nginx 另外从宿主机发布区直供带哈希的 Vite 静态资源。HTTP 的文件服务只用于 ACME challenge。仅不带查询参数的首页、管理入口和账户入口跳转到 HTTPS；HTTP API 和订阅等其他路径不转发，也不在响应中回显原 URL。普通站点请求不使用 Monorepo 作为文件根。MySQL、Redis 只在 Compose 内部网络通信。面板 WebSocket 默认关闭，两套前端和节点 HTTPS API 可在此模式运行。
 
-节点的可选静态站点使用独立的 `/usr/share/nginx/vasmax-site`。已有节点保留旧 Nginx 配置及原有站点内容。需要使用新目录时，在维护窗口重新生成该节点的自有 Nginx 配置。
+节点的可选静态站点使用独立的 `/usr/share/nginx/vasmax-site`。已有节点保留旧 Nginx 配置及原有站点内容。需要使用新目录时，在维护窗口重新生成该节点的自有 Nginx 配置。节点反代生成器需要支持独立 `http2` 指令的 Nginx；旧版本应从已验证的软件源升级，菜单不会自动导入第三方软件源的签名密钥。可选的 WARP 安装也只从宿主已配置的可信源安装，不再创建第三方源。
 
 托管 Nginx 核对 Host，并重建 `X-Forwarded-For`、`X-Forwarded-Proto` 和 `X-Forwarded-Port`。Laravel 只接受配置的代理来源。安装器将 Compose 两个专用网桥的宿主机 IPv4 网关设为可信地址。外部代理应在实际边缘验证 Host、替换客户端提供的转发头、关闭带凭证的 URL 日志和页面/API 缓存，并仅在可信链路上转发真实地址。 [Nginx 代理头](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)
 
@@ -66,9 +66,15 @@ VPS 安装器写入 `/etc/vasmax2/panel/panel.env`。自行维护的安装可以
 
 Blade 用户中心使用 Laravel 加密会话和表单 CSRF。浏览器的会话 Cookie 保持 HttpOnly、Secure 和 SameSite=Lax。React 管理端继续通过 `Authorization` 发送 Sanctum Bearer 凭证。不同主机名分别建立浏览器会话。管理接口保持后端管理员角色、权限、登录限速及既有验证码和密保卡流程。用户需要管理员分配的账号，登录后可改密码、管理设备及复制或扫码导入订阅。
 
-缺少 `APP_ENV` 时，应用与会话均采用生产默认值。托管安装仍显式写入生产环境与 Secure Cookie。订阅操作按需通过同源请求取得凭证，并在触发按钮附近显示结果。
+缺少 `APP_ENV` 时，应用与会话均采用生产默认值。即使没有设置 `APP_DOMAIN`，生产模式也拒绝明文 HTTP；不要用开发模式绕过。托管安装仍显式写入生产环境与 Secure Cookie。订阅操作按需通过同源请求取得凭证，并在触发按钮附近显示结果。
 
 用户能打开个人中心但订阅目录为空时，可从管理端核对该账号或设备的签名应用回执、有效配额及节点心跳。轮换凭证须等待节点确认后再获取新配置。 [订阅状态](../panel/docs/vasmax/subscription-center.md)
+
+管理 API 响应不允许缓存。新增管理操作日志仅保存路由模板、操作者、时间、来源 IP、HTTP 状态、数字目标 ID，以及断开连接操作的经校验摘要；不再复制请求正文，也不会自动删除已有日志。
+
+不要在客户端关闭证书验证（`allowInsecure` / `skip-cert-verify`）。面板 HTTPS 不会自动给节点协议加密：节点也必须使用带服务端认证的安全配置。TLS 保护传输内容但不能阻止旁观者记录流量元数据，也不能保护已失陷的服务器或客户端。
+
+远程订阅的添加与拉取仅支持 HTTPS。旧 HTTP 来源仍可在菜单中删除，但不再拉取；请替换或删除后重新发布。如果曾用 HTTP 传输过带令牌的订阅链接，请轮换相关凭据。
 
 管理员密保卡的格值属于登录凭证。面板的历史文档只描述操作，当前工作区不再包含完整卡片图片。
 

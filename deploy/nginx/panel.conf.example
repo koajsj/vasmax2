@@ -17,10 +17,14 @@ server {
         try_files $uri =404;
     }
 
-    location / {
+    # Only public entry paths redirect. Never echo plaintext API/subscription URLs or query strings.
+    location ~ "^/(?:admin/?|account)?$" {
         if ($request_method !~ "^(GET|HEAD)$") { return 405; }
-        return 308 https://$host$request_uri;
+        if ($args != "") { return 400; }
+        return 308 https://$host$uri;
     }
+
+    location / { return 400; }
 }
 
 # TLS site
