@@ -144,17 +144,17 @@ type connectionInfo struct {
 // Engine owns admission and accounts for bytes reported by one core adapter.
 // All shared quota, limit and lifecycle state is protected by mu.
 type Engine struct {
-	mu            sync.Mutex
-	coreType      string
-	journal       *journal
-	accounts      map[int64]*accountState
-	expiresAt     time.Time
-	flows         map[string]*Flow
-	users         map[int64]map[string]*Flow
-	devices       map[string]map[string]*Flow
-	inFlight      chan struct{}
-	waiting       map[string]chan struct{}
-	unsavedCloses map[string]journalEntry
+	mu        sync.Mutex
+	coreType  string
+	journal   *journal
+	accounts  map[int64]*accountState
+	expiresAt time.Time
+	flows     map[string]*Flow
+	users     map[int64]map[string]*Flow
+	devices   map[string]map[string]*Flow
+	inFlight  chan struct{}
+	waiting   map[string]chan struct{}
+	recovery  journalRecovery
 }
 
 // Flow owns a single routed TCP stream or UDP association.
@@ -356,11 +356,11 @@ func (e *Engine) finish(f *Flow) {
 	closedAt := time.Unix(max(time.Now().Unix(), f.info.LastSeen), 0)
 	entry := f.entry("closed", "", "", 0, closedAt)
 	if err := e.journal.event(entry); err != nil {
-		if e.unsavedCloses == nil {
+		if e.recovery.closures == nil {
 			log.Printf("flowcore %s: connection closure could not be saved; journal recovery pending", e.coreType)
-			e.unsavedCloses = make(map[string]journalEntry)
+			e.recovery.closures = make(map[string]journalEntry)
 		}
-		e.unsavedCloses[f.info.ID] = entry
+		e.recovery.closures[f.info.ID] = entry
 	}
 	delete(e.flows, f.info.ID)
 	indexRemove(e.users, f.info.UserID, f)
@@ -502,6 +502,12 @@ func (f *Flow) transfer(ctx context.Context, upload bool, requested int, domain,
 			entry.Bytes = int64(n)
 		}
 		if settleErr := e.journal.commit(reservation.ID, entry); settleErr != nil {
+			if entry.Kind == "transfer" {
+				if e.recovery.settlements == nil {
+					e.recovery.settlements = make(map[string]journalEntry)
+				}
+				e.recovery.settlements[reservation.ID] = entry
+			}
 			err = settleErr
 		} else if entry.Kind == "transfer" {
 			now := time.Now()

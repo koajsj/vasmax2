@@ -92,6 +92,12 @@ type journal struct {
 	grantDayFloor int64
 }
 
+// Only unsynced results from this process are eligible for in-place recovery.
+type journalRecovery struct {
+	settlements map[string]journalEntry
+	closures    map[string]journalEntry
+}
+
 // JournalWatermark describes a quiesced WAL without exposing connection records.
 type JournalWatermark struct {
 	Protocol      int    `json:"flowcore_protocol"`
@@ -170,7 +176,7 @@ func openJournal(path string) (*journal, error) {
 		return nil, err
 	}
 	j := newJournal(file, lock, path)
-	if err := j.recover(nil, nil); err != nil {
+	if err := j.recover(nil, journalRecovery{}); err != nil {
 		j.close()
 		return nil, err
 	}
@@ -217,13 +223,13 @@ func (j *journal) replay() (partial bool, err error) {
 
 // reopen replays under the existing exclusive lock after all writers have
 // stopped. A failed write or sync may already have reached the file.
-func (j *journal) reopen(closures map[string]journalEntry) (*journal, error) {
+func (j *journal) reopen(results journalRecovery) (*journal, error) {
 	file, err := openPrivateFile(j.path, syscall.O_RDWR)
 	if err != nil {
 		return nil, err
 	}
 	replayed := newJournal(file, j.lock, j.path)
-	if err := replayed.recover(j, closures); err != nil {
+	if err := replayed.recover(j, results); err != nil {
 		_ = replayed.file.Close()
 		return nil, err
 	}
@@ -231,7 +237,7 @@ func (j *journal) reopen(closures map[string]journalEntry) (*journal, error) {
 	return replayed, nil
 }
 
-func (j *journal) recover(previous *journal, closures map[string]journalEntry) error {
+func (j *journal) recover(previous *journal, results journalRecovery) error {
 	partial, err := j.replay()
 	if err != nil {
 		return err
@@ -271,12 +277,16 @@ func (j *journal) recover(previous *journal, closures map[string]journalEntry) e
 		}
 	}
 	for id, intent := range j.intents {
-		if err := j.commit(id, intent.Entry); err != nil {
+		entry, known := results.settlements[id]
+		if !known {
+			entry = intent.Entry
+		}
+		if err := j.commit(id, entry); err != nil {
 			return err
 		}
 	}
 	for id, entry := range j.open {
-		if closed, ok := closures[id]; ok {
+		if closed, ok := results.closures[id]; ok {
 			entry = closed
 		} else {
 			entry.Kind = "lost"

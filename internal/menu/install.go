@@ -539,6 +539,10 @@ func (m *InstallMenu) installCombination() {
 
 	// 生成 inbound 配置文件
 	PrintInfo("正在生成协议配置...")
+	if err := roster.SaveInitial(); err != nil {
+		PrintError(fmt.Sprintf("保存初始账号失败: %v", err))
+		return
+	}
 	apiUsers := make([]*api.User, 0, len(users))
 	for _, u := range users {
 		apiUsers = append(apiUsers, u.ToAPIUser())
@@ -670,11 +674,6 @@ func (m *InstallMenu) installCombination() {
 	}
 	if (hasXrayProto && !status["xray"].Running) || (hasSingBoxProto && !status["singbox"].Running) {
 		PrintError("本次安装所需的代理核心未运行")
-		return
-	}
-
-	if err := roster.SaveInitial(); err != nil {
-		PrintError(fmt.Sprintf("保存初始账号失败: %v", err))
 		return
 	}
 
@@ -906,6 +905,10 @@ func (m *InstallMenu) installReality() {
 
 	// 7. 生成 inbound 配置文件（区分 Xray 和 sing-box）
 	PrintInfo("正在生成配置...")
+	if err := roster.SaveInitial(); err != nil {
+		PrintError(fmt.Sprintf("保存初始账号失败: %v", err))
+		return
+	}
 	apiUsers := make([]*api.User, 0, len(users))
 	for _, u := range users {
 		apiUsers = append(apiUsers, u.ToAPIUser())
@@ -1008,10 +1011,6 @@ func (m *InstallMenu) installReality() {
 	status := m.coreMgr.GetStatus()
 	if (hasXrayProto && !status["xray"].Running) || (hasSingBoxProto && !status["singbox"].Running) {
 		PrintError("本次安装所需的代理核心未运行")
-		return
-	}
-	if err := roster.SaveInitial(); err != nil {
-		PrintError(fmt.Sprintf("保存初始账号失败: %v", err))
 		return
 	}
 	criticalComplete = true

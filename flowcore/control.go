@@ -165,7 +165,11 @@ func parseBody(w http.ResponseWriter, r *http.Request, limit int64, value any) (
 func (c *control) health(w http.ResponseWriter, _ *http.Request) {
 	e := c.engine
 	e.mu.Lock()
-	broken, id, version := e.journal.broken, e.journal.id, e.journal.version
+	broken, id := e.journal.broken, e.journal.id
+	var version int64
+	if time.Now().Before(e.expiresAt) {
+		version = e.journal.version
+	}
 	e.mu.Unlock()
 	if broken {
 		http.Error(w, "journal unavailable", http.StatusServiceUnavailable)
@@ -358,7 +362,7 @@ func (c *control) state(w http.ResponseWriter, r *http.Request) {
 	ttl := time.Unix(request.ExpiresAt, 0).Sub(now)
 	if e.journal.broken || request.Version <= 0 || ttl <= 0 || ttl > maxLease ||
 		request.Version < e.journal.version ||
-		(request.Version == e.journal.version && (e.expiresAt.IsZero() || c.hash != hash)) {
+		(request.Version == e.journal.version && (!now.Before(e.expiresAt) || c.hash != hash)) {
 		e.mu.Unlock()
 		http.Error(w, "policy is expired, superseded or unavailable", http.StatusConflict)
 		return
@@ -483,16 +487,16 @@ func (e *Engine) sweep() {
 				nextRecovery = now.Add(30 * time.Second)
 				// Stop accepting the old lease until the node applies policy again.
 				e.expiresAt = time.Time{}
-				previous, closures := e.journal, e.unsavedCloses
+				previous, results := e.journal, e.recovery
 				e.mu.Unlock()
-				replayed, err := previous.reopen(closures)
+				replayed, err := previous.reopen(results)
 				if err != nil {
 					log.Printf("flowcore %s: journal recovery still pending", e.coreType)
 					continue
 				}
 				e.mu.Lock()
 				e.journal = replayed
-				e.unsavedCloses = nil
+				e.recovery = journalRecovery{}
 				log.Printf("flowcore %s: journal recovered; waiting for a new policy", e.coreType)
 			}
 			e.mu.Unlock()

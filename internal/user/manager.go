@@ -236,7 +236,8 @@ func (m *Manager) AddLocalUser(uuid, email string) error {
 }
 
 // PrepareInstallRoster serializes config generation and rollback with local
-// account changes. The default is staged until the core has started.
+// account changes. Persist the default under this lock before publishing an
+// inbound that references it. A successful rollback restores the old roster.
 func (m *Manager) PrepareInstallRoster(defaultUUID, email string) (*InstallRoster, error) {
 	lock, err := m.lockLocalMutation()
 	if err != nil {

@@ -215,13 +215,6 @@ func (m *Manager) CreateSnapshot(rosterPath string, extraPaths ...string) (*Snap
 func (m *Manager) Rollback(snap *Snapshot) error {
 	defer snap.lock.Close()
 	var errs []error
-	if snap.LocalRoster != nil {
-		// Local accounts can be restored under the caller's lock even if
-		// systemd cannot stop a core. Report both failures if necessary.
-		if err := restoreBackupItem(*snap.LocalRoster); err != nil {
-			errs = append(errs, fmt.Errorf("恢复本地账号: %w", err))
-		}
-	}
 	services := snap.Services
 	if len(snap.ServiceStates) > 0 {
 		services = make([]string, 0, len(snap.ServiceStates))
@@ -230,7 +223,7 @@ func (m *Manager) Rollback(snap *Snapshot) error {
 		}
 	}
 	if err := stopRollbackServices(services); err != nil {
-		return errors.Join(errors.Join(errs...), fmt.Errorf("回滚前无法停止核心服务，核心配置未恢复: %w", err))
+		return fmt.Errorf("回滚前无法停止核心服务，保留当前配置、本地账号和快照 %s: %w", snap.directory, err)
 	}
 
 	// Restore all files and unit enablement before starting any service.
@@ -296,7 +289,15 @@ func (m *Manager) Rollback(snap *Snapshot) error {
 
 	if err := errors.Join(errs...); err != nil {
 		m.logError("回滚部分失败，请检查日志并手动恢复")
-		return fmt.Errorf("回滚部分失败: %w", err)
+		return fmt.Errorf("回滚部分失败，保留当前本地账号和快照 %s: %w", snap.directory, err)
+	}
+
+	// Retain the installed account while any active or partially restored core
+	// could still reference it. The caller holds the roster mutation lock.
+	if snap.LocalRoster != nil {
+		if err := restoreBackupItem(*snap.LocalRoster); err != nil {
+			return fmt.Errorf("恢复本地账号失败，保留快照 %s: %w", snap.directory, err)
+		}
 	}
 
 	if len(snap.Services) > 0 {
