@@ -296,9 +296,10 @@ install_prerequisites() {
 
 check_free_space() {
     local destination="$1" minimum_kib="$2" available
-    available="$(df -Pk -- "$destination" | awk 'NR == 2 {print $4}')" || return 1
-    [[ "$available" =~ ^[0-9]+$ ]] && ((available >= minimum_kib)) ||
-        die "可用磁盘空间低于本地准备所需底线：$destination（$((minimum_kib / 1024 / 1024)) GiB）。"
+    available="$(df -Pk -- "$destination" | awk 'NR == 2 {print $4}')" && [[ "$available" =~ ^[0-9]+$ ]] ||
+        { die "无法读取可用磁盘空间：$destination。"; return 1; }
+    ((available >= minimum_kib)) ||
+        die "$destination 可用 $((available / 1024)) MiB，本次至少需要 $(((minimum_kib + 1023) / 1024)) MiB。"
 }
 
 setup_state() {
@@ -497,7 +498,34 @@ set_current() {
     sync "$deploy_state"
 }
 
+backup_size_kib() {
+    if (($# == 0)); then
+        printf '0\n'
+        return
+    fi
+    local size
+    size="$(du -skx --apparent-size --total -- "$@" | awk 'END {print $1}')" &&
+        [[ "$size" =~ ^(0|[1-9][0-9]{0,15})$ ]] || return 1
+    printf '%s\n' "$size"
+}
+
+check_backup_space() {
+    # Allow for archive metadata, temporary files, and growth during the capture.
+    local estimate_kib=262144 component_kib
+    if ((has_node)); then
+        component_kib="$(node_backup_size_kib)" || { die '无法估算节点备份空间，服务尚未停写。'; return 1; }
+        estimate_kib=$((estimate_kib + component_kib))
+    fi
+    if ((has_panel && !init_panel)); then
+        component_kib="$(panel_backup_size_kib)" || { die '无法估算面板备份空间，服务尚未停写。'; return 1; }
+        estimate_kib=$((estimate_kib + component_kib))
+    fi
+    check_free_space "$backup_root" "$estimate_kib" || return 1
+    message "备份空间预检通过，预计至少需要 $(((estimate_kib + 1023) / 1024)) MiB。"
+}
+
 create_backup() {
+    check_backup_space || return 1
     backup_dir="$(mktemp -d "$backup_root/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX")"
     printf '%s\n' "$mode" > "$backup_dir/mode"
     printf '%s\n' "$old_revision" > "$backup_dir/revision"
@@ -921,6 +949,9 @@ finish() {
     trap - EXIT INT TERM
     if ((rc != 0)); then
         message "操作 $operation 在 $step 失败，退出码 $rc。"
+        if [[ "$step" == backup && -n "$backup_dir" && -d "$backup_dir" && ! -e "$backup_dir/SHA256SUMS" ]]; then
+            message "未封存的备份文件保留在 $backup_dir。"
+        fi
         case "$step" in
             environment|source|staging)
                 message '服务切换尚未开始。解决上方依赖、GitHub 凭据或磁盘问题后，重新运行原命令。'
@@ -1251,7 +1282,7 @@ main_vps() {
             verify_release "$candidate" "$revision"
             step="$operation"
             if [[ "$operation" == backup ]]; then
-                if ((has_panel)); then panel_check_engine; panel_check_backup_scope; fi
+                if ((has_panel)); then panel_check_engine; fi
                 create_backup
                 transaction=1
                 save_transaction

@@ -31,6 +31,8 @@ services:
     command: ["/bin/sh", "/octane-start.sh"]
   horizon:
     <<: *panel
+    stop_signal: SIGTERM
+    stop_grace_period: 110s
     command: ["php", "artisan", "horizon"]
   scheduler:
     <<: *panel

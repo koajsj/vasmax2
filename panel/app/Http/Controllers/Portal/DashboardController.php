@@ -95,10 +95,10 @@ final class DashboardController extends Controller
             }
             unset($group);
             $data['catalog'] = $subscription;
-            $data['devices'] = $this->devices($user, $page);
+            $data['devices'] = $this->devices($user, $page, includeTelemetry: false);
             $data['selectedDevice'] = $selectedDevice;
         } elseif ($section === 'devices') {
-            $data['devices'] = $this->devices($user, $page);
+            $data['devices'] = $this->devices($user, $page, includeTelemetry: true);
             $traffic = app(FlowStatistics::class)->devices((int) $user->id, time(),
                 deviceIds: array_column($data['devices']['items'], 'id'));
             $data['traffic'] = array_column($traffic['devices'], null, 'device_id');
@@ -133,14 +133,18 @@ final class DashboardController extends Controller
             ->header('Referrer-Policy', 'no-referrer');
     }
 
-    private function devices(User $user, int $page): array
+    private function devices(User $user, int $page, bool $includeTelemetry): array
     {
-        $result = app(DeviceRegistry::class)->list($user, null, $page, 20);
+        $registry = app(DeviceRegistry::class);
+        $result = $registry->list($user, null, $page, 20);
         if (!$result->items() && $page > 1) {
-            $result = app(DeviceRegistry::class)->list($user, null, 1, 20);
+            $result = $registry->list($user, null, 1, 20);
         }
+        $items = $result->items();
         return [
-            'items' => app(DeviceTelemetry::class)->forDevices($result->items(), includePeer: true),
+            'items' => $includeTelemetry
+                ? app(DeviceTelemetry::class)->forDevices($items, includePeer: true)
+                : array_map(static fn (VasmaXDevice $device): array => $device->registryData(), $items),
             'page' => $result->currentPage(), 'has_more' => $result->hasMorePages(),
         ];
     }

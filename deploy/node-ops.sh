@@ -344,6 +344,17 @@ node_stop() {
     done
 }
 
+node_backup_size_kib() {
+    local path paths=()
+    for path in "${node_include[@]}"; do
+        if [[ -d "/$path" ]]; then paths+=("/$path"); fi
+    done
+    for path in "${node_runtime_paths[@]}"; do
+        if [[ -f "$path" ]]; then paths+=("$path"); fi
+    done
+    backup_size_kib "${paths[@]}"
+}
+
 node_backup() {
     local path index kind artifact inspector expected hash paths=() runtime_files=()
     for index in "${!node_runtime_paths[@]}"; do

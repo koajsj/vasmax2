@@ -591,6 +591,40 @@ panel_check_backup_scope() {
     fi
 }
 
+panel_backup_volume_path() {
+    local service="$1" destination="$2" id path
+    id="$(panel_compose ps -a -q "$service")" && [[ "$id" =~ ^[0-9a-f]{12,64}$ ]] ||
+        { panel_fail "无法识别备份所需的 $service 容器。"; return 1; }
+    path="$(panel_docker inspect --format "{{range .Mounts}}{{if and (eq .Type \"volume\") (eq .Driver \"local\") (eq .Destination \"$destination\")}}{{println .Source}}{{end}}{{end}}" "$id")" &&
+        [[ "$path" == /* && "$path" != / && "$path" != *$'\n'* && -d "$path" ]] ||
+        { panel_fail "无法识别备份所需的 $service 本地数据卷。"; return 1; }
+    printf '%s\n' "$path"
+}
+
+panel_backup_size_kib() {
+    local candidate="$previous" mysql_path redis_path mysql_kib redis_kib redis_running redis_bytes app_kib
+    local paths=("$deploy_state/panel/storage" "$deploy_config/panel")
+    panel_check_backup_scope || return 1
+    mysql_path="$(panel_backup_volume_path database /var/lib/mysql)" &&
+        redis_path="$(panel_backup_volume_path redis /data)" || return 1
+    mysql_kib="$(backup_size_kib "$mysql_path")" && redis_kib="$(backup_size_kib "$redis_path")" || return 1
+    redis_running="$(panel_compose ps -q redis)" || return 1
+    if [[ -n "$redis_running" ]]; then
+        redis_bytes="$(panel_compose exec -T redis sh -ec '
+            export REDISCLI_AUTH="$REDIS_PASSWORD"
+            exec timeout 6 redis-cli --raw INFO memory
+        ' | awk -F: '$1 == "used_memory" {sub(/\r$/, "", $2); print $2}')" &&
+            [[ "$redis_bytes" =~ ^(0|[1-9][0-9]{0,15})$ ]] ||
+            { panel_fail '无法读取运行中 Redis 的内存用量。'; return 1; }
+        if (((redis_bytes + 1023) / 1024 > redis_kib)); then redis_kib=$(((redis_bytes + 1023) / 1024)); fi
+    fi
+    if [[ -d "$panel_web_root/letsencrypt" ]]; then paths+=("$panel_web_root/letsencrypt"); fi
+    app_kib="$(backup_size_kib "${paths[@]}")" || return 1
+    # SQL literals and hex-encoded BLOBs can exceed their stored size. Redis
+    # may need room for both a temporary RDB and the archived copy.
+    printf '%s\n' "$((3 * mysql_kib + 2 * redis_kib + app_kib))"
+}
+
 panel_backup() {
     local candidate="$previous" db_container redis_container nontransactional temp
     panel_check_backup_scope || return 1

@@ -48,7 +48,9 @@ services:
     image: ${PANEL_IMAGE:?missing panel image}
     restart: unless-stopped
     logging: *service-logging
-    stop_grace_period: 45s
+    # Covers Horizon's 70s plus the other Supervisor processes' stop windows.
+    stop_signal: SIGTERM
+    stop_grace_period: 110s
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
