@@ -511,17 +511,18 @@ backup_size_kib() {
 
 check_backup_space() {
     # Allow for archive metadata, temporary files, and growth during the capture.
-    local estimate_kib=262144 component_kib
+    local margin_kib=262144 component_kib
+    local estimate_kib=$margin_kib
     if ((has_node)); then
         component_kib="$(node_backup_size_kib)" || { die '无法估算节点备份空间，服务尚未停写。'; return 1; }
         estimate_kib=$((estimate_kib + component_kib))
     fi
     if ((has_panel && !init_panel)); then
-        component_kib="$(panel_backup_size_kib)" || { die '无法估算面板备份空间，服务尚未停写。'; return 1; }
+        component_kib="$(panel_backup_size_kib "$margin_kib")" || { die '面板备份空间预检失败，服务尚未停写。'; return 1; }
         estimate_kib=$((estimate_kib + component_kib))
     fi
     check_free_space "$backup_root" "$estimate_kib" || return 1
-    message "备份空间预检通过，预计至少需要 $(((estimate_kib + 1023) / 1024)) MiB。"
+    message "备份空间预检通过，备份目录所在文件系统预计至少需要 $(((estimate_kib + 1023) / 1024)) MiB。"
 }
 
 create_backup() {

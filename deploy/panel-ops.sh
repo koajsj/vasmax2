@@ -603,6 +603,7 @@ panel_backup_volume_path() {
 
 panel_backup_size_kib() {
     local candidate="$previous" mysql_path redis_path mysql_kib redis_kib redis_running redis_bytes app_kib
+    local margin_kib="$1" redis_fs backup_fs redis_archive_kib
     local paths=("$deploy_state/panel/storage" "$deploy_config/panel")
     panel_check_backup_scope || return 1
     mysql_path="$(panel_backup_volume_path database /var/lib/mysql)" &&
@@ -620,9 +621,17 @@ panel_backup_size_kib() {
     fi
     if [[ -d "$panel_web_root/letsencrypt" ]]; then paths+=("$panel_web_root/letsencrypt"); fi
     app_kib="$(backup_size_kib "${paths[@]}")" || return 1
-    # SQL literals and hex-encoded BLOBs can exceed their stored size. Redis
-    # may need room for both a temporary RDB and the archived copy.
-    printf '%s\n' "$((3 * mysql_kib + 2 * redis_kib + app_kib))"
+    redis_fs="$(stat -Lc %d -- "$redis_path")" && backup_fs="$(stat -Lc %d -- "$backup_root")" ||
+        { panel_fail '无法识别 Redis 数据卷或备份目录所在的文件系统。'; return 1; }
+    # SAVE writes its temporary RDB in /data before the RDB is copied to the archive.
+    redis_archive_kib=$redis_kib
+    if [[ "$redis_fs" == "$backup_fs" ]]; then
+        redis_archive_kib=$((redis_archive_kib + redis_kib))
+    else
+        check_free_space "$redis_path" "$((redis_kib + margin_kib))" || return 1
+    fi
+    # SQL literals and hex-encoded BLOBs can exceed their stored size.
+    printf '%s\n' "$((3 * mysql_kib + redis_archive_kib + app_kib))"
 }
 
 panel_backup() {
