@@ -196,7 +196,7 @@ final class FlowPolicy
         $ids = $users->pluck('id')->all();
         $day = gmdate('Y-m-d', $now);
         $month = gmdate('Y-m', $now);
-        $periods = DB::table('v2_vasmax_traffic_periods')->whereIntegerInRaw('user_id', $ids)
+        $periods = DB::table(PeriodUsage::TABLE)->whereIntegerInRaw('user_id', $ids)
             ->whereIn('period', [$day, $month])->lockForUpdate()->get()->groupBy('user_id');
         $grants = DB::table(self::GRANTS)->whereIntegerInRaw('user_id', $ids)
             ->where(function ($query): void {
@@ -374,6 +374,9 @@ final class FlowPolicy
             $limit = $user->{$key . '_quota_bytes'};
             if ($limit !== null) {
                 $summary = $usage->firstWhere('period', $period);
+                if (TrafficLedger::hasUnattributedUsage($summary)) {
+                    return null;
+                }
                 $spent = $this->addBytes((int) ($summary?->upload_bytes ?? 0), (int) ($summary?->download_bytes ?? 0));
                 $remaining = min($remaining, (int) $limit - $spent - $outstanding);
             }
@@ -459,6 +462,11 @@ final class FlowPolicy
     private function addBytes(int $left, int $right): int
     {
         return $left > PHP_INT_MAX - $right ? PHP_INT_MAX : $left + $right;
+    }
+
+    public static function requiresManagedFlow(User $user): bool
+    {
+        return config('vasmax.require_flow_core') || $user->daily_quota_bytes !== null || $user->monthly_quota_bytes !== null;
     }
 
     public static function requiredCore(Server $server): ?string

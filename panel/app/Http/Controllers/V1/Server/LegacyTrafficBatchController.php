@@ -27,6 +27,7 @@ final class LegacyTrafficBatchController
             'events.*.sequence' => ['required', 'integer:strict', 'min:1', 'max:100'],
             'events.*.upload_bytes' => ['required', 'integer:strict', 'min:0', 'max:9000000000000'],
             'events.*.download_bytes' => ['required', 'integer:strict', 'min:0', 'max:9000000000000'],
+            'events.*.measurement_status' => ['sometimes', 'required', 'in:measured,counter_reset'],
             'events.*.sample_start' => ['required', 'integer:strict', 'min:1'],
             'events.*.collected_at' => ['required', 'integer:strict', 'min:1', 'max:' . (time() + LegacyTrafficLedger::MAX_FUTURE_SAMPLE_SECONDS)],
         ])->validate();

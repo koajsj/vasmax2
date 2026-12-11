@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"vasmax/internal/security"
 	"vasmax/pkg/downloader"
@@ -238,7 +239,7 @@ func validGeoDigest(digest string) bool {
 }
 
 // The cross-process maintenance lock is held. No live downloader can be using
-// a directory with this reserved prefix and MkdirTemp's numeric suffix.
+// a directory with this reserved prefix and MkdirTemp's 1–10 digit uint32 suffix.
 func cleanGeoStages() error {
 	entries, err := os.ReadDir(xrayGeoDir)
 	if err != nil {
@@ -315,12 +316,74 @@ func syncGeoDirectory(dir string) error {
 
 // InstallGeoDataCron 安装 GeoData 自动更新定时任务
 func InstallGeoDataCron() error {
-	if err := os.MkdirAll(geoDataLogDir, 0755); err != nil {
-		return fmt.Errorf("create vasmax log dir: %w", err)
+	unlock, err := lockCoreMaintenance()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	cronDir := filepath.Dir(geoDataCronPath)
+	logParent := filepath.Dir(geoDataLogDir)
+	for _, dir := range []string{filepath.Dir(cronDir), cronDir, filepath.Dir(logParent), logParent} {
+		if err := checkGeoCronDirectory(dir); err != nil {
+			return err
+		}
 	}
 	cronLine := `SHELL=/bin/sh
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 0 4 * * * root /usr/local/bin/VasmaX -c /etc/vasmax/config.yaml --update-geodata >> /var/log/vasmax/geodata-update.log 2>&1
 `
-	return os.WriteFile(geoDataCronPath, []byte(cronLine), 0644)
+	existing, err := os.Lstat(geoDataCronPath)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return err
+	default:
+		if !existing.Mode().IsRegular() || !rootOwns(existing) || existing.Mode().Perm()&0022 != 0 ||
+			existing.Size() != int64(len(cronLine)) {
+			return fmt.Errorf("保留未确认归属或自定义的 GeoData 定时任务: %s", geoDataCronPath)
+		}
+		content, err := os.ReadFile(geoDataCronPath)
+		if err != nil {
+			return err
+		}
+		if string(content) != cronLine {
+			return fmt.Errorf("保留自定义 GeoData 定时任务: %s", geoDataCronPath)
+		}
+	}
+
+	if err := os.Mkdir(geoDataLogDir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if err := checkGeoCronDirectory(geoDataLogDir); err != nil {
+		return err
+	}
+	logPath := filepath.Join(geoDataLogDir, "geodata-update.log")
+	if info, err := os.Lstat(logPath); err == nil {
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !info.Mode().IsRegular() || !ok || stat.Uid != 0 || stat.Nlink != 1 || info.Mode().Perm()&0022 != 0 {
+			return fmt.Errorf("GeoData 日志必须是 root 独占的普通文件: %s", logPath)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Leave an already-installed schedule and its file metadata intact.
+	if existing != nil {
+		return nil
+	}
+	if err := security.AtomicWrite(geoDataCronPath, []byte(cronLine), 0644); err != nil {
+		return err
+	}
+	return syncGeoDirectory(cronDir)
+}
+
+func checkGeoCronDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || !rootOwns(info) || info.Mode().Perm()&0022 != 0 {
+		return fmt.Errorf("GeoData 定时任务所用目录必须仅由 root 写入: %s", path)
+	}
+	return nil
 }

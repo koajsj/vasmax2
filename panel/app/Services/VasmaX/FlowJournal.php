@@ -15,6 +15,7 @@ final class FlowJournal
         private readonly FlowPolicy $policy,
         private readonly FlowStatistics $statistics,
         private readonly FlowConnectionHistory $history,
+        private readonly FlowReceiptBlocks $blocks,
     ) {}
 
     public function ingest(VasmaXNodeCredential $credential, string $core, string $journalId, array $events, int $now): array
@@ -25,7 +26,7 @@ final class FlowJournal
         TrafficCutover::requireReady($credential, $server, $now);
         $journalKey = ['server_id' => $serverId, 'core' => $core, 'journal_id' => $journalId];
         $journals = DB::table('v2_vasmax_flow_journals');
-        $journal = (clone $journals)->where($journalKey)->first();
+        $journal = (clone $journals)->where($journalKey)->lockForUpdate()->first();
         if ($journal === null) {
             // A delayed first batch can outlive a protocol change or credential rotation.
             $offered = DB::table('v2_vasmax_flow_state')->where($journalKey)->exists()
@@ -37,16 +38,15 @@ final class FlowJournal
         $rowId = $journal === null ? $journals->insertGetId($journalKey) : (int) $journal->id;
         $ack = end($events)['sequence'];
 
-        $previous = DB::table('v2_vasmax_flow_event_receipts')->where('journal_row_id', $rowId)
-            ->whereBetween('sequence', [$events[0]['sequence'], min($lastSequence, $ack)])
-            ->pluck('payload_hash', 'sequence');
+        $previous = $this->blocks->replayHashes($rowId, $events[0]['sequence'], min($lastSequence, $ack),
+            (int) ($journal->packed_sequence ?? 0));
         $new = [];
         $receipts = [];
         foreach ($events as $event) {
             $sequence = $event['sequence'];
             $hash = hash('sha256', json_encode($event, JSON_THROW_ON_ERROR));
             if ($sequence <= $lastSequence) {
-                $expected = $previous->get($sequence);
+                $expected = $previous[$sequence] ?? null;
                 abort_unless(is_string($expected) && hash_equals($expected, $hash), 409, 'Flow journal event conflict');
                 continue;
             }
@@ -63,7 +63,7 @@ final class FlowJournal
             $this->recordConnections($serverId, $rowId, $flows);
             $this->credit($serverId, $core, $journalId, $new, $users);
             $this->statistics->record($serverId, $core, $flows, $now);
-            DB::table('v2_vasmax_flow_event_receipts')->insert($receipts);
+            $this->blocks->store($receipts);
             (clone $journals)->where('id', $rowId)->update(['last_sequence' => $ack]);
         }
 
@@ -73,6 +73,19 @@ final class FlowJournal
             'accepted' => count($new),
             'duplicates' => count($events) - count($new),
         ];
+    }
+
+    public function compact(VasmaXNodeCredential $credential, string $core, string $journalId, int $acknowledged): int
+    {
+        // Same lock order as ingest. An ACK from a different journal or node
+        // cannot compact these receipts, even after rotation or a WAL rollback.
+        Server::query()->lockForUpdate()->findOrFail($credential->server_id);
+        $row = DB::table('v2_vasmax_flow_journals')->where([
+            'server_id' => $credential->server_id, 'core' => $core, 'journal_id' => $journalId,
+        ])->lockForUpdate()->first();
+        abort_unless($row !== null, 409, 'Flow WAL is not known to this panel');
+
+        return $this->blocks->pack($row, $acknowledged);
     }
 
     private function recordConnections(int $serverId, int $journalRowId, array $events): void
@@ -161,11 +174,7 @@ final class FlowJournal
             $up = !$uncertain && $event['direction'] === 'upload' ? $bytes : 0;
             $down = !$uncertain && $event['direction'] === 'download' ? $bytes : 0;
             foreach ([gmdate('Y-m-d', $seen), gmdate('Y-m', $seen)] as $period) {
-                $bucket = $userId . '|' . $period;
-                $periods[$bucket] ??= ['user_id' => $userId, 'period' => $period, 'upload_bytes' => 0, 'download_bytes' => 0, 'uncertain_events' => 0];
-                $periods[$bucket]['upload_bytes'] += $up;
-                $periods[$bucket]['download_bytes'] += $down;
-                $periods[$bucket]['uncertain_events'] += (int) $uncertain;
+                PeriodUsage::add($periods, $userId, $period, $up, $down, (int) $uncertain, 0);
             }
             if ($uncertain || $bytes === 0) {
                 continue;
@@ -185,12 +194,7 @@ final class FlowJournal
         foreach ($seals as $event) {
             $this->policy->sealGrant($serverId, $core, $journalId, $event['user_id'], $event['grant_id'], $event['recorded_at']);
         }
-        $table = DB::table('v2_vasmax_traffic_periods');
-        foreach ($periods as $period) {
-            $key = ['user_id' => $period['user_id'], 'period' => $period['period']];
-            $table->insertOrIgnore($key);
-            (clone $table)->where($key)->incrementEach(array_diff_key($period, $key));
-        }
+        PeriodUsage::record($periods);
         foreach ($changed as $user) {
             $user->saveOrFail();
         }

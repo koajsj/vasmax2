@@ -59,7 +59,7 @@
     </section>
     <section class="portal-card" aria-labelledby="account-traffic">
         <h2 id="account-traffic" class="text-lg font-semibold">分期流量 <small class="portal-muted font-normal">{{ $periods['timezone'] }}</small></h2>
-        <p class="portal-muted mt-2 text-sm">用量按已送达面板的计量记录汇总，包含不同核心适配器和旧节点统计。节点预留及未确认写入可能使当前可用额度低于账面值。</p>
+        <p class="portal-muted mt-2 text-sm">用量采用 UTC，仅汇总能归属到该周期的流量。节点预留和未确认写入可能减少当前可用额度。</p>
         <div class="grid gap-5 pt-4 sm:grid-cols-2">
             @foreach (['daily' => '今日', 'monthly' => '本月'] as $period => $label)
                 @php($bucket = $periods[$period])
@@ -71,7 +71,11 @@
                         <div><dt>已入账</dt><dd>{{ App\Support\PortalDisplay::bytes($bucket['used_bytes']) }}</dd></div>
                         <div><dt>账面剩余额度</dt><dd>{{ $bucket['quota_bytes'] === null ? '未设置' : App\Support\PortalDisplay::bytes($bucket['remaining_bytes']) }}</dd></div>
                     </dl>
-                    @if ($bucket['measurement_status'] === 'unknown')<p class="portal-muted text-sm">本期尚未收到计量记录。</p>@endif
+                    @if ($bucket['unattributed_events'] > 0)
+                        <p class="portal-muted text-sm">本期有无法归属的旧节点记录，实际用量未知。</p>
+                    @elseif ($bucket['measurement_status'] === 'unknown')
+                        <p class="portal-muted text-sm">本期暂无可核对的计量记录。</p>
+                    @endif
                     @if ($bucket['warning'])<p class="portal-muted text-sm">本期配额即将耗尽或已经用尽。</p>@endif
                     @if ($bucket['uncertain_events'])<p class="portal-muted text-sm">另有未确认的流量记录。</p>@endif
                 </div>

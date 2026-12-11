@@ -82,7 +82,7 @@ class SubscriptionCatalog
         $managed = VasmaXNodeCredential::query()->whereIntegerInRaw('server_id', $applied)
             ->whereNull('revoked_at')->whereBetween('last_seen_at', [$now - 180, $now])
             ->pluck('server_id', 'server_id')->all();
-        if (config('vasmax.require_flow_core')) {
+        if (FlowPolicy::requiresManagedFlow($user)) {
             $managed = array_intersect_key($managed, FlowPolicy::subscriptionCores($user, $now, $device->id)->all());
         }
         $servers = array_filter($servers, function (array $server) use ($managed): bool {
@@ -160,7 +160,12 @@ class SubscriptionCatalog
 
     public function serversFor(User $user, Request $request, bool $forDevice = false): array
     {
-        $servers = HookManager::filter('client.subscribe.servers', ServerService::getAvailableServers($user), $user, $request);
+        $available = ServerService::getAvailableServers($user);
+        $servers = HookManager::filter('client.subscribe.servers', $available, $user, $request);
+        if (FlowPolicy::requiresManagedFlow($user)) {
+            $eligible = array_fill_keys(array_column($available, 'id'), true);
+            $servers = array_filter($servers, fn (array $server): bool => isset($eligible[$server['id'] ?? null]));
+        }
         if ($forDevice || $servers === []) {
             return array_values($servers);
         }
@@ -176,11 +181,10 @@ class SubscriptionCatalog
         $applied = DB::table('v2_vasmax_node_account_apply')->whereIntegerInRaw('server_id', $recent->keys()->all())
             ->where('user_id', $user->id)->where('desired_enabled', true)->where('status', 'applied')
             ->where('credential_hash', hash('sha256', $user->uuid))->pluck('server_id', 'server_id');
-        $flow = config('vasmax.require_flow_core') ? FlowPolicy::subscriptionCores($user, $now) : null;
 
         foreach ($servers as $index => $server) {
             $id = $server['id'] ?? null;
-            if (($flow !== null && ($id === null || !$flow->has($id))) || ($id !== null && $credentials->has($id) && !$applied->has($id))) {
+            if ($id !== null && $credentials->has($id) && !$applied->has($id)) {
                 unset($servers[$index]);
             } elseif ($id !== null && $applied->has($id) && $server['type'] === Server::TYPE_SOCKS) {
                 $servers[$index]['auth_username'] = 'user_' . $user->id;

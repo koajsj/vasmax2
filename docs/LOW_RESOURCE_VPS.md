@@ -19,6 +19,10 @@ Low 档以 1 核 / 1 GiB 为优化目标，2 GiB 用于评估 Standard 档的容
 | MySQL 初始值 | InnoDB buffer 96 MiB，最大连接 32，TempTable RAM 32 MiB | 128 MiB，最大连接 64，TempTable RAM 128 MiB | 默认同 Standard，通过托管环境文件调整 |
 | Redis 新建配置 | 私网、AOF、`noeviction`，96 MiB | 私网、AOF、`noeviction`，192 MiB | 初始 192 MiB，维护时可按观测调整 |
 
+托管 Compose 从 `/etc/vasmax2/panel/panel.env` 读取每个容器的可选硬限额。面板使用 `VASMAX_PANEL_CPUS` 和 `VASMAX_PANEL_MEM_LIMIT`，MySQL 使用 `VASMAX_MYSQL_CPUS` 和 `VASMAX_MYSQL_MEM_LIMIT`，Redis 使用 `VASMAX_REDIS_CPUS` 和 `VASMAX_REDIS_MEM_LIMIT`。CPU 以核为单位，支持小数。内存接受 Compose 容量单位，如 `m`。未配置或设为 `0` 表示该项不限，适用于全部资源档位。
+
+容器创建时应用硬限额。常规升级继续启动已有 MySQL 和 Redis 容器并沿用其设置。为已有存储容器调整限额需单独安排维护，先完成并核对备份。设置限额前按目标机实测给 Redis AOF 写时复制、MySQL 连接与临时表、面板和宿主进程预留内存，避免容器因内存不足被终止。
+
 两个独立面板 Compose 样例都使用同一个 Octane 启动脚本，Web 和 Horizon 使用同一档位。独立面板继续连接外部 MySQL，Redis 持久化取决于样例自己的设置。Custom 的队列进程数越界会使配置加载报错。节点系统状态采样失败时跳过这次状态上报，保留上次有效观测，由普通流量和签名心跳链路独立处理各自的数据。 [队列配置](../panel/config/horizon.php) · [状态采样](../internal/sysinfo/resource.go)
 
 Xray 托管 UDP 命中阻断路由后释放关联与队列。正常转发仍保留写前意向和写后结算的两次同步，减少线程或 CPU 的设置不能代替 WAL 存储延迟和实际吞吐验收。 [计量与恢复](../flowcore/README.md#预写日志和可观测性)

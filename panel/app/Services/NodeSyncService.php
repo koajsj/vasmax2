@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Models\Server;
 use App\Models\User;
 use App\Services\VasmaX\AccountPolicy;
-use App\Services\VasmaX\TrafficLedger;
+use App\Services\VasmaX\FlowPolicy;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
@@ -62,14 +62,12 @@ class NodeSyncService
             return;
 
         $servers = Server::inGroup((int) $user->group_id)->get();
-        $quotaAllows = null;
         foreach ($servers as $server) {
             if (!self::isNodeOnline($server->id))
                 continue;
 
-            if (!config('vasmax.require_flow_core') && $server->vasmax_drained_at === null
-                && !$user->proxyAccessBlocked() && $user->getRemainingTraffic() > 0 && AccountPolicy::permits($user, $server)
-                && ($quotaAllows ??= app(TrafficLedger::class)->allows($user))) {
+            if (!FlowPolicy::requiresManagedFlow($user) && $server->vasmax_drained_at === null
+                && !$user->proxyAccessBlocked() && $user->getRemainingTraffic() > 0 && AccountPolicy::permits($user, $server)) {
                 $rate = AccountPolicy::rateLimits($user)['total_mbps'];
                 self::push($server->id, 'sync.user.delta', [
                     'action' => 'add',

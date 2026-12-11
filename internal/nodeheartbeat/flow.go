@@ -95,17 +95,7 @@ func (c *Client) flowApply(ctx context.Context, core, journal string, version in
 	return err
 }
 
-func (c *Client) relayJournal(ctx context.Context, core string, engine *flowcontrol.Client, health flowcontrol.Health) (bool, error) {
-	if !health.JournalBoundAck {
-		return false, errors.New("flow core does not support journal-bound acknowledgements")
-	}
-	page, err := engine.Journal(ctx, 0)
-	if err != nil {
-		return false, err
-	}
-	if page.JournalID != health.JournalID {
-		return false, errors.New("flow journal identity changed")
-	}
+func (c *Client) relayJournal(ctx context.Context, core string, engine *flowcontrol.Client, page flowcontrol.Journal) (bool, error) {
 	if len(page.Items) == 0 {
 		return false, nil
 	}
@@ -140,22 +130,83 @@ func (c *Client) relayJournal(ctx context.Context, core string, engine *flowcont
 	return len(page.Items) == 128, engine.Ack(ctx, page.JournalID, previous)
 }
 
+const flowReceiptBlockSize = 1024
+
+func (c *Client) compactFlowReceipts(ctx context.Context, core string, page flowcontrol.Journal) (int64, error) {
+	body, err := json.Marshal(map[string]any{
+		"core": core, "journal_id": page.JournalID, "acknowledged": page.Acknowledged,
+	})
+	if err != nil {
+		return 0, err
+	}
+	data, err := c.post(ctx, "flow/compact", body)
+	if err != nil {
+		return 0, err
+	}
+	var result struct {
+		Data struct {
+			JournalID      string `json:"journal_id"`
+			PackedSequence int64  `json:"packed_sequence"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(data, &result) != nil || result.Data.JournalID != page.JournalID ||
+		result.Data.PackedSequence < 0 || result.Data.PackedSequence%flowReceiptBlockSize != 0 {
+		return 0, errors.New("flow receipt compaction acknowledgement mismatch")
+	}
+	// A previous WAL can replay safely against packed hashes. The panel may
+	// already have packed beyond the acknowledged point of that WAL.
+	return result.Data.PackedSequence, nil
+}
+
 // RunFlowJournal relays the durable ledger independently of short policy leases.
 func (c *Client) RunFlowJournal(ctx context.Context, logger *logrus.Logger, core string, engine *flowcontrol.Client) {
-	ticker := time.NewTicker(5 * time.Second)
+	const idleInterval = 5 * time.Second
+	// Keep draining a backlog, paced so two cores behind one IP stay below
+	// the panel's 240 requests/minute even when the panel responds immediately.
+	const backlogInterval = 600 * time.Millisecond
+	ticker := time.NewTicker(idleInterval)
 	defer ticker.Stop()
+	var compactAfter time.Time
+	var packed int64
+	var journalID string
 	for ctx.Err() == nil {
-		if health, err := engine.Health(ctx); err == nil {
-			for i := 0; i < 4 && ctx.Err() == nil; i++ {
-				more, err := c.relayJournal(ctx, core, engine, health)
-				if err != nil && ctx.Err() == nil {
-					logger.WithError(err).WithField("core", core).Warn("flow journal synchronization pending")
+		interval := idleInterval
+		if health, err := engine.Health(ctx); err == nil && health.JournalBoundAck {
+			page, err := engine.Journal(ctx, 0)
+			if err == nil && page.JournalID != health.JournalID {
+				err = errors.New("flow journal identity changed")
+			}
+			if err == nil {
+				if page.JournalID != journalID {
+					journalID, packed, compactAfter = page.JournalID, 0, time.Time{}
 				}
-				if err != nil || !more {
-					break
+				more, relayErr := c.relayJournal(ctx, core, engine, page)
+				err = relayErr
+				if err == nil && more {
+					interval = backlogInterval
+				}
+				if err == nil && page.Acknowledged-packed >= flowReceiptBlockSize && !time.Now().Before(compactAfter) {
+					// Report the durable watermark read from the core before
+					// this batch, never the just-received panel ACK.
+					packedThrough, compactErr := c.compactFlowReceipts(ctx, core, page)
+					if compactErr != nil {
+						// Older panels lack this optional endpoint. A failed
+						// compaction never prevents journal ingestion.
+						compactAfter = time.Now().Add(5 * time.Minute)
+						logger.WithError(compactErr).WithField("core", core).Debug("flow receipt compaction pending")
+					} else {
+						packed = packedThrough
+						compactAfter = time.Now().Add(4 * time.Second)
+					}
 				}
 			}
+			if err != nil && ctx.Err() == nil {
+				logger.WithError(err).WithField("core", core).Warn("flow journal synchronization pending")
+			}
+		} else if err == nil {
+			logger.WithField("core", core).Warn("flow core does not support journal-bound acknowledgements")
 		}
+		ticker.Reset(interval)
 		select {
 		case <-ctx.Done():
 			return

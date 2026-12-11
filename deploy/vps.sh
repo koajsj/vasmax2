@@ -604,17 +604,17 @@ save_transaction() {
 # Save each checkpoint before stopping writers so recovery can resume after interruption.
 capture_deployment_backup() {
     if ((has_node)); then
-        node_capture_runtime
+        node_capture_runtime || return 1
         node_quiesced=1
-        save_transaction
-        node_stop
-        node_backup
+        save_transaction || return 1
+        node_stop || return 1
+        node_backup || return 1
     fi
     if ((has_panel && !init_panel)); then
-        panel_capture_runtime
+        panel_capture_runtime || return 1
         panel_quiesced=1
-        save_transaction
-        panel_backup
+        save_transaction || return 1
+        panel_backup || return 1
     fi
     seal_backup
 }
@@ -789,9 +789,16 @@ verify_backup_contents() (
         IFS= read -r line < "$root/panel-migrations.tsv" && [[ "$line" == $'batch\tmigration' ]] || return 1
         if [[ "${meta[mysql_flow_ledger]}" == present ]]; then
             awk -F '\t' '
-                NR == 1 { if ($0 != "server_id\tcore\tjournal_id\tlast_sequence") exit 1; next }
-                NF != 4 || $1 !~ /^[1-9][0-9]*$/ || $2 !~ /^(xray|singbox)$/ ||
+                NR == 1 {
+                    header = "server_id\tcore\tjournal_id\tlast_sequence"
+                    if ($0 == header) fields = 4
+                    else if ($0 == header "\tpacked_sequence") fields = 5
+                    else exit 1
+                    next
+                }
+                NF != fields || $1 !~ /^[1-9][0-9]*$/ || $2 !~ /^(xray|singbox|sing-box)$/ ||
                     length($3) != 36 || $3 ~ /[^0-9a-f-]/ || $4 !~ /^(0|[1-9][0-9]*)$/ { exit 1 }
+                fields == 5 && ($5 !~ /^(0|[1-9][0-9]*)$/ || $5 + 0 > $4 + 0 || ($5 + 0) % 1024 != 0) { exit 1 }
                 seen[$1, $2, $3]++ { exit 1 }
             ' "$root/panel-flow-watermarks.tsv" || return 1
         fi

@@ -43,6 +43,7 @@ final class LegacyTrafficLedger
             $users = $this->authorizedUsers($server, array_column($batch['events'], 'user_id'), true);
             $raw = [];
             $charged = [];
+            $periods = [];
             $excluded = [];
             $accepted = 0;
             foreach ($batch['events'] as $event) {
@@ -58,15 +59,19 @@ final class LegacyTrafficLedger
                 ++$accepted;
                 $raw[$uid] ??= [0, 0];
                 $charged[$uid] ??= [0, 0];
+                $sample = [(int) floor($event['upload_bytes'] * $rate), (int) floor($event['download_bytes'] * $rate)];
+                PeriodUsage::sample($periods, $uid, ($event['measurement_status'] ?? null) === 'measured'
+                    ? $event['sample_start'] : null, $collectedAt, $now, ...$sample);
                 foreach (['upload_bytes', 'download_bytes'] as $direction => $key) {
                     $raw[$uid][$direction] += $event[$key];
                     if ($user->last_reset_at === null || $collectedAt >= $user->last_reset_at) {
-                        $charged[$uid][$direction] += (int) floor($event[$key] * $rate);
+                        $charged[$uid][$direction] += $sample[$direction];
                     }
                 }
             }
 
             $this->postCharges($charged, $now);
+            PeriodUsage::record($periods);
             if ($raw !== []) {
                 $server->rate = $rate;
                 $details = $server->toArray();
@@ -96,15 +101,19 @@ final class LegacyTrafficLedger
     {
         $this->validateRate($rate);
         $charged = [];
+        $periods = [];
         foreach ($raw as $id => [$up, $down]) {
+            $sample = [(int) round($up * $rate), (int) round($down * $rate)];
+            PeriodUsage::sample($periods, $id, null, $receivedAt, $receivedAt, ...$sample);
             $reset = $users->get($id)?->last_reset_at;
             // Coarse wall-clock equality cannot prove the old report belongs
             // after the reset. Keep it in history, not in the new quota.
             if ($reset === null || $receivedAt > (int) $reset) {
-                $charged[$id] = [(int) round($up * $rate), (int) round($down * $rate)];
+                $charged[$id] = $sample;
             }
         }
         $this->postCharges($charged, $receivedAt);
+        PeriodUsage::record($periods);
     }
 
     /** Fence serialized jobs from older releases against the cutover marker. */
@@ -131,11 +140,15 @@ final class LegacyTrafficLedger
         $users = User::query()->whereIntegerInRaw('id', array_keys($raw))->orderBy('id')->lockForUpdate()
             ->get(['id', 'last_reset_at'])->keyBy('id');
         $charged = [];
+        $periods = [];
+        $now = time();
         foreach ($raw as $id => [$up, $down]) {
             $user = $users->get($id);
             if ($user === null) {
                 continue;
             }
+            $sample = [(int) round($up * $rate), (int) round($down * $rate)];
+            PeriodUsage::sample($periods, $id, null, min($now, $nextDay - 1), $now, ...$sample);
             $reset = $user->last_reset_at;
             if ($reset !== null && (int) $reset >= $dayStart) {
                 if ((int) $reset < $nextDay) {
@@ -144,9 +157,10 @@ final class LegacyTrafficLedger
                 // Its known day is entirely before the current reset.
                 continue;
             }
-            $charged[$id] = [(int) round($up * $rate), (int) round($down * $rate)];
+            $charged[$id] = $sample;
         }
         $this->postCharges($charged, $dayStart);
+        PeriodUsage::record($periods);
     }
 
     private function postCharges(array $charged, int $at): void

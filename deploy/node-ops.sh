@@ -311,23 +311,30 @@ node_prepare() {
 }
 
 node_capture_runtime() {
-    local index status state enabled
-    mkdir -m 0700 -- "$backup_dir/node-runtime"
+    local index status state enabled manager_state=absent
+    mkdir -m 0700 -- "$backup_dir/node-runtime" || return 1
     for index in 0 1 2; do
         status=0
         node_unit_owned "$index" || status=$?
         ((status < 2)) || return 1
         if ((status == 1)); then
-            printf 'absent disabled\n' > "$backup_dir/node-runtime/service-$index"
+            printf 'absent disabled\n' > "$backup_dir/node-runtime/service-$index" || return 1
             continue
         fi
-        state="$(systemctl show "${node_units[index]}" --property=ActiveState --value)"
+        state="$(systemctl show "${node_units[index]}" --property=ActiveState --value)" || return 1
         [[ "$state" == active || "$state" == inactive || "$state" == failed ]] ||
-            die "${node_units[index]} 尚未进入稳定状态。"
-        enabled="$(systemctl show "${node_units[index]}" --property=UnitFileState --value)"
+            { die "${node_units[index]} 尚未进入稳定状态。"; return 1; }
+        if ((index == 0)); then
+            manager_state="$state"
+        elif [[ "$state" == active && "$manager_state" != active ]] &&
+            { [[ "$operation" != backup ]] || [[ -e "${node_stamps[index-1]}" ]]; }; then
+            die "${node_units[index]} 正在运行，但节点管理器未运行，无法安全恢复此状态。"
+            return 1
+        fi
+        enabled="$(systemctl show "${node_units[index]}" --property=UnitFileState --value)" || return 1
         [[ "$enabled" == enabled || "$enabled" == disabled ]] ||
-            die "${node_units[index]} 未使用受支持的 systemd 启用方式。"
-        printf '%s %s\n' "$state" "$enabled" > "$backup_dir/node-runtime/service-$index"
+            { die "${node_units[index]} 未使用受支持的 systemd 启用方式。"; return 1; }
+        printf '%s %s\n' "$state" "$enabled" > "$backup_dir/node-runtime/service-$index" || return 1
     done
     sync -f "$backup_dir/node-runtime"
 }
@@ -412,7 +419,8 @@ node_backup() {
 }
 
 node_restore_runtime() {
-    local switched="$1" index path state enabled status
+    local switched="$1" index path state enabled status manager_state
+    read -r manager_state enabled < "$backup_dir/node-runtime/service-0" || return 1
     if ((switched)); then
         for index in 0 1 2; do
             read -r state enabled < "$backup_dir/node-runtime/service-$index" || return 1
@@ -446,8 +454,13 @@ node_restore_runtime() {
         fi
         if [[ "$state" == active && "$index" == 0 ]]; then
             systemctl start "${node_units[index]}" || return 1
-        elif [[ "$state" == active && ! -e "${node_stamps[index-1]}" ]]; then
-            systemctl start "${node_units[index]}" || return 1
+        elif [[ "$state" == active ]]; then
+            if [[ ! -e "${node_stamps[index-1]}" ]]; then
+                systemctl start "${node_units[index]}" || return 1
+            elif [[ "$manager_state" != active ]] && ! systemctl is-active --quiet "${node_units[index]}"; then
+                message "${node_units[index]} 需要运行中的节点管理器重新验证策略，无法恢复备份中的原运行状态。"
+                return 1
+            fi
         fi
     done
 }

@@ -105,6 +105,6 @@ React 管理中心提供访问策略、账号与设备管理、插件、管理�
 
 使用 [部署说明](deploy/README.md) 安装面板及 Linux 节点。面板从本地 `panel/` 上下文打包，PHP 与前端依赖分别锁定在 `composer.lock` 和 `package-lock.json`。Web 容器使用非 root 用户，数据库与 Redis 通过私网连接。节点继续由 systemd 管理。受控模式每个逻辑节点使用一个已锁定的核心。已有站点先升级面板再升级节点。启用严格模式前完成旧凭证和流量台账交接。生产账户、管理和订阅入口要求 HTTPS，并由面板信任明确配置的反代地址。
 
-[VERSION](VERSION) 标识产品版本，现有节点 `--version` 接口保持可用，面板另记录源码修订，Web 资源由同一修订的 Vite manifest 标识。推送到 `main` 或提交拉取请求会触发静态语法检查。候选二进制和镜像构建由维护者手动触发，Release 仍需独立验收和发布。
+[VERSION](VERSION) 标识产品版本，现有节点 `--version` 接口保持可用，面板另记录源码修订，Web 资源由同一修订的 Vite manifest 标识。推送到 `main` 或提交拉取请求会触发静态检查，包括 TypeScript 无输出类型检查和 Composer 锁一致性检查。候选二进制和镜像构建由维护者手动触发，Release 仍需独立验收和发布。
 
 [组件许可证](LICENSES.md) · [上游与依赖记录](docs/UPSTREAMS.md) · [原面板文档](panel/README.md) · [前两轮交付记录](panel/docs/vasmax/delivery.md)

@@ -18,6 +18,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -34,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(cat VERSION)" == "$RELEASE_TAG" ]]
-      - name: Verify release checksums and executable version
+      - name: Download assets from one Release listing
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
@@ -43,14 +44,28 @@ jobs:
         run: |
           set -euo pipefail
           [[ "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          patterns=()
+          for arch in amd64 arm64; do
+            asset="VasmaX_linux_${arch}"
+            patterns+=(--pattern "$asset" --pattern "$asset.sha256")
+            for core in xray sbox; do
+              asset="VasmaX2_flow_${core}_linux_${arch}"
+              patterns+=(--pattern "$asset" --pattern "$asset.sha256" --pattern "$asset.source.tar.gz" --pattern "$asset.provenance.txt")
+            done
+          done
+          gh release download "$RELEASE_TAG" --repo "$RELEASE_REPO" "${patterns[@]}" \
+            --dir "$RUNNER_TEMP/vasmax2-release"
+      - name: Verify node and patched core artifact identity
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
           revision="$(git rev-parse HEAD)"
           toolchain="$(awk '$1 == "go" {print $2}' go.mod)"
-          mkdir artifacts
-          gh release download "${RELEASE_TAG}" --repo "${RELEASE_REPO}" \
-            --pattern 'VasmaX_linux_amd64' --pattern 'VasmaX_linux_amd64.sha256' \
-            --pattern 'VasmaX_linux_arm64' --pattern 'VasmaX_linux_arm64.sha256' \
-            --dir artifacts
-          cd artifacts
+          core_versions="$PWD/cores/versions.tsv"
+          verifier="$PWD/scripts/flow-core-provenance.sh"
+          cd "$RUNNER_TEMP/vasmax2-release"
           for arch in amd64 arm64; do
             asset="VasmaX_linux_${arch}"
             sha256sum "$asset" | cmp "$asset.sha256" -
@@ -61,26 +76,16 @@ jobs:
             grep -Fxq $'\tbuild\tGOOS=linux' <<< "$info"
             grep -Fxq $'\tbuild\tGOARCH='"$arch" <<< "$info"
           done
-          chmod 0755 VasmaX_linux_amd64
-          [[ "$(env -i PATH=/usr/bin:/bin timeout 10s ./VasmaX_linux_amd64 --version)" == "VasmaX ${RELEASE_TAG}" ]]
-      - name: Verify patched core and corresponding source checksums
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
-          RELEASE_REPO: ${{ github.repository }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          revision="$(git rev-parse HEAD)"
-          mkdir core-artifacts
-          cd core-artifacts
           for core in xray sbox; do
+            toolchain="$(awk -F '\t' -v core="$core" '$1 == core {print $5}' "$core_versions")"
             for arch in amd64 arm64; do
+              bash "$verifier" verify "$core" "$arch" "$PWD" "$revision"
               asset="VasmaX2_flow_${core}_linux_${arch}"
-              gh release download "$RELEASE_TAG" --repo "$RELEASE_REPO" \
-                --pattern "$asset" --pattern "$asset.sha256" \
-                --pattern "$asset.source.tar.gz" --pattern "$asset.provenance.txt"
-              bash ../scripts/flow-core-provenance.sh verify "$core" "$arch" "$PWD" "$revision"
+              info="$(GOTOOLCHAIN=local go version -m "$asset")"
+              grep -Fxq "${asset}: go${toolchain}" <<< "$info"
+              grep -Fxq $'\tbuild\tGOOS=linux' <<< "$info"
+              grep -Fxq $'\tbuild\tGOARCH='"$arch" <<< "$info"
             done
           done
+          chmod 0755 VasmaX_linux_amd64
+          [[ "$(env -i PATH=/usr/bin:/bin timeout 10s ./VasmaX_linux_amd64 --version)" == "VasmaX ${RELEASE_TAG}" ]]

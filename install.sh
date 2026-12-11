@@ -96,7 +96,7 @@ stage_binary() {
 
     echo "下载 ${BINARY_NAME}..."
     local checksum_file expected_hash actual_hash
-    staged_binary="$(mktemp "$(dirname "${INSTALL_PATH}")/.vasmax-install.XXXXXXXX")"
+    staged_binary="$(mktemp "$(dirname "${INSTALL_PATH}")/.vasmax-install.XXXXXXXX")" || return 1
     if ! checksum_file="$(mktemp)"; then
         rm -f -- "${staged_binary}"
         return 1
@@ -130,7 +130,7 @@ stage_binary() {
     fi
     green "SHA256 校验通过"
 
-    chmod 755 "${staged_binary}"
+    chmod 755 "${staged_binary}" || return 1
     "${staged_binary}" --version >/dev/null
 }
 
@@ -140,7 +140,7 @@ install_self_script() {
         return
     fi
     if [[ -f "${src}" ]]; then
-        tmp_file="$(mktemp "$(dirname "${INSTALLER_PATH}")/.vasmax-script.XXXXXXXX")"
+        tmp_file="$(mktemp "$(dirname "${INSTALLER_PATH}")/.vasmax-script.XXXXXXXX")" || return 1
         if ! install -m 700 "${src}" "$tmp_file" || ! mv -fT -- "$tmp_file" "$INSTALLER_PATH"; then
             rm -f -- "$tmp_file"
             return 1
@@ -205,7 +205,7 @@ find_node_service() {
 }
 
 check_install_paths() {
-    local file
+    local file cron_mode
     for file in "$INSTALL_PATH" "$INSTALLER_PATH" "$MENU_PATH" "$CRON_FILE"; do
         if [[ -L "$file" || ( -e "$file" && ( ! -f "$file" || "$(stat -c %u -- "$file")" != 0 ) ) ]]; then
             red "保留未确认归属的路径：$file"
@@ -220,9 +220,12 @@ check_install_paths() {
         red "保留非 VasmaX 菜单：$MENU_PATH"
         return 1
     fi
-    if [[ -e "$CRON_FILE" ]] && ! grep -Fq '/usr/local/bin/VasmaX -c /etc/vasmax/config.yaml --update-geodata' "$CRON_FILE"; then
-        red "保留非 VasmaX 计划任务：$CRON_FILE"
-        return 1
+    if [[ -e "$CRON_FILE" ]]; then
+        if ! cron_mode="$(stat -c %a -- "$CRON_FILE")" || (( (8#$cron_mode & 022) != 0 )) ||
+            ! cmp -s -- "$CRON_FILE" <(geodata_cron_content); then
+            red "保留未确认归属或权限不安全的计划任务：$CRON_FILE"
+            return 1
+        fi
     fi
     find_node_service
     if [[ -f "$INSTALL_PATH" && "$node_service" -eq 0 && ! -f "$INSTALLER_PATH" && ! -f "$MENU_PATH" ]]; then
@@ -242,8 +245,8 @@ setup_service() {
     fi
 
     local unit_tmp
-    unit_tmp="$(mktemp "$(dirname "$SERVICE_FILE")/.vasmax-unit.XXXXXXXX")"
-    cat > "$unit_tmp" << 'EOF'
+    unit_tmp="$(mktemp "$(dirname "$SERVICE_FILE")/.vasmax-unit.XXXXXXXX")" || return 1
+    cat > "$unit_tmp" << 'EOF' || { rm -f -- "$unit_tmp"; return 1; }
 # Managed by VasmaX.
 [Unit]
 Description=VasmaX - Proxy Node Manager
@@ -267,21 +270,30 @@ LimitNOFILE=65535
 [Install]
 WantedBy=multi-user.target
 EOF
-    chmod 0644 "$unit_tmp"
-    mv -fT -- "$unit_tmp" "$SERVICE_FILE"
+    if ! chmod 0644 "$unit_tmp" || ! mv -fT -- "$unit_tmp" "$SERVICE_FILE"; then
+        rm -f -- "$unit_tmp"
+        return 1
+    fi
     created_service=1
-    systemctl daemon-reload
-    systemctl enable VasmaX.service
+    systemctl daemon-reload && systemctl enable VasmaX.service
 }
 
 install_menu_alias() {
     if [[ ! -f "$MENU_PATH" ]]; then
-        cat > "$MENU_PATH" << 'ALIAS'
+        cat > "$MENU_PATH" << 'ALIAS' || return 1
 #!/usr/bin/env bash
 /usr/local/bin/VasmaX --menu "$@"
 ALIAS
         chmod 755 "$MENU_PATH"
     fi
+}
+
+geodata_cron_content() {
+    cat << 'EOF'
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+0 4 * * * root /usr/local/bin/VasmaX -c /etc/vasmax/config.yaml --update-geodata >> /var/log/vasmax/geodata-update.log 2>&1
+EOF
 }
 
 install_geodata_cron() {
@@ -293,18 +305,33 @@ install_geodata_cron() {
         yellow "未找到 ${INSTALL_PATH}，跳过 GeoData 自动更新 cron"
         return 0
     fi
-    if [[ -f "$CRON_FILE" ]]; then
-        return 0
+    local log_path="$LOG_DIR/geodata-update.log" log_mode dir mode
+    for dir in /etc /etc/cron.d /var /var/log "$LOG_DIR"; do
+        if [[ ! -d "$dir" || -L "$dir" || "$(stat -c %u -- "$dir")" != 0 ]] ||
+            ! mode="$(stat -c %a -- "$dir")" || (( (8#$mode & 022) != 0 )); then
+            red "GeoData 定时任务所用目录必须仅由 root 写入：$dir"
+            return 1
+        fi
+    done
+    if [[ -e "$log_path" || -L "$log_path" ]]; then
+        if [[ ! -f "$log_path" || -L "$log_path" || "$(stat -c '%u:%h' -- "$log_path")" != 0:1 ]] ||
+            ! log_mode="$(stat -c %a -- "$log_path")" || (( (8#$log_mode & 022) != 0 )); then
+            red "GeoData 日志必须是 root 独占的普通文件：$log_path"
+            return 1
+        fi
+    fi
+    if [[ -e "$CRON_FILE" || -L "$CRON_FILE" ]]; then
+        [[ -f "$CRON_FILE" && ! -L "$CRON_FILE" ]] && cmp -s -- "$CRON_FILE" <(geodata_cron_content)
+        return
     fi
     local cron_tmp
-    cron_tmp="$(mktemp /etc/cron.d/.vasmax-cron.XXXXXXXX)"
-    cat > "$cron_tmp" << 'EOF'
-SHELL=/bin/sh
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-0 4 * * * root /usr/local/bin/VasmaX -c /etc/vasmax/config.yaml --update-geodata >> /var/log/vasmax/geodata-update.log 2>&1
-EOF
-    chmod 644 "$cron_tmp"
-    mv -fT -- "$cron_tmp" "$CRON_FILE"
+    cron_tmp="$(mktemp /etc/cron.d/.vasmax-cron.XXXXXXXX)" || return 1
+    if ! geodata_cron_content > "$cron_tmp" || ! chmod 644 "$cron_tmp" ||
+        ! sync -- "$cron_tmp" || ! mv -fT -- "$cron_tmp" "$CRON_FILE"; then
+        rm -f -- "$cron_tmp"
+        return 1
+    fi
+    sync -- /etc/cron.d || return 1
     green "已安装 GeoData 自动更新任务（每天 04:00）"
 }
 
@@ -352,8 +379,8 @@ init_dirs() {
         red "配置和日志目录必须归 root 所有且不可由其他账号读取"
         return 1
     fi
-    mkdir -p "${CONFIG_DIR}/xray/conf" "${CONFIG_DIR}/sing-box/conf/config"
-    mkdir -p "${CONFIG_DIR}/subscribe" "${CONFIG_DIR}/subscribe_local" "${CONFIG_DIR}/subscribe_remote"
+    mkdir -p "${CONFIG_DIR}/xray/conf" "${CONFIG_DIR}/sing-box/conf/config" || return 1
+    mkdir -p "${CONFIG_DIR}/subscribe" "${CONFIG_DIR}/subscribe_local" "${CONFIG_DIR}/subscribe_remote" || return 1
     if ! private_directory "$TLS_DIR" || ! private_directory "${CONFIG_DIR}/cache"; then
         red "TLS 与计量缓存目录必须归 root 所有且不可由其他账号读取"
         return 1
@@ -619,10 +646,10 @@ install_node_binary() (
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
-    stage_binary
-    init_dirs
+    stage_binary || return 1
+    init_dirs || return 1
     if [[ "$node_service" -eq 1 ]]; then
-        state="$(systemctl show VasmaX.service --property=ActiveState --value)"
+        state="$(systemctl show VasmaX.service --property=ActiveState --value)" || return 1
         case "$state" in
             active) was_active=1 ;;
             inactive|failed) ;;
@@ -630,27 +657,27 @@ install_node_binary() (
         esac
     fi
     if [[ -f "$INSTALL_PATH" ]]; then
-        backup_file="$(mktemp "${INSTALL_PATH}.bak.$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")"
-        cp -p -- "$INSTALL_PATH" "$backup_file"
+        backup_file="$(mktemp "${INSTALL_PATH}.bak.$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")" || return 1
+        cp -p -- "$INSTALL_PATH" "$backup_file" || return 1
         green "已备份旧二进制：$backup_file"
     fi
     if [[ "$was_active" -eq 1 ]]; then
         stopped=1
-        systemctl stop VasmaX.service
+        systemctl stop VasmaX.service || return 1
     fi
     replaced=1
-    mv -fT -- "$staged_binary" "$INSTALL_PATH"
+    mv -fT -- "$staged_binary" "$INSTALL_PATH" || return 1
     if [[ "$action" == install ]]; then
-        setup_service
+        setup_service || return 1
     fi
-    install_self_script
-    install_menu_alias
+    install_self_script || return 1
+    install_menu_alias || return 1
     write_config_reference
-    install_geodata_cron
+    install_geodata_cron || return 1
     if [[ "$OS_TYPE" != alpine && "${VASMAX_DEFER_NODE_START:-0}" != 1 && ( "$was_active" -eq 1 || "$created_service" -eq 1 ) ]]; then
         candidate_started=1
-        systemctl start VasmaX.service
-        systemctl is-active --quiet VasmaX.service
+        systemctl start VasmaX.service || return 1
+        systemctl is-active --quiet VasmaX.service || return 1
     fi
     green "节点二进制已安装或更新，原停止状态保持不变"
 )

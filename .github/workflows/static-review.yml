@@ -20,7 +20,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Check Go builds statically on both Linux architectures
+      - name: Run Go vet on both Linux architectures
         shell: bash
         run: |
           set -euo pipefail
@@ -40,6 +40,7 @@ jobs:
             exit 1
           fi
           git ls-files -z -- '*.sh' | xargs -0r -n1 bash -n --
+          sh -n panel/.docker/octane-start.sh
           git ls-files -z -- 'panel/*.php' ':(exclude,glob)panel/**/*.blade.php' |
             xargs -0r -n1 php -n -l
           python3 - <<'PY'
@@ -52,3 +53,29 @@ jobs:
           PY
           git ls-files -z -- '*.yml' '*.yaml' |
             xargs -0r ruby -rpsych -e 'ARGV.each { |path| Psych.parse_stream(File.read(path)) }' --
+  panel-dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: panel
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check Composer manifest and lock consistency
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -f composer.lock ]]
+          composer --no-interaction --no-plugins --no-scripts validate --strict --check-lock --no-check-publish
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Check TypeScript without emitting assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/tsc --noEmit --project tsconfig.json

@@ -53,7 +53,7 @@ class ServerService
             ->where('show', true)->whereNull('vasmax_drained_at')
             ->orderBy('sort', 'ASC');
         $flowNodes = null;
-        if (config('vasmax.require_flow_core')) {
+        if (FlowPolicy::requiresManagedFlow($user)) {
             $flowNodes = FlowPolicy::subscriptionCores($user, time());
             $query->whereIntegerInRaw('id', $flowNodes->keys()->all());
         }
@@ -95,6 +95,7 @@ class ServerService
         }
         $users = User::query()
             ->whereIn('group_id', $node->group_ids ?? [])
+            ->when(!$signedFlow, fn ($query) => $query->whereNull('daily_quota_bytes')->whereNull('monthly_quota_bytes'))
             ->whereRaw('u + d < transfer_enable')
             ->where(function ($query) {
                 $query->where('expired_at', '>', time())
@@ -121,7 +122,14 @@ class ServerService
                 return (object) $data;
             })
             ->values();
-        return HookManager::filter('server.users.get', $users, $node);
+        if ($signedFlow) {
+            return HookManager::filter('server.users.get', $users, $node);
+        }
+
+        // Snapshot eligible IDs before calling hooks that can mutate the collection.
+        $eligible = array_fill_keys($users->pluck('id')->all(), true);
+        $offered = HookManager::filter('server.users.get', $users, $node);
+        return $offered->filter(fn ($user) => isset($eligible[data_get($user, 'id')]))->values();
     }
 
     // 获取路由规则

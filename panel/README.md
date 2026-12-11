@@ -1,6 +1,10 @@
-> 本页其余内容为 Xboard-Plus 上游历史资料，不代表 VasmaX2 当前功能、部署步骤或发布状态。当前私人版关闭自主注册和商业支付，由管理员创建账号；实际入口和部署限制见 [VasmaX2](../README.md) 与 [部署说明](../deploy/README.md)。下方历史安装、升级命令不可直接用于当前版本。
->
-> The remainder of this page is historical Xboard-Plus material, not current VasmaX2 functionality, deployment instructions, or a release announcement. Self-registration and commercial payments are disabled in this private edition. See [VasmaX2](../README.md) and the [deployment guide](../deploy/README.md); do not run the historical install or upgrade commands below.
+# VasmaX2 面板
+
+托管面板使用 PHP 8.4、Swoole 6.3、Laravel 12、Octane 2.11 和 MySQL 8.4。管理员端使用 React 和 TypeScript，用户中心使用 Laravel Blade 和 Alpine.js。管理员可创建账号或签发注册邀请码。 [锁定依赖](composer.lock) · [面板镜像](Dockerfile) · [VPS 部署](../deploy/VPS.md)
+
+The managed panel runs PHP 8.4, Swoole 6.3, Laravel 12, Octane 2.11 and MySQL 8.4. The admin console uses React and TypeScript. The user portal uses Laravel Blade and Alpine.js. Administrators can create accounts or issue registration invitations. [Dependencies](composer.lock) · [Panel image](Dockerfile) · [VPS deployment](../deploy/VPS.md)
+
+下文保留 Xboard-Plus 的历史版本和安装资料，当前安装请使用上方的 VPS 部署指南。 The archived Xboard-Plus documentation follows. Use the VPS deployment guide above for current installations.
 
 # Xboard-Plus
 

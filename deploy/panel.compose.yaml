@@ -10,6 +10,8 @@ services:
     restart: unless-stopped
     logging: *service-logging
     stop_grace_period: 60s
+    cpus: "${VASMAX_MYSQL_CPUS:-0}"
+    mem_limit: "${VASMAX_MYSQL_MEM_LIMIT:-0}"
     command:
       - --innodb-buffer-pool-size=${VASMAX_MYSQL_BUFFER_POOL:-128M}
       - --max-connections=${VASMAX_MYSQL_MAX_CONNECTIONS:-151}
@@ -32,6 +34,8 @@ services:
     restart: unless-stopped
     logging: *service-logging
     stop_grace_period: 45s
+    cpus: "${VASMAX_REDIS_CPUS:-0}"
+    mem_limit: "${VASMAX_REDIS_MEM_LIMIT:-0}"
     command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
     volumes:
       - redis:/data
@@ -48,6 +52,8 @@ services:
     image: ${PANEL_IMAGE:?missing panel image}
     restart: unless-stopped
     logging: *service-logging
+    cpus: "${VASMAX_PANEL_CPUS:-0}"
+    mem_limit: "${VASMAX_PANEL_MEM_LIMIT:-0}"
     # Covers Horizon's 70s plus the other Supervisor processes' stop windows.
     stop_signal: SIGTERM
     stop_grace_period: 110s

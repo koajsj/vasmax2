@@ -1410,9 +1410,7 @@ function App() {
     const [readError, setReadError] = useState("");
     const [readRevision, setReadRevision] = useState(0);
     const [directoryPage, setDirectoryPage] = useState(1);
-    const [directory, setDirectory] = useState<RecordValue | null>(null);
     const [directoryUser, setDirectoryUser] = useState("");
-    const [operations, setOperations] = useState<RecordValue | null>(null);
     const [logPage, setLogPage] = useState(1);
     const [logFilter, setLogFilter] = useState({ q: "", method: "", direction: "desc" });
     const [settings, setSettings] = useState<RecordValue | null>(null);
@@ -1498,7 +1496,15 @@ function App() {
     }, [devicesRead.data]);
     const directorySection = section === "devices" || section === "security" ? section : null;
     const directoryQuery = directorySection ? String(new URLSearchParams({ page: String(directoryPage), ...(directoryUser ? { user_id: directoryUser } : {}) })) : "";
+    const directoryRead = useScopedRead<RecordValue>(
+        logged && directorySection ? `vasmax/${directorySection}?${directoryQuery}` : null, adminRequest, readRevision,
+    );
+    const directory = directoryRead.data;
     const logQuery = section === "operations" ? String(new URLSearchParams({ page: String(logPage), ...logFilter })) : "";
+    const operationsRead = useScopedRead<RecordValue>(
+        logged && logQuery ? `vasmax/operations?${logQuery}` : null, adminRequest, readRevision,
+    );
+    const operations = operationsRead.data;
     useEffect(() => {
         if (!logged || !accountSection) return;
         const controller = new AbortController();
@@ -1517,8 +1523,6 @@ function App() {
             adminRequest(path, { signal }).then((value) => { if (!signal.aborted) update(value); });
 
         if (section === "nodes") pending = loadNodes(signal);
-        if (directorySection) pending = read(`vasmax/${directorySection}?${directoryQuery}`, setDirectory);
-        if (logQuery) pending = read(`vasmax/operations?${logQuery}`, setOperations);
         if (section === "settings") pending = read("vasmax/settings", setSettings);
         setReadError("");
         setReading(!!pending);
@@ -1526,7 +1530,7 @@ function App() {
             if (!signal.aborted) setReadError(err.message);
         }).finally(() => { if (!signal.aborted) setReading(false); });
         return () => controller.abort();
-    }, [section, logged, loadNodes, directorySection, directoryQuery, logQuery, readRevision]);
+    }, [section, logged, loadNodes, readRevision]);
     useEffect(() => () => {
         flowDomainRequest.current?.abort();
         auditRequest.current?.abort();
@@ -2505,6 +2509,10 @@ function App() {
                                 </tbody>
                             </table></ResponsiveTable>
                         </div>
+                        {directoryRead.pending && <p role="status">正在读取记录…</p>}
+                        {directoryRead.error && <p className="alert error" role="alert">
+                            {directoryRead.error} <Button variant="outline" onClick={directoryRead.retry}>重试读取</Button>
+                        </p>}
                         {directory && !directory.items.length && (
                             <p className="empty">当前没有记录。</p>
                         )}
@@ -2547,6 +2555,7 @@ function App() {
                             const form = new FormData(event.currentTarget);
                             setLogFilter({ q: String(form.get("q") || ""), method: String(form.get("method") || ""), direction: String(form.get("direction") || "desc") });
                             setLogPage(1);
+                            operationsRead.retry();
                         }}>
                             <label>搜索操作 <input name="q" maxLength={100} defaultValue={logFilter.q} /></label>
                             <label>方法 <select name="method" defaultValue={logFilter.method}>
@@ -2557,6 +2566,10 @@ function App() {
                             </select></label>
                             <Button type="submit" disabled={busy}>查询</Button>
                         </form>
+                        {operationsRead.pending && <p role="status">正在读取操作日志…</p>}
+                        {operationsRead.error && <p className="alert error" role="alert">
+                            {operationsRead.error} <Button variant="outline" onClick={operationsRead.retry}>重试读取</Button>
+                        </p>}
                         <div><ResponsiveTable label="后台操作日志">
                             <table>
                                 <thead>

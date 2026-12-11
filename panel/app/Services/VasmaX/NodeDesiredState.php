@@ -21,14 +21,14 @@ final class NodeDesiredState
         $available = ServerService::getAvailableUsers($server, signedFlow: $managedFlow)->sortBy('id')->values();
         $accounts = User::query()->with('plan:id,archived_at,allowed_protocols,allowed_node_ids')
             ->whereIntegerInRaw('id', $available->pluck('id')->all())->get()->keyBy('id');
-        $exhausted = app(TrafficLedger::class)->exhaustedAccounts($accounts, $now);
+        $blocked = app(TrafficLedger::class)->blockedAccountsForPeriods($accounts, $now);
         $users = [];
         foreach ($available as $row) {
             $account = $accounts->get($row->id);
             if (!$account || $account->proxyAccessBlocked() || !AccountPolicy::permits($account, $server)) {
                 continue;
             }
-            if (isset($exhausted[$row->id])) {
+            if (isset($blocked[$row->id])) {
                 continue;
             }
             $users[] = ['id' => (int) $row->id, 'uuid' => $account->uuid,

@@ -24,6 +24,7 @@ final class TrafficLedger
         $server = Server::query()->findOrFail($serverId);
         $accepted = 0;
         $duplicates = 0;
+        $periods = [];
         foreach ($payload['events'] as $event) {
             $hash = hash('sha256', json_encode($event, JSON_THROW_ON_ERROR));
             $existing = DB::table('v2_vasmax_traffic_events')->where('event_id', $event['event_id'])->first();
@@ -68,17 +69,11 @@ final class TrafficLedger
             }
             $user->t = $now;
             $user->saveOrFail();
-            foreach ([gmdate('Y-m-d', $event['collected_at']), gmdate('Y-m', $event['collected_at'])] as $period) {
-                DB::table('v2_vasmax_traffic_periods')->insertOrIgnore([
-                    'user_id' => $user->id, 'period' => $period,
-                    'upload_bytes' => 0, 'download_bytes' => 0, 'uncertain_events' => 0,
-                ]);
-                DB::table('v2_vasmax_traffic_periods')->where('user_id', $user->id)->where('period', $period)->incrementEach([
-                    'upload_bytes' => $upload, 'download_bytes' => $download, 'uncertain_events' => $uncertain ? 1 : 0,
-                ]);
-            }
+            PeriodUsage::sample($periods, $user->id, $event['measurement_status'] === 'measured'
+                ? $event['sample_start'] : null, $event['collected_at'], $now, $upload, $download);
             ++$accepted;
         }
+        PeriodUsage::record($periods);
         DB::table('v2_vasmax_traffic_batches')->insert($batchKey + [
             'payload_hash' => $batchHash, 'accepted' => $accepted, 'duplicates' => $duplicates, 'received_at' => $now,
         ]);
@@ -89,24 +84,26 @@ final class TrafficLedger
     {
         $now ??= time();
         $current = ['daily' => gmdate('Y-m-d', $now), 'monthly' => gmdate('Y-m', $now)];
-        $periods = DB::table('v2_vasmax_traffic_periods')->where('user_id', $user->id)
+        $periods = DB::table(PeriodUsage::TABLE)->where('user_id', $user->id)
             ->whereIn('period', $current)->get()->keyBy('period');
         $result = ['timezone' => 'UTC', 'measurement_status' => 'partial'];
         foreach ($current as $key => $period) {
             $row = $periods->get($period);
             $used = $this->usedBytes($row);
-            $hasMeasuredUsage = $row !== null && ($used > 0 || (int) $row->uncertain_events === 0);
+            $unattributed = (int) ($row->unattributed_events ?? 0);
+            $hasMeasuredUsage = $row !== null && ($used > 0 || ((int) $row->uncertain_events === 0 && $unattributed === 0));
             $limit = $user->{$key . '_quota_bytes'};
-            $warning = $limit !== null && ($limit === 0 || $used >= $limit * .8);
+            $known = $hasMeasuredUsage && $unattributed === 0;
+            $warning = $limit !== null && ($limit === 0 || ($known && $used >= $limit * .8));
             $result[$key] = [
-                'period' => $period, 'used_bytes' => $hasMeasuredUsage ? $used : null, 'quota_bytes' => $limit, 'warning' => $warning,
-                'measurement_status' => $row === null ? 'unknown' : ($hasMeasuredUsage ? 'recorded' : 'uncertain'),
-                'upload_bytes' => $hasMeasuredUsage ? (string) $row->upload_bytes : null,
-                'download_bytes' => $hasMeasuredUsage ? (string) $row->download_bytes : null,
-                'remaining_bytes' => $limit === null || (!$hasMeasuredUsage && $limit !== 0)
-                    ? null : max(0, (int) $limit - $used),
+                'period' => $period, 'used_bytes' => $known ? $used : null, 'quota_bytes' => $limit, 'warning' => $warning,
+                'measurement_status' => $row === null || $unattributed > 0 ? 'unknown' : ($known ? 'recorded' : 'uncertain'),
+                'upload_bytes' => $known ? (string) $row->upload_bytes : null,
+                'download_bytes' => $known ? (string) $row->download_bytes : null,
+                'remaining_bytes' => $limit === 0 ? 0 : ($limit === null || !$known ? null : max(0, (int) $limit - $used)),
                 'uncertain_events' => $row ? (int) $row->uncertain_events : null,
-                'exhausted' => $limit !== null && $used >= $limit,
+                'unattributed_events' => $unattributed,
+                'exhausted' => $limit === 0 || ($limit !== null && $known && $used >= $limit),
             ];
         }
         return $result;
@@ -122,7 +119,7 @@ final class TrafficLedger
     }
 
     /** @param Collection<int, User> $users @return array<int, true> */
-    public function exhaustedAccounts(Collection $users, int $now): array
+    public function blockedAccountsForPeriods(Collection $users, int $now): array
     {
         $limited = $users->filter(fn (User $user): bool => $user->daily_quota_bytes !== null || $user->monthly_quota_bytes !== null);
         if ($limited->isEmpty()) {
@@ -130,17 +127,27 @@ final class TrafficLedger
         }
         $day = gmdate('Y-m-d', $now);
         $month = gmdate('Y-m', $now);
-        $periods = DB::table('v2_vasmax_traffic_periods')->whereIntegerInRaw('user_id', $limited->pluck('id')->all())
+        $periods = DB::table(PeriodUsage::TABLE)->whereIntegerInRaw('user_id', $limited->pluck('id')->all())
             ->whereIn('period', [$day, $month])->get()->groupBy('user_id');
-        $exhausted = [];
+        $blocked = [];
         foreach ($limited as $user) {
             $rows = $periods->get($user->id)?->keyBy('period');
-            if (($user->daily_quota_bytes !== null && $this->usedBytes($rows?->get($day)) >= $user->daily_quota_bytes)
-                || ($user->monthly_quota_bytes !== null && $this->usedBytes($rows?->get($month)) >= $user->monthly_quota_bytes)) {
-                $exhausted[$user->id] = true;
+            if ($this->periodBlocks($user->daily_quota_bytes, $rows?->get($day))
+                || $this->periodBlocks($user->monthly_quota_bytes, $rows?->get($month))) {
+                $blocked[$user->id] = true;
             }
         }
-        return $exhausted;
+        return $blocked;
+    }
+
+    public static function hasUnattributedUsage(?object $row): bool
+    {
+        return (int) ($row->unattributed_events ?? 0) > 0;
+    }
+
+    private function periodBlocks(?int $limit, ?object $row): bool
+    {
+        return $limit !== null && (self::hasUnattributedUsage($row) || $this->usedBytes($row) >= $limit);
     }
 
     private function usedBytes(?object $row): int

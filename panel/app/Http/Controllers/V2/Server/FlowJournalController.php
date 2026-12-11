@@ -15,6 +15,24 @@ final class FlowJournalController
     private const HEX_ID = 'regex:/\A[0-9a-f]{32}\z/';
     private const DOMAIN = 'regex:/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\z/';
 
+    public function compact(Request $request, SignedNodeRequest $signed, FlowJournal $journal): JsonResponse
+    {
+        return $signed->executeForJson($request, 512, function (VasmaXNodeCredential $credential, string $body, int $now) use ($journal): array {
+            $decoded = json_decode($body, true, 4);
+            abort_unless(is_array($decoded) && count($decoded) === 3, 422, 'Invalid flow WAL acknowledgement');
+            $data = Validator::make($decoded, [
+                'core' => ['required', 'string', 'in:xray,sing-box'],
+                'journal_id' => ['required', 'string', self::UUID],
+                'acknowledged' => ['required', 'integer:strict', 'min:1', 'max:9007199254740991'],
+            ])->validate();
+
+            return [
+                'journal_id' => $data['journal_id'],
+                'packed_sequence' => $journal->compact($credential, $data['core'], $data['journal_id'], $data['acknowledged']),
+            ];
+        });
+    }
+
     public function __invoke(Request $request, SignedNodeRequest $signed, FlowJournal $journal): JsonResponse
     {
         return $signed->executeForJson($request, 131072, function (VasmaXNodeCredential $credential, string $body, int $now) use ($journal): array {

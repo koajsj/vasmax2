@@ -62,4 +62,7 @@
 
 节点、两套核心和面板的手动工作流输出相同提交、对应架构的候选制品，以及 SPDX JSON、`candidate-provenance.txt` 和 `candidate-sha256.txt`。构建前和生成清单时都核对检出的提交，并拒绝修改过的文件、未跟踪文件和忽略文件进入候选工作区。产品版本取自 `VERSION`。来源清单记录完整提交、核心锁、功能和依赖补丁、对应锁文件和工作流运行编号。在可信私有工作流下载后，先核对运行编号及源码提交，再按 `sha256sum -c --strict candidate-sha256.txt` 校验制品。核心另核对各自原有 provenance 和源码包。制品摘要绑定文件内容，签名证明需要独立可信来源。私有仓库的 GitHub 托管证明依赖 Enterprise Cloud 权限。 [GitHub 制品证明](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
 
-PR 与 `main` 只执行语法和格式检查，权限为源码读取。构建仅通过私有手动工作流触发。正式发布仍由维护者审核和发布，现有 Release 工作流只读验证。Release 需要同时附上两个架构的 `VasmaX_linux_*` 原始节点二进制及其 `.sha256`，另附受控核心、源码归档和 provenance。GoReleaser 归档和私有 Actions 制品下载链接无此安装契约。私人部署优先使用已审阅的完整源码提交及只读凭据，旧独立安装命令只在确有匹配的 Release 附件或已核对的本地原始制品时可用。 [源码安装](../deploy/VPS.md)
+PR 与 `main` 触发只读静态检查，范围包括语法、格式、TypeScript 无输出类型检查和 Composer 锁一致性。候选构建由维护者在私有工作流手动触发。正式 Release 由维护者审核和发布。发布验证工作流一次取得两个架构的 `VasmaX_linux_*` 原始节点二进制及其 `.sha256`，以及受控核心、源码归档和 provenance。它检查标签对应的源码提交、Go 版本、架构和制品摘要。候选 SBOM 及构建证明由维护者在发布前另行核对。GoReleaser 归档和私有 Actions 制品下载链接无此安装契约。私人部署优先使用已审阅的完整源码提交及只读凭据，旧独立安装命令只在确有匹配的 Release 附件或已核对的本地原始制品时可用。 [源码安装](../deploy/VPS.md)
+
+
+私有仓库可在 GitHub 当前计划支持的情况下为 `main` 启用分支保护或 Ruleset。先确认新静态工作流正常产生两个检查，再将 `syntax` 和 `panel-dependencies` 设为由 GitHub Actions 报告的必需检查。禁止强推和删除主分支，并保留团队实际能完成的 PR 审查要求。 [GitHub 分支保护](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)

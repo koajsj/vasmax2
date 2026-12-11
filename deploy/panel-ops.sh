@@ -533,26 +533,33 @@ panel_mysql_read() {
         'exec env MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot --batch --raw xboard -e "$1"' sh "$2"
 }
 
-# The archive holds connection identities that the old table can no longer supply.
+# Refuse to start an older image against an archive it cannot read.
 panel_check_flow_history_compatibility() {
-    local database exists archived
-    [[ -f "$candidate/panel/database/migrations/2026_12_09_000001_compact_vasmax_flow_history.php" ]] && return 0
-    database="$(panel_compose ps -q database)" || return 1
-    [[ "$database" =~ ^[0-9a-f]{12,64}$ ]] || return 1
-    exists="$(panel_mysql_read "$database" "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'v2_vasmax_flow_closed_ids'" | sed -n '2p')" || return 1
-    case "$exists" in
-        0) return 0 ;;
-        1) archived="$(panel_mysql_read "$database" 'SELECT EXISTS(SELECT 1 FROM v2_vasmax_flow_closed_ids)' | sed -n '2p')" || return 1 ;;
-        *) return 1 ;;
-    esac
-    if [[ "$archived" != 0 ]]; then
-        panel_fail '目标面板无法识别已归档的连接 ID。使用兼容版本，或先还原配对的数据库和节点 WAL 并完成对账。'
-        return 1
-    fi
+    local database exists archived table migration description
+    while read -r table migration description; do
+        [[ -f "$candidate/panel/database/migrations/$migration.php" ]] && continue
+        if [[ -z "${database:-}" ]]; then
+            database="$(panel_compose ps -q database)" || return 1
+            [[ "$database" =~ ^[0-9a-f]{12,64}$ ]] || return 1
+        fi
+        exists="$(panel_mysql_read "$database" "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '$table'" | sed -n '2p')" || return 1
+        case "$exists" in
+            0) continue ;;
+            1) archived="$(panel_mysql_read "$database" "SELECT EXISTS(SELECT 1 FROM $table)" | sed -n '2p')" || return 1 ;;
+            *) return 1 ;;
+        esac
+        if [[ "$archived" != 0 ]]; then
+            panel_fail "目标面板无法识别已归档的${description}。使用兼容版本，或还原配对的数据库和节点 WAL 并完成对账。"
+            return 1
+        fi
+    done <<'HISTORY'
+v2_vasmax_flow_closed_ids 2026_12_09_000001_compact_vasmax_flow_history 连接ID
+v2_vasmax_flow_receipt_blocks 2026_12_11_000002_pack_vasmax_flow_receipts 流量收据
+HISTORY
 }
 
 panel_snapshot_metadata() {
-    local database="$1" version ledger legacy
+    local database="$1" version ledger legacy packed
     version="$(panel_mysql_read "$database" 'SELECT VERSION() AS mysql_version' | sed -n '2p')" || return 1
     [[ "$version" =~ ^[0-9][0-9A-Za-z.+_-]*$ ]] || return 1
     printf '%s\n' "mysql_version=$version" >> "$backup_dir/backup-info" || return 1
@@ -561,15 +568,24 @@ panel_snapshot_metadata() {
     ledger="$(panel_mysql_read "$database" "SELECT COUNT(*) AS flow_table FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'v2_vasmax_flow_journals'" | sed -n '2p')" || return 1
     case "$ledger" in
         0) printf '%s\n' 'mysql_flow_ledger=absent' >> "$backup_dir/backup-info" || return 1 ;;
-        1) panel_mysql_read "$database" 'SELECT server_id, core, journal_id, last_sequence FROM v2_vasmax_flow_journals ORDER BY server_id, core, journal_id' \
-               > "$backup_dir/panel-flow-watermarks.tsv" || return 1 ;;
+        1)
+            packed="$(panel_mysql_read "$database" "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'v2_vasmax_flow_journals' AND column_name = 'packed_sequence'" | sed -n '2p')" || return 1
+            case "$packed" in
+                0) packed="" ;;
+                1) packed=", packed_sequence" ;;
+                *) return 1 ;;
+            esac
+            panel_mysql_read "$database" "SELECT server_id, core, journal_id, last_sequence$packed FROM v2_vasmax_flow_journals ORDER BY server_id, core, journal_id" \
+                > "$backup_dir/panel-flow-watermarks.tsv" &&
+                printf '%s\n' 'mysql_flow_ledger=present' >> "$backup_dir/backup-info" || return 1 ;;
         *) return 1 ;;
     esac
     legacy="$(panel_mysql_read "$database" "SELECT COUNT(*) AS legacy_table FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'v2_vasmax_legacy_traffic_receipts'" | sed -n '2p')" || return 1
     case "$legacy" in
         0) printf '%s\n' 'mysql_legacy_ledger=absent' >> "$backup_dir/backup-info" || return 1 ;;
         1) panel_mysql_read "$database" 'SELECT server_id, MAX(batch_sequence) AS last_sequence FROM v2_vasmax_legacy_traffic_receipts GROUP BY server_id ORDER BY server_id' \
-               > "$backup_dir/panel-legacy-traffic-watermarks.tsv" || return 1 ;;
+               > "$backup_dir/panel-legacy-traffic-watermarks.tsv" &&
+                printf '%s\n' 'mysql_legacy_ledger=present' >> "$backup_dir/backup-info" || return 1 ;;
         *) return 1 ;;
     esac
 }

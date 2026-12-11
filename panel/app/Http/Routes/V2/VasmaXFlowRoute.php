@@ -13,6 +13,8 @@ final class VasmaXFlowRoute
     {
         $router->post('server/vasmax/flow/journal', FlowJournalController::class)
             ->middleware('throttle:240,1,vasmax-flow-journal');
+        $router->post('server/vasmax/flow/compact', [FlowJournalController::class, 'compact'])
+            ->middleware('throttle:60,1,vasmax-flow-compact');
         $router->get('user/devices/traffic', [VasmaXFlowStatisticsController::class, 'devices'])
             ->middleware(['user', 'throttle:60,1,vasmax-flow-devices']);
 
