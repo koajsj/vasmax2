@@ -43,7 +43,7 @@ final class LegacyTrafficLedger
             $users = $this->authorizedUsers($server, array_column($batch['events'], 'user_id'), true);
             $raw = [];
             $charged = [];
-            $periods = [];
+            $periods = new PeriodUsage();
             $excluded = [];
             $accepted = 0;
             foreach ($batch['events'] as $event) {
@@ -60,8 +60,8 @@ final class LegacyTrafficLedger
                 $raw[$uid] ??= [0, 0];
                 $charged[$uid] ??= [0, 0];
                 $sample = [(int) floor($event['upload_bytes'] * $rate), (int) floor($event['download_bytes'] * $rate)];
-                PeriodUsage::sample($periods, $uid, ($event['measurement_status'] ?? null) === 'measured'
-                    ? $event['sample_start'] : null, $collectedAt, $now, ...$sample);
+                $periods->sample($uid, $event['sample_start'], $collectedAt,
+                    $sample[0], $sample[1], ($event['measurement_status'] ?? null) === 'measured');
                 foreach (['upload_bytes', 'download_bytes'] as $direction => $key) {
                     $raw[$uid][$direction] += $event[$key];
                     if ($user->last_reset_at === null || $collectedAt >= $user->last_reset_at) {
@@ -71,7 +71,7 @@ final class LegacyTrafficLedger
             }
 
             $this->postCharges($charged, $now);
-            PeriodUsage::record($periods);
+            $periods->record($now);
             if ($raw !== []) {
                 $server->rate = $rate;
                 $details = $server->toArray();
@@ -101,10 +101,10 @@ final class LegacyTrafficLedger
     {
         $this->validateRate($rate);
         $charged = [];
-        $periods = [];
+        $periods = new PeriodUsage();
         foreach ($raw as $id => [$up, $down]) {
             $sample = [(int) round($up * $rate), (int) round($down * $rate)];
-            PeriodUsage::sample($periods, $id, null, $receivedAt, $receivedAt, ...$sample);
+            $periods->sample($id, $receivedAt, $receivedAt, $sample[0], $sample[1], false);
             $reset = $users->get($id)?->last_reset_at;
             // Coarse wall-clock equality cannot prove the old report belongs
             // after the reset. Keep it in history, not in the new quota.
@@ -113,7 +113,7 @@ final class LegacyTrafficLedger
             }
         }
         $this->postCharges($charged, $receivedAt);
-        PeriodUsage::record($periods);
+        $periods->record($receivedAt);
     }
 
     /** Fence serialized jobs from older releases against the cutover marker. */
@@ -133,22 +133,23 @@ final class LegacyTrafficLedger
     public function creditHistorical(array $raw, float $rate, int $dayStart): void
     {
         $this->validateRate($rate);
-        if ($dayStart <= 0) {
+        $now = time();
+        if ($dayStart <= 0 || $dayStart > $now) {
             throw new \RuntimeException('Historical traffic job has no valid recorded day');
         }
         $nextDay = strtotime('+1 day', $dayStart);
         $users = User::query()->whereIntegerInRaw('id', array_keys($raw))->orderBy('id')->lockForUpdate()
             ->get(['id', 'last_reset_at'])->keyBy('id');
         $charged = [];
-        $periods = [];
-        $now = time();
+        $periods = new PeriodUsage();
+        $dayEnd = min($now, $nextDay - 1);
         foreach ($raw as $id => [$up, $down]) {
             $user = $users->get($id);
             if ($user === null) {
                 continue;
             }
             $sample = [(int) round($up * $rate), (int) round($down * $rate)];
-            PeriodUsage::sample($periods, $id, null, min($now, $nextDay - 1), $now, ...$sample);
+            $periods->sample($id, $dayStart, $dayEnd, $sample[0], $sample[1], false);
             $reset = $user->last_reset_at;
             if ($reset !== null && (int) $reset >= $dayStart) {
                 if ((int) $reset < $nextDay) {
@@ -160,7 +161,7 @@ final class LegacyTrafficLedger
             $charged[$id] = $sample;
         }
         $this->postCharges($charged, $dayStart);
-        PeriodUsage::record($periods);
+        $periods->record($now);
     }
 
     private function postCharges(array $charged, int $at): void

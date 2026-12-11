@@ -24,7 +24,7 @@ final class TrafficLedger
         $server = Server::query()->findOrFail($serverId);
         $accepted = 0;
         $duplicates = 0;
-        $periods = [];
+        $periods = new PeriodUsage();
         foreach ($payload['events'] as $event) {
             $hash = hash('sha256', json_encode($event, JSON_THROW_ON_ERROR));
             $existing = DB::table('v2_vasmax_traffic_events')->where('event_id', $event['event_id'])->first();
@@ -69,11 +69,11 @@ final class TrafficLedger
             }
             $user->t = $now;
             $user->saveOrFail();
-            PeriodUsage::sample($periods, $user->id, $event['measurement_status'] === 'measured'
-                ? $event['sample_start'] : null, $event['collected_at'], $now, $upload, $download);
+            $periods->sample($user->id, $event['sample_start'], $event['collected_at'],
+                $upload, $download, $event['measurement_status'] === 'measured');
             ++$accepted;
         }
-        PeriodUsage::record($periods);
+        $periods->record($now);
         DB::table('v2_vasmax_traffic_batches')->insert($batchKey + [
             'payload_hash' => $batchHash, 'accepted' => $accepted, 'duplicates' => $duplicates, 'received_at' => $now,
         ]);

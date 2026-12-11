@@ -61,7 +61,7 @@ final class FlowJournal
                 ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $flows = array_filter($new, fn (array $event): bool => $event['kind'] !== 'grant_sealed');
             $this->recordConnections($serverId, $rowId, $flows);
-            $this->credit($serverId, $core, $journalId, $new, $users);
+            $this->credit($serverId, $core, $journalId, $new, $users, $now);
             $this->statistics->record($serverId, $core, $flows, $now);
             $this->blocks->store($receipts);
             (clone $journals)->where('id', $rowId)->update(['last_sequence' => $ack]);
@@ -143,11 +143,11 @@ final class FlowJournal
         }
     }
 
-    private function credit(int $serverId, string $core, string $journalId, array $events, Collection $users): void
+    private function credit(int $serverId, string $core, string $journalId, array $events, Collection $users, int $now): void
     {
         $grants = [];
         $seals = [];
-        $periods = [];
+        $periods = new PeriodUsage();
         $changed = [];
         foreach ($events as $event) {
             $userId = $event['user_id'];
@@ -174,7 +174,7 @@ final class FlowJournal
             $up = !$uncertain && $event['direction'] === 'upload' ? $bytes : 0;
             $down = !$uncertain && $event['direction'] === 'download' ? $bytes : 0;
             foreach ([gmdate('Y-m-d', $seen), gmdate('Y-m', $seen)] as $period) {
-                PeriodUsage::add($periods, $userId, $period, $up, $down, (int) $uncertain, 0);
+                $periods->add($userId, $period, $up, $down, (int) $uncertain);
             }
             if ($uncertain || $bytes === 0) {
                 continue;
@@ -194,7 +194,7 @@ final class FlowJournal
         foreach ($seals as $event) {
             $this->policy->sealGrant($serverId, $core, $journalId, $event['user_id'], $event['grant_id'], $event['recorded_at']);
         }
-        PeriodUsage::record($periods);
+        $periods->record($now);
         foreach ($changed as $user) {
             $user->saveOrFail();
         }

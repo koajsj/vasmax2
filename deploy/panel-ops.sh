@@ -533,28 +533,32 @@ panel_mysql_read() {
         'exec env MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot --batch --raw xboard -e "$1"' sh "$2"
 }
 
-# Refuse to start an older image against an archive it cannot read.
-panel_check_flow_history_compatibility() {
-    local database exists archived table migration description
-    while read -r table migration description; do
+# Refuse to start an older image against accounting state it cannot read or update.
+panel_check_traffic_compatibility() {
+    local database exists table column migration description
+    while read -r table column migration description; do
         [[ -f "$candidate/panel/database/migrations/$migration.php" ]] && continue
         if [[ -z "${database:-}" ]]; then
             database="$(panel_compose ps -q database)" || return 1
             [[ "$database" =~ ^[0-9a-f]{12,64}$ ]] || return 1
         fi
-        exists="$(panel_mysql_read "$database" "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '$table'" | sed -n '2p')" || return 1
+        if [[ "$column" != - ]]; then
+            exists="$(panel_mysql_read "$database" "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = '$table' AND column_name = '$column'" | sed -n '2p')" || return 1
+        else
+            exists="$(panel_mysql_read "$database" "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '$table'" | sed -n '2p')" || return 1
+            if [[ "$exists" == 1 ]]; then
+                exists="$(panel_mysql_read "$database" "SELECT EXISTS(SELECT 1 FROM $table)" | sed -n '2p')" || return 1
+            fi
+        fi
         case "$exists" in
             0) continue ;;
-            1) archived="$(panel_mysql_read "$database" "SELECT EXISTS(SELECT 1 FROM $table)" | sed -n '2p')" || return 1 ;;
+            1) panel_fail "目标面板无法兼容${description}。使用兼容版本，或还原配对的数据库和节点 WAL 并完成对账。"; return 1 ;;
             *) return 1 ;;
         esac
-        if [[ "$archived" != 0 ]]; then
-            panel_fail "目标面板无法识别已归档的${description}。使用兼容版本，或还原配对的数据库和节点 WAL 并完成对账。"
-            return 1
-        fi
     done <<'HISTORY'
-v2_vasmax_flow_closed_ids 2026_12_09_000001_compact_vasmax_flow_history 连接ID
-v2_vasmax_flow_receipt_blocks 2026_12_11_000002_pack_vasmax_flow_receipts 流量收据
+v2_vasmax_traffic_periods unattributed_events 2026_12_11_000001_track_unattributed_period_traffic 当前日/月配额账本
+v2_vasmax_flow_closed_ids - 2026_12_09_000001_compact_vasmax_flow_history 已归档的连接ID
+v2_vasmax_flow_receipt_blocks - 2026_12_11_000002_pack_vasmax_flow_receipts 已归档的流量收据
 HISTORY
 }
 
@@ -889,7 +893,7 @@ panel_activate() {
             >/dev/null 2>&1 || { panel_fail '面板运行环境缺少 Argon2id。'; return 1; }
     else
         panel_start_storage || return 1
-        panel_check_flow_history_compatibility || return 1
+        panel_check_traffic_compatibility || return 1
     fi
     if [[ "$init_panel" == 1 ]] && grep -Fxq 'TRUSTED_PROXY_CIDRS=' "$deploy_config/panel/panel.env"; then
         panel_set_host_proxy || { panel_fail '无法确定本机 HTTPS 反代使用的 Compose 网桥网关。'; return 1; }
@@ -936,7 +940,7 @@ panel_resume() {
         status="$(cat "$backup_dir/panel-service-$service")" || return 1
         if [[ "$status" == running ]]; then
             if [[ "$service" == panel ]]; then
-                panel_check_flow_history_compatibility || return 1
+                panel_check_traffic_compatibility || return 1
                 panel_compose up -d --no-deps panel || return 1
             else
                 panel_compose start "$service" && panel_wait_storage "$service" || return 1
@@ -952,11 +956,11 @@ panel_service() {
     panel_check_owned || return 1
     case "${1:-}" in
         status) panel_compose ps ;;
-        start) panel_check_engine && panel_start_storage && panel_check_flow_history_compatibility &&
+        start) panel_check_engine && panel_start_storage && panel_check_traffic_compatibility &&
             panel_compose up -d --no-deps panel && panel_wait_ready ;;
         stop) panel_compose stop ;;
         stop-writers) panel_compose stop panel ;;
-        restart) panel_check_engine && panel_compose stop panel && panel_start_storage && panel_check_flow_history_compatibility &&
+        restart) panel_check_engine && panel_compose stop panel && panel_start_storage && panel_check_traffic_compatibility &&
             panel_compose up -d --no-deps panel && panel_wait_ready ;;
         logs) panel_compose logs --tail=200 panel ;;
         uninstall) panel_compose stop && panel_compose rm -f panel ;;

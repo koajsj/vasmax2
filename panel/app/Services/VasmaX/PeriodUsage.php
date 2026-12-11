@@ -2,62 +2,90 @@
 
 namespace App\Services\VasmaX;
 
+use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 
 final class PeriodUsage
 {
     public const TABLE = 'v2_vasmax_traffic_periods';
 
+    private array $rows = [];
+    private array $unknown = [];
+
     /** Collect under the same account locks and transaction as the receipt and total counters. */
-    public static function sample(array &$rows, int $userId, ?int $start, int $end, int $receivedAt, int $upload, int $download): void
+    public function sample(int $userId, int $start, int $end, int $upload, int $download, bool $measured): void
     {
         if ($upload === 0 && $download === 0) {
             return;
         }
 
         foreach (['Y-m-d', 'Y-m'] as $format) {
-            $period = gmdate($format, $end);
-            if ($start !== null && gmdate($format, $start) === $period) {
-                self::add($rows, $userId, $period, $upload, $download, 0, 0);
+            $first = gmdate($format, $start);
+            $last = gmdate($format, $end);
+            if ($measured && $first === $last) {
+                $this->add($userId, $last, $upload, $download, 0);
                 continue;
             }
 
-            // An interval spanning a boundary cannot be split. Track coverage
-            // for the current buckets without assigning bytes to either side.
-            $current = gmdate($format, $receivedAt);
-            if ($period >= $current && ($start === null || gmdate($format, $start) <= $current)) {
-                self::add($rows, $userId, $current, 0, 0, 0, 1);
-            }
-            // Retain the uncertainty on a dated sample's endpoints as well.
-            if ($start !== null) {
-                foreach (array_unique([gmdate($format, $start), $period]) as $boundary) {
-                    if ($boundary !== $current) {
-                        self::add($rows, $userId, $boundary, 0, 0, 0, 1);
-                    }
-                }
-            }
+            // Keep each range until flush, without assigning bytes to any bucket.
+            $key = $userId . '|' . $first . '|' . $last;
+            $this->unknown[$key] ??= ['user_id' => $userId, 'first' => $first, 'last' => $last, 'events' => 0];
+            ++$this->unknown[$key]['events'];
         }
     }
 
-    public static function add(array &$rows, int $userId, string $period, int $upload, int $download, int $uncertain, int $unattributed): void
+    public function add(int $userId, string $period, int $upload, int $download, int $uncertain): void
     {
         $key = $userId . '|' . $period;
-        $rows[$key] ??= ['user_id' => $userId, 'period' => $period, 'upload_bytes' => 0, 'download_bytes' => 0,
-            'uncertain_events' => 0, 'unattributed_events' => 0];
-        $rows[$key]['upload_bytes'] += $upload;
-        $rows[$key]['download_bytes'] += $download;
-        $rows[$key]['uncertain_events'] += $uncertain;
-        $rows[$key]['unattributed_events'] += $unattributed;
+        $this->rows[$key] ??= ['user_id' => $userId, 'period' => $period, 'upload_bytes' => 0, 'download_bytes' => 0,
+            'uncertain_events' => 0];
+        $this->rows[$key]['upload_bytes'] += $upload;
+        $this->rows[$key]['download_bytes'] += $download;
+        $this->rows[$key]['uncertain_events'] += $uncertain;
     }
 
-    public static function record(array $rows): void
+    public function record(int $now): void
     {
         $keyColumns = ['user_id' => true, 'period' => true];
-        foreach (array_chunk($rows, 100) as $batch) {
+        foreach (array_chunk($this->rows, 100) as $batch) {
             $keys = array_map(fn (array $row) => array_intersect_key($row, $keyColumns), $batch);
             DB::table(self::TABLE)->insertOrIgnore($keys);
             foreach ($batch as $index => $row) {
                 DB::table(self::TABLE)->where($keys[$index])->incrementEach(array_diff_key($row, $keyColumns));
+            }
+        }
+        $this->recordUnattributed($now);
+    }
+
+    private function recordUnattributed(int $now): void
+    {
+        if ($this->unknown === []) {
+            return;
+        }
+
+        $retainedFrom = app(FlowStatistics::class)->aggregateRetainedFrom($now);
+        foreach ($this->unknown as $range) {
+            $monthly = strlen($range['first']) === 7;
+            $first = max($range['first'], $monthly ? substr($retainedFrom, 0, 7) : $retainedFrom);
+            if ($first > $range['last']) {
+                continue;
+            }
+            $format = $monthly ? 'Y-m' : 'Y-m-d';
+            $step = $monthly ? '+1 month' : '+1 day';
+            $date = new DateTimeImmutable($first . ($monthly ? '-01' : '') . 'T00:00:00Z');
+            $batch = [];
+            for ($period = $first; $period <= $range['last']; $period = $date->format($format)) {
+                $batch[] = $period;
+                if (count($batch) === 100 || $period === $range['last']) {
+                    DB::table(self::TABLE)->insertOrIgnore(array_map(
+                        fn (string $value): array => ['user_id' => $range['user_id'], 'period' => $value],
+                        $batch
+                    ));
+                    DB::table(self::TABLE)->where('user_id', $range['user_id'])->whereIn('period', $batch)
+                        ->increment('unattributed_events', $range['events']);
+                    $batch = [];
+                }
+                $date = $date->modify($step);
             }
         }
     }

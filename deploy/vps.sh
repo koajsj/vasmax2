@@ -680,7 +680,7 @@ backup_members() (
 )
 
 verify_backup_archive() {
-    local path="$1" members
+    local path="$1" xray_wal="$2" sbox_wal="$3" members
     case "${path##*/}" in
         node-data.tar.gz) members='^(etc/vasmax|var/log/vasmax|usr/local/xray-core/geodata)(/|$)' ;;
         panel-storage.tar.gz) members='^storage(/|$)' ;;
@@ -691,11 +691,17 @@ verify_backup_archive() {
         *) return 1 ;;
     esac
     tar --absolute-names --quoting-style=escape -tzf "$path" |
-        awk -v members="$members" -v archive="${path##*/}" '
+        awk -v members="$members" -v archive="${path##*/}" -v xray_wal="$xray_wal" -v sbox_wal="$sbox_wal" '
             $0 !~ members || $0 ~ /(^|\/)\.\.(\/|$)/ { exit 1 }
             archive == "panel-web-certificate.tar.gz" && seen[$0]++ { exit 1 }
-            END { if (NR == 0 || (archive == "panel-web-certificate.tar.gz" && NR != 2)) exit 1 }
-        ' || { die "备份归档损坏或含意外路径：${path##*/}"; return 1; }
+            $0 == "etc/vasmax/flow-xray/journal.wal" { ++xray }
+            $0 == "etc/vasmax/flow-singbox/journal.wal" { ++sbox }
+            END {
+                if (NR == 0 || (archive == "panel-web-certificate.tar.gz" && NR != 2)) exit 1
+                if (archive == "node-data.tar.gz" && (xray + 0 != (xray_wal == "present") ||
+                    sbox + 0 != (sbox_wal == "present"))) exit 1
+            }
+        ' || { die "备份归档损坏，含意外路径或缺少水位对应的 WAL：${path##*/}"; return 1; }
 }
 
 verify_backup_contents() (
@@ -769,6 +775,9 @@ verify_backup_contents() (
             check_optional "${meta[xray_wal]:-}" wal-xray.json &&
             check_optional "${meta[sbox_wal]:-}" wal-sbox.json ||
             { die '节点数据或 WAL 与捕获记录不匹配。'; return 1; }
+        if [[ "${meta[xray_wal]}" == present || "${meta[sbox_wal]}" == present ]]; then
+            require_members node-data.tar.gz || return 1
+        fi
     fi
     if ((panel)); then
         require_members panel.env mysql-root.env redis.conf panel-mysql.sql panel-redis.rdb panel-storage.tar.gz \
@@ -819,7 +828,9 @@ verify_backup_contents() (
         panel_verify_backup_manifest "$root" "$manifest" || return 1
     fi
     for file in node-data.tar.gz panel-storage.tar.gz panel-web.tar.gz panel-web-certificate.tar.gz; do
-        if [[ -n "${present[$file]+yes}" ]]; then verify_backup_archive "$root/$file" || return 1; fi
+        if [[ -n "${present[$file]+yes}" ]]; then
+            verify_backup_archive "$root/$file" "${meta[xray_wal]:-}" "${meta[sbox_wal]:-}" || return 1
+        fi
     done
     if ((!node)) && [[ -d "$root/node-runtime" ]]; then return 1; fi
     printf '%s\n' "$members"
@@ -1047,7 +1058,7 @@ main_vps() {
             ;;
         firewall-status|firewall-remove) vpn_ufw_action "$operation"; return ;;
         backup-list) list_backups; return ;;
-        backup-check) verify_backup "$target"; message '备份内容、配套水位和摘要已核对，可暂存为恢复点。'; return ;;
+        backup-check) verify_backup "$target"; message '备份文件、水位清单和摘要已核对，可暂存为恢复点。恢复前仍需核对面板与节点账本。'; return ;;
         recover|restore) ;;
         *)
             [[ ! -e "$pending" ]] || die '上一次更新未完成。先执行 recover 处理事务记录。'
