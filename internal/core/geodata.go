@@ -127,7 +127,7 @@ func (m *Manager) UpdateGeoData(ctx context.Context) error {
 		return err
 	}
 	if running || m.neededCores()["xray"] {
-		if err := m.verifyFlowBinary("xray", m.xray.BinaryPath); err != nil {
+		if err := m.VerifyManagedFlowCore("xray"); err != nil {
 			return err
 		}
 		if err := m.testXrayWithAssets(generation); err != nil {

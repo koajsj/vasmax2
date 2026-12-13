@@ -318,6 +318,17 @@ func (e *Engine) Open(ctx context.Context, label, network, domain, destinationIP
 	if f.info.DeviceID != "" {
 		indexAdd(e.devices, f.info.DeviceID, f)
 	}
+	// Syncing the opening event can outlast the lease. Pair it with a
+	// close before returning so the adapter never receives a stale flow.
+	if _, _, err = e.authorized(f, time.Now()); err == nil {
+		err = call.Err()
+	}
+	if err != nil {
+		cancel()
+		f.closing = true
+		e.finish(f)
+		return nil, err
+	}
 	return f, nil
 }
 

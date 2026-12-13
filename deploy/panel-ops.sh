@@ -138,14 +138,13 @@ panel_preflight() {
             owned_file "$deploy_config/panel/redis.conf" || return 1
         [[ -z "$panel_domain" ]] || { panel_fail '已有面板域名请单独调整，不在升级时覆盖。'; return 1; }
         panel_check_backup_scope || return 1
-        if [[ "$operation" == rollback ]]; then
+        if [[ "$operation" == rollback ]] || ! release_has_bound_lease "$candidate"; then
             local database
             database="$(candidate="$previous"; panel_compose ps -q database)" || return 1
             # A stopped database is checked during activation, before selecting the image.
             if [[ -n "$database" ]]; then panel_check_traffic_compatibility "$database" || return 1; fi
-        else
-            panel_review_migrations || return 1
         fi
+        if [[ "$operation" != rollback ]]; then panel_review_migrations || return 1; fi
     fi
     if [ -n "${panel_domain:-}" ] && ! [[ "$panel_domain" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
         panel_fail '面板域名格式无效。'; return 1
@@ -508,7 +507,7 @@ panel_capture_runtime() {
         else
             state=absent
         fi
-        printf '%s\n' "$state" > "$backup_dir/panel-service-$service"
+        printf '%s\n' "$state" > "$backup_dir/panel-service-$service" || return 1
     done
     sync -f "$backup_dir"
 }
@@ -544,7 +543,11 @@ panel_mysql_read() {
 panel_check_traffic_compatibility() {
     local database="${1:-}" exists table column check migration description
     while read -r table column check migration description; do
-        [[ -f "$candidate/panel/database/migrations/$migration.php" ]] && continue
+        if [[ "$check" == bound_lease ]]; then
+            if release_has_bound_lease "$candidate"; then continue; fi
+        elif [[ -f "$candidate/panel/database/migrations/$migration.php" ]]; then
+            continue
+        fi
         if [[ -z "${database:-}" ]]; then
             database="$(panel_compose ps -q database)" || return 1
         fi
@@ -553,6 +556,8 @@ panel_check_traffic_compatibility() {
             exists="$(panel_mysql_read "$database" "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = '$table' AND column_name = '$column'" | sed -n '2p')" || return 1
             if [[ "$exists" == 1 && "$check" == non_null ]]; then
                 exists="$(panel_mysql_read "$database" "SELECT EXISTS(SELECT 1 FROM $table WHERE $column IS NOT NULL)" | sed -n '2p')" || return 1
+            elif [[ "$exists" == 1 && "$check" == bound_lease ]]; then
+                exists="$(panel_mysql_read "$database" "SELECT EXISTS(SELECT 1 FROM $table WHERE JSON_CONTAINS($column, JSON_QUOTE('flow.bound_lease_v1')))" | sed -n '2p')" || return 1
             fi
         else
             exists="$(panel_mysql_read "$database" "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '$table'" | sed -n '2p')" || return 1
@@ -566,6 +571,7 @@ panel_check_traffic_compatibility() {
             *) return 1 ;;
         esac
     done <<'HISTORY'
+v2_vasmax_node_credentials capabilities bound_lease - 已协商的节点绑定租约
 v2_vasmax_flow_journals - rows 2026_12_02_000011_create_vasmax_flow_journal 当前 FlowCore 账本
 v2_vasmax_node_credentials flow_journal_from non_null 2026_12_02_000011_create_vasmax_flow_journal 已确认的 FlowCore 切换边界
 v2_vasmax_legacy_traffic_receipts - rows 2026_12_02_000034_create_vasmax_legacy_traffic_receipts 兼容流量去重收据
@@ -960,18 +966,27 @@ panel_resume() {
     panel_check_engine || return 1
     panel_image_matches || { panel_fail '旧面板镜像缺失或版本标记不匹配。'; return 1; }
     local service status
-    for service in database redis; do
-        status="$(cat "$backup_dir/panel-service-$service")" || return 1
-        if [[ "$status" == running ]]; then
-            panel_compose start "$service" && panel_wait_storage "$service" || return 1
-        else
-            panel_compose stop "$service" || return 1
-        fi
-    done
+    # Recovery can follow a partially completed migration even when the old
+    # panel was stopped. Validate against the live schema before retagging it.
+    if ((panel_switched)); then
+        local failed=0
+        panel_start_storage && panel_check_traffic_compatibility || failed=1
+        panel_restore_stopped_dependencies || return 1
+        ((failed == 0)) || return 1
+    else
+        for service in database redis; do
+            status="$(cat "$backup_dir/panel-service-$service")" || return 1
+            if [[ "$status" == running ]]; then
+                panel_compose start "$service" && panel_wait_storage "$service" || return 1
+            else
+                panel_compose stop "$service" || return 1
+            fi
+        done
+    fi
     status="$(cat "$backup_dir/panel-service-panel")" || return 1
     if [[ "$status" == running ]]; then
-        panel_check_traffic_compatibility && panel_set_image &&
-            panel_compose up -d --no-deps panel && panel_wait_ready
+        if ((!panel_switched)); then panel_check_traffic_compatibility || return 1; fi
+        panel_set_image && panel_compose up -d --no-deps panel && panel_wait_ready
     else
         panel_set_image && panel_compose stop panel
     fi

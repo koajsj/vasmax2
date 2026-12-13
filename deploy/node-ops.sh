@@ -238,33 +238,109 @@ node_artifacts_verify() {
     [[ "$(cat -- "$dir/revision")" == "$revision" ]]
 }
 
+node_has_wal() {
+    local wal="${1%/*}/journal.wal"
+    [[ -e "$wal" || -L "$wal" || -e "$wal.lock" || -L "$wal.lock" ]]
+}
+
+# WAL readability alone says nothing about offline credential expiry.
+node_check_lease_target() {
+    local dir="$1" stamp
+    for stamp in "${node_stamps[@]}"; do
+        if node_has_wal "$stamp"; then
+            release_has_bound_lease "$dir" ||
+                { die '存在托管 WAL 或锁，目标版本未确认支持绑定租约。请使用兼容的管理器与核心。'; return 1; }
+            if [[ "${2:-}" == installed ]]; then
+                node_artifacts_verify "$dir/node-artifacts" && node_installed_verify ||
+                    { die '已安装节点与当前版本工件不一致，拒绝启动。'; return 1; }
+            fi
+            return 0
+        fi
+    done
+}
+
 # Compare both readers while the managed cores are stopped. Their verified
 # artifacts embed the FlowCore module used by the matching patched cores.
 node_check_recovery_wals() {
     local source="$1" target="$2" path reference restored index kind
+    local live sealed journal last ack version base_id base_last base_ack base_version
     local -a wals=()
+    local restoring=0
+    if [[ "$operation" == recover && "$target" == "$previous" ]]; then restoring=1; fi
     for index in 0 1; do
         kind=xray
         ((index == 0)) || kind=sbox
         path="${node_stamps[index]%/*}/journal.wal"
         if [[ -e "$path" || -L "$path" ]]; then
-            wals+=("$path")
-        elif grep -Fxq -- "${kind}_wal=present" "$backup_dir/backup-info" ||
+            wals[index]="$path"
+        elif ! grep -Fxq -- "${kind}_wal=absent" "$backup_dir/backup-info" ||
             [[ -e "$path.lock" || -L "$path.lock" ]]; then
             die "回滚所需的 $kind WAL 缺失，已保留当前数据。"
             return 1
         fi
     done
     ((${#wals[@]})) || return 0
-    (candidate="$source"; revision="${source##*/}"; node_artifacts_verify "$candidate/node-artifacts") &&
+    node_check_lease_target "$target" || return 1
+    (candidate="$source"; revision="${source##*/}"; node_artifacts_verify "$candidate/node-artifacts") ||
+        { die '当前节点工件未通过来源与摘要核对。'; return 1; }
+    if [[ "$source" != "$target" ]]; then
         (candidate="$target"; revision="${target##*/}"; node_artifacts_verify "$candidate/node-artifacts") ||
-        { die '节点回滚工件未通过来源与摘要核对。'; return 1; }
-    for path in "${wals[@]}"; do
+            { die '目标节点工件未通过来源与摘要核对。'; return 1; }
+    fi
+    if ((restoring)); then
+        # Recovery reinstalls the captured files, not the release directory.
+        # Compare the actual manager and both cores to the verified readers.
+        local -a binaries=("VasmaX_linux_$ARCH" "VasmaX2_flow_xray_linux_$ARCH" "VasmaX2_flow_sbox_linux_$ARCH")
+        local -a slots=(0 5 6)
+        for index in 0 1 2; do
+            cmp -s -- "$backup_dir/node-runtime/file-${slots[index]}" "$target/node-artifacts/${binaries[index]}" ||
+                { die '恢复件中的节点程序与已验证的历史工件不一致。请离线核对。'; return 1; }
+        done
+    fi
+    for index in "${!wals[@]}"; do
+        kind=xray
+        ((index == 0)) || kind=sbox
+        path="${wals[index]}"
+        if ((restoring)); then
+            # A matching binary can still start without FlowCore if its
+            # pre-migration service is re-enabled on the next boot.
+            local unit="$backup_dir/node-runtime/file-$((9 + index))"
+            local stamp="$backup_dir/node-runtime/file-$((7 + index))"
+            local digest
+            digest="$(sha256sum < "$backup_dir/node-runtime/file-$((5 + index))")" &&
+                secret_file "$stamp" && [[ "$(<"$stamp")" == "${digest%% *}" ]] ||
+                { die "$kind 恢复件缺少匹配的核心摘要。"; return 1; }
+            if [[ -e "$unit" ]]; then
+                grep -Fxq -- "Environment=VASMAX_FLOW_SOCKET=${path%/*}/control.sock" "$unit" &&
+                    grep -Fxq -- "Environment=VASMAX_FLOW_WAL=$path" "$unit" ||
+                    { die "$kind 历史服务配置未启用绑定租约，拒绝恢复。"; return 1; }
+            elif ! grep -Fxq 'absent disabled' "$backup_dir/node-runtime/service-$((index + 1))"; then
+                die "$kind 恢复件缺少服务配置。"
+                return 1
+            fi
+        fi
         secret_file "$path" &&
             reference="$("$source/node-artifacts/VasmaX_linux_$ARCH" --inspect-flow-journal "$path")" &&
+            live="$(parse_wal_watermark "$reference")" ||
+            { die "无法核对当前 $kind WAL 水位。"; return 1; }
+        if [[ "$source" != "$target" ]]; then
             restored="$("$target/node-artifacts/VasmaX_linux_$ARCH" --inspect-flow-journal "$path")" &&
-            [[ "$restored" == "$reference" ]] ||
-            { die '目标节点无法离线读取当前 WAL 或水位不一致，已保留当前数据。'; return 1; }
+                [[ "$restored" == "$reference" ]] ||
+                { die '目标节点无法离线读取当前 WAL 或水位不一致，已保留当前数据。'; return 1; }
+        fi
+        # Both readers can agree on a stale or replaced journal. Enforce
+        # the same monotonic floors as FlowCore's in-process WAL recovery.
+        if grep -Fxq -- "${kind}_wal=present" "$backup_dir/backup-info"; then
+            sealed="$(verify_wal_watermark "$backup_dir/wal-$kind.json")" || return 1
+            IFS='|' read -r base_id base_last base_ack _ base_version <<< "$sealed"
+            IFS='|' read -r journal last ack _ version <<< "$live"
+            [[ "$journal" == "$base_id" ]] &&
+                ((last >= base_last && ack >= base_ack && version >= base_version)) ||
+                { die "$kind WAL 身份变化或水位低于封存记录，保留现场供离线复核。"; return 1; }
+        elif [[ "$operation" != recover ]] || ! grep -Fxq -- "${kind}_wal=absent" "$backup_dir/backup-info"; then
+            die "$kind WAL 与停写时的捕获状态不符。"
+            return 1
+        fi
     done
 }
 
@@ -357,7 +433,7 @@ node_capture_runtime() {
         if ((index == 0)); then
             manager_state="$state"
         elif [[ "$state" == active && "$manager_state" != active ]] &&
-            { [[ "$operation" != backup ]] || [[ -e "${node_stamps[index-1]}" ]]; }; then
+            { [[ "$operation" != backup || -e "${node_stamps[index-1]}" ]] || node_has_wal "${node_stamps[index-1]}"; }; then
             die "${node_units[index]} 正在运行，但节点管理器未运行，无法安全恢复此状态。"
             return 1
         fi
@@ -495,8 +571,12 @@ node_restore_runtime() {
         if [[ "$state" == active && "$index" == 0 ]]; then
             systemctl start "${node_units[index]}" || return 1
         elif [[ "$state" == active ]]; then
-            if [[ ! -e "${node_stamps[index-1]}" ]]; then
+            local stamp="${node_stamps[index-1]}"
+            if [[ ! -e "$stamp" && ! -L "$stamp" ]] && ! node_has_wal "$stamp"; then
                 systemctl start "${node_units[index]}" || return 1
+            elif ! secret_file "$stamp"; then
+                die "${node_units[index]} 托管核心摘要缺失或权限异常，无法安全恢复。"
+                return 1
             elif [[ "$manager_state" != active ]] && ! systemctl is-active --quiet "${node_units[index]}"; then
                 message "${node_units[index]} 需要运行中的节点管理器重新验证策略，无法恢复备份中的原运行状态。"
                 return 1

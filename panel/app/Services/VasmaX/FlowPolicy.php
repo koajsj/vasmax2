@@ -39,14 +39,17 @@ final class FlowPolicy
 
         $scope = ['server_id' => $serverId, 'core' => $core];
         $previous = DB::table(self::STATE)->where($scope)->lockForUpdate()->first();
-        $changed = self::supportsBoundLease($node) !== $bound;
+        abort_if($previous && $previous->offered_at > $now, 409, 'Flow policy clock moved backwards');
+        // A delayed request from the old daemon must not lower the negotiated
+        // enforcement level. Only an explicit key rotation resets negotiation.
+        $negotiated = self::supportsBoundLease($node);
+        abort_if($negotiated && !$bound, 409, 'Bound lease required for this node key');
+        $changed = $bound && !$negotiated;
         if ($changed) {
-            $capabilities = $node->capabilities ?? [];
-            $node->capabilities = $bound ? [...$capabilities, self::BOUND_LEASE]
-                : array_values(array_diff($capabilities, [self::BOUND_LEASE]));
+            $node->capabilities = [...($node->capabilities ?? []), self::BOUND_LEASE];
             $node->saveOrFail();
         }
-        // A receipt from before an upgrade or downgrade cannot confirm this execution mode.
+        // A receipt from before a lease upgrade cannot confirm this execution mode.
         $sameIdentity = !$changed && $previous && $previous->journal_id === $journalId && $previous->key_id === $node->key_id;
         if (!$sameIdentity) {
             NodeDesiredState::requireReconciliation($serverId);
@@ -84,7 +87,7 @@ final class FlowPolicy
         $scope = ['server_id' => $node->server_id, 'core' => $receipt['core']];
         $state = DB::table(self::STATE)->where($scope)->lockForUpdate()->first();
         abort_unless($state && $state->key_id === $node->key_id && $state->journal_id === $receipt['journal_id']
-            && (int) $state->offered_version === $receipt['version'] && $state->expires_at > $now,
+            && (int) $state->offered_version === $receipt['version'] && $state->offered_at <= $now && $state->expires_at > $now,
             409, 'Flow state was superseded or expired');
 
         if ($receipt['status'] === 'applied') {
@@ -226,7 +229,7 @@ final class FlowPolicy
             })
             ->whereNull('credential.revoked_at')->whereNotNull('credential.flow_journal_from')
             ->whereNotNull('state.applied_version')->where('state.pending_closures', 0)
-            ->whereBetween('state.applied_at', [$now - self::TTL + 1, $now])
+            ->where('state.offered_at', '<=', $now)->whereBetween('state.applied_at', [$now - self::TTL + 1, $now])
             ->where('state.applied_expires_at', '>', $now);
     }
 

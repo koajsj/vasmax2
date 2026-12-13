@@ -136,6 +136,11 @@ func InspectJournal(path string) (JournalWatermark, error) {
 	if err != nil {
 		return JournalWatermark{}, err
 	}
+	// Inspection cannot initialize an identity. A lost first checkpoint
+	// must never look like an empty ledger eligible for backup or rollback.
+	if j.id == "" {
+		return JournalWatermark{}, ErrStore
+	}
 	after, err := os.Lstat(path)
 	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() || before.ModTime() != after.ModTime() {
 		return JournalWatermark{}, ErrStore
@@ -185,16 +190,18 @@ func openJournal(path string) (*journal, error) {
 		lock.Close()
 		return nil, err
 	}
-	flags := syscall.O_RDWR
-	if first {
-		flags |= syscall.O_CREAT
+	// A missing lock does not make a pre-existing empty WAL a fresh store.
+	// Only initialize when this process actually created both files.
+	file, err := openPrivateFile(path, syscall.O_RDWR)
+	created := first && errors.Is(err, os.ErrNotExist)
+	if created {
+		file, err = openPrivateFile(path, syscall.O_CREAT|syscall.O_EXCL|syscall.O_RDWR)
 	}
-	file, err := openPrivateFile(path, flags)
 	if err != nil {
 		lock.Close()
 		return nil, err
 	}
-	if !first {
+	if !created {
 		if info, err := file.Stat(); err != nil || info.Size() == 0 {
 			file.Close()
 			lock.Close()

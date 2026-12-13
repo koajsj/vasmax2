@@ -62,6 +62,18 @@ func NewManager(cfg *config.Config, logger *logrus.Logger) *Manager {
 	return mgr
 }
 
+// A reverted config alone cannot authorize replacing a previously managed
+// binary. An upstream core would ignore the FlowCore systemd environment.
+func (m *Manager) allowStockCore(name string) error {
+	if name != "xray" && name != "singbox" {
+		return fmt.Errorf("未知核心类型: %s", name)
+	}
+	if m.config != nil && m.config.NodeHeartbeat != nil && m.config.NodeHeartbeat.FlowControl {
+		return errors.New("use install-flow-core.sh for a verified patched core")
+	}
+	return m.prepareFlowDirectory(name)
+}
+
 // InstallCore 安装指定核心（并发下载 + SHA256 校验）
 func (m *Manager) InstallCore(ctx context.Context, coreType string) error {
 	m.mu.Lock()
@@ -72,14 +84,13 @@ func (m *Manager) InstallCore(ctx context.Context, coreType string) error {
 	}
 	defer unlock()
 
-	switch coreType {
-	case "xray":
-		return m.installXray(ctx, true)
-	case "singbox":
-		return m.installSingBox(ctx, true)
-	default:
-		return fmt.Errorf("未知核心类型: %s", coreType)
+	if err := m.allowStockCore(coreType); err != nil {
+		return err
 	}
+	if coreType == "xray" {
+		return m.installXray(ctx, true)
+	}
+	return m.installSingBox(ctx, true)
 }
 
 // UpdateCore 更新核心（备份 → 下载 → 校验 → 替换 → 重启）
@@ -92,18 +103,15 @@ func (m *Manager) UpdateCore(ctx context.Context, coreType string) error {
 	}
 	defer unlock()
 
-	if m.config != nil && m.config.NodeHeartbeat != nil && m.config.NodeHeartbeat.FlowControl {
-		return errors.New("use install-flow-core.sh to update a patched core")
+	if err := m.allowStockCore(coreType); err != nil {
+		return err
 	}
 	var binary, service string
 	var install func(context.Context, bool) error
-	switch coreType {
-	case "xray":
+	if coreType == "xray" {
 		binary, service, install = m.xray.BinaryPath, m.xray.ServiceName, m.installXray
-	case "singbox":
+	} else {
 		binary, service, install = m.singbox.BinaryPath, m.singbox.ServiceName, m.installSingBox
-	default:
-		return fmt.Errorf("未知核心类型: %s", coreType)
 	}
 	owned, err := managedUnit(service, binary)
 	if err != nil {
@@ -144,18 +152,15 @@ func (m *Manager) RollbackCore(coreType string) error {
 	}
 	defer unlock()
 
-	if m.config != nil && m.config.NodeHeartbeat != nil && m.config.NodeHeartbeat.FlowControl {
-		return errors.New("use install-flow-core.sh with a previously approved patched core")
+	if err := m.allowStockCore(coreType); err != nil {
+		return err
 	}
 
 	var service, binary string
-	switch coreType {
-	case "xray":
+	if coreType == "xray" {
 		service, binary = m.xray.ServiceName, m.xray.BinaryPath
-	case "singbox":
+	} else {
 		service, binary = m.singbox.ServiceName, m.singbox.BinaryPath
-	default:
-		return fmt.Errorf("未知核心类型: %s", coreType)
 	}
 	owned, err := managedUnit(service, binary)
 	if err != nil {
@@ -556,7 +561,14 @@ func (m *Manager) restoreManagedServices(runtimes []*managedRuntime) error {
 	for _, runtime := range runtimes {
 		unitPath := filepath.Join("/etc/systemd/system", runtime.unit)
 		if runtime.unitContent != nil {
+			// Never re-enable a pre-migration unit that omits the lease gate.
+			if env := m.flowEnvironment(runtime.name); env != "" && !strings.Contains(string(runtime.unitContent), env) {
+				runtime.active = false
+				errs = append(errs, fmt.Errorf("refusing to restore %s without FlowCore settings", runtime.unit))
+				continue
+			}
 			if err := security.AtomicWrite(unitPath, runtime.unitContent, 0644); err != nil {
+				runtime.active = false
 				errs = append(errs, fmt.Errorf("restore %s: %w", runtime.unit, err))
 			}
 			continue
@@ -585,6 +597,14 @@ func (m *Manager) restoreManagedServices(runtimes []*managedRuntime) error {
 			continue
 		}
 		if runtime.active {
+			option, path := "-confdir", m.xray.ConfDir
+			if runtime.name == "singbox" {
+				option, path = "-c", m.singbox.ConfigFile
+			}
+			if err := m.verifyFlowUnit(runtime.unit, runtime.executable, option, path, runtime.name); err != nil {
+				errs = append(errs, err, stopManagedUnit(runtime.unit, runtime.executable))
+				continue
+			}
 			errs = append(errs, m.restartAndCheck(runtime.unit, runtime.name))
 		} else {
 			errs = append(errs, stopManagedUnit(runtime.unit, runtime.executable))
@@ -896,9 +916,6 @@ func (m *Manager) GetStatus() map[string]CoreStatus {
 }
 
 func (m *Manager) installXray(ctx context.Context, installUnit bool) error {
-	if m.config != nil && m.config.NodeHeartbeat != nil && m.config.NodeHeartbeat.FlowControl {
-		return errors.New("use install-flow-core.sh for patched Xray")
-	}
 	if _, err := managedUnit(m.xray.ServiceName, m.xray.BinaryPath); err != nil {
 		return err
 	}
@@ -1079,9 +1096,6 @@ WantedBy=multi-user.target
 }
 
 func (m *Manager) installSingBox(ctx context.Context, installUnit bool) error {
-	if m.config != nil && m.config.NodeHeartbeat != nil && m.config.NodeHeartbeat.FlowControl {
-		return errors.New("use install-flow-core.sh for patched sing-box")
-	}
 	if _, err := managedUnit(m.singbox.ServiceName, m.singbox.BinaryPath); err != nil {
 		return err
 	}

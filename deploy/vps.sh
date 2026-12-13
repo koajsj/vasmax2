@@ -486,6 +486,17 @@ verify_release() {
     [[ "$(cat -- "$dir/deploy-revision")" == "$expected" ]] || die '代码版本与版本指针不一致。'
 }
 
+# Called only for a verified local release or a freshly archived commit.
+# The first bound-lease release predates the explicit compatibility declaration.
+release_has_bound_lease() {
+    local dir="$1"
+    [[ -n "$dir" ]] || return 1
+    [[ "$(<"$dir/deploy-revision")" == 34721336a003d93759dbdd38e41df6736a205249 ]] && return 0
+    [[ -f "$dir/deploy/lease-protocol" && ! -L "$dir/deploy/lease-protocol" ]] &&
+        grep -Eq '^[0-9a-f]{64}  \./deploy/lease-protocol$' "$dir/source.sha256" &&
+        [[ "$(<"$dir/deploy/lease-protocol")" == flow.bound_lease_v1 ]]
+}
+
 publish_candidate() {
     verify_release "$candidate" "$revision"
     if [[ "$candidate" != "$releases/$revision" ]]; then
@@ -614,17 +625,39 @@ save_transaction() {
     fi
 }
 
+# Before sealing there is no manifest to authenticate service state after
+# interruption. Pin only the fixed runtime records used by the resume path.
+runtime_checkpoint() (
+    local component="$1" action="$2" file pin="$pending/$1-services.sha256"
+    local -a files
+    case "$component" in
+        node) files=(node-runtime/service-{0,1,2}) ;;
+        panel) files=(panel-service-{panel,database,redis}) ;;
+        *) return 1 ;;
+    esac
+    cd -- "$backup_dir" || return 1
+    if [[ "$component" == node ]]; then
+        [[ -d node-runtime && ! -L node-runtime ]] && private_directory node-runtime || return 1
+    fi
+    for file in "${files[@]}"; do secret_file "$file" || return 1; done
+    if [[ "$action" == save ]]; then
+        sha256sum -- "${files[@]}" > "$pin" && sync "$pin" "$pending"
+    else
+        secret_file "$pin" && sha256sum -- "${files[@]}" | cmp -s -- "$pin" -
+    fi
+)
+
 # Save each checkpoint before stopping writers so recovery can resume after interruption.
 capture_deployment_backup() {
     if ((has_node)); then
-        node_capture_runtime || return 1
+        node_capture_runtime && runtime_checkpoint node save || return 1
         node_quiesced=1
         save_transaction || return 1
         node_stop || return 1
         node_backup || return 1
     fi
     if ((has_panel && !init_panel)); then
-        panel_capture_runtime || return 1
+        panel_capture_runtime && runtime_checkpoint panel save || return 1
         panel_quiesced=1
         save_transaction || return 1
         panel_backup || return 1
@@ -679,7 +712,7 @@ backup_members() (
     for path in "$root"/* "$root"/node-runtime/*; do
         file="${path#"$root"/}"
         [[ "$path" != "$manifest" && "$file" != node-runtime ]] || continue
-        if [[ "${manifest##*/}" == SHA256SUMS ]]; then
+        if [[ "$root" == "$backup_dir" && "${manifest##*/}" == SHA256SUMS ]]; then
             case "$file" in
                 # Older activations wrote these private diagnostics after sealing.
                 .panel-migration-status.log|.core-stamp)
@@ -719,21 +752,25 @@ verify_backup_archive() {
 }
 
 verify_wal_watermark() {
-    local path="$1" watermark journal last ack partial
+    local path="$1" size
+    size="$(stat -c %s -- "$path")" && ((size <= 1024)) || return 1
+    parse_wal_watermark "$(<"$path")"
+}
+
+parse_wal_watermark() {
+    local watermark="$1" journal last ack partial version
     local number='(0|[1-9][0-9]{0,18})' uuid='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
-    # The inspector writes one compact Go JSON object. An uninitialized WAL
-    # can report an empty ID, but cannot have a nonzero sequence.
-    local format='^\{"flowcore_protocol":[1-9][0-9]*,"journal_id":"('"$uuid"')?","last_sequence":'"$number"',"acknowledged":'"$number"
+    # No usable checkpoint means there is no durable identity to pair.
+    local format='^\{"flowcore_protocol":[1-9][0-9]*,"journal_id":"('"$uuid"')","last_sequence":'"$number"',"acknowledged":'"$number"
     format+=',"policy_version":'"$number"',"pending_bytes":'"$number"',"open_flows":'"$number"',"partial_tail":(true|false)\}$'
-    [[ "$(stat -c %s -- "$path")" -le 1024 ]] || return 1
-    watermark="$(<"$path")"
     [[ "$watermark" =~ $format ]] || return 1
     journal="${BASH_REMATCH[1]}"; last="${BASH_REMATCH[3]}"; ack="${BASH_REMATCH[4]}"; partial="${BASH_REMATCH[8]}"
-    [[ -n "$journal" || "$last" == 0 ]] &&
+    version="${BASH_REMATCH[5]}"
+    { ((${#version} < 19)) || [[ "$version" < 9223372036854775808 ]]; } &&
         { ((${#last} < 19)) || [[ "$last" < 9223372036854775808 ]]; } &&
         { ((${#ack} < ${#last})) || { ((${#ack} == ${#last})) && [[ "$ack" == "$last" || "$ack" < "$last" ]]; }; } ||
         return 1
-    printf '%s|%s|%s|%s\n' "$journal" "$last" "$ack" "$partial"
+    printf '%s|%s|%s|%s|%s\n' "$journal" "$last" "$ack" "$partial" "$version"
 }
 
 verify_panel_wal_pair() {
@@ -772,7 +809,7 @@ verify_node_backup_wals() {
         fi
         watermark="$(verify_wal_watermark "$root/wal-$kind.json")" ||
             { die "节点 WAL 水位无效：$kind"; return 1; }
-        IFS='|' read -r journal last ack partial <<< "$watermark"
+        IFS='|' read -r journal last ack partial _ <<< "$watermark"
         if [[ "$partial" == true ]]; then
             message "$kind WAL 有未完整写入的尾段。启动节点前须在离线副本复核。" >&2
         fi
@@ -781,12 +818,12 @@ verify_node_backup_wals() {
         else
             legacy=1
         fi
-        if [[ -n "$journal" && "${meta[mysql_flow_ledger]:-}" == present ]]; then
+        if [[ "${meta[mysql_flow_ledger]:-}" == present ]]; then
             core="$kind"
             if [[ "$kind" == sbox ]]; then core=sing-box; fi
             verify_panel_wal_pair "$root/panel-flow-watermarks.tsv" "$core" "$journal" "$ack" "$last" || return 1
         else
-            message "$kind WAL 缺少配套面板水位或日志身份。须离线配对。" >&2
+            message "$kind WAL 缺少配套面板水位。须离线配对。" >&2
         fi
         member=etc/vasmax/flow-xray/journal.wal
         if [[ "$kind" == sbox ]]; then member=etc/vasmax/flow-singbox/journal.wal; fi
@@ -799,7 +836,7 @@ verify_node_backup_wals() {
     # unpacked to disk, and the archive member name is passed as data.
     listed="$(tar -xzf "$root/node-data.tar.gz" --to-command='
         case "$TAR_SIZE" in ""|*[!0-9]*) exit 1 ;; esac
-        [ "$TAR_SIZE" -le 134217728 ] || exit 1
+        [ "$TAR_SIZE" -gt 0 ] && [ "$TAR_SIZE" -le 134217728 ] || exit 1
         hash=$(sha256sum) || exit 1
         printf "%s %s\n" "${hash%% *}" "$TAR_FILENAME"
     ' -- "${paths[@]}")" || { die '无法读取归档内的 WAL。'; return 1; }
@@ -1029,9 +1066,21 @@ verify_transaction_backup() {
 restore_backup_bundle() {
     local restore_root="$deploy_state/restore-points" output file
     private_directory "$restore_root"
-    check_free_space "$restore_root" "$(du -sk -- "$backup_dir" | awk '{print $1}')"
-    [[ ! -e "$restore_root/$target" && ! -L "$restore_root/$target" ]] ||
-        die '该备份已有恢复点。请使用现有恢复点或单独移走它。'
+    output="$restore_root/$target"
+    if [[ -e "$output" || -L "$output" ]]; then
+        # A crash may have published the directory before sync or reporting.
+        # Require the same manifest and recheck every member, never overwrite.
+        [[ -d "$output" && ! -L "$output" ]] && private_directory "$output" &&
+            secret_file "$output/SHA256SUMS" &&
+            verify_backup_contents "$output" "$output/SHA256SUMS" >/dev/null ||
+            { die '已有恢复点与所选清单不符或内容不完整。保留原件，请离线核对。'; return 1; }
+        sync -f "$output" && sync "$restore_root" || return 1
+        message "STAGED 来源 $backup_source，已重新核对现有恢复点 $output。尚未导入数据，须离线核对 SQL、WAL 和节点身份。"
+        return
+    fi
+    local required
+    required="$(du -sk -- "$backup_dir" | awk '{print $1}')" && [[ "$required" =~ ^[0-9]+$ ]] || return 1
+    check_free_space "$restore_root" "$required"
     stage="$(mktemp -d "$restore_root/.restore.XXXXXXXX")"
     output="$stage/bundle"
     mkdir -m 0700 -- "$output"
@@ -1087,11 +1136,24 @@ recover_transaction() {
         return 1
     fi
     ((rc == 0)) || return 1
-    if ((node_switched)) || { ((panel_switched)) && [[ -n "$previous" ]]; }; then
+    if ((node_switched || panel_switched)) || [[ -n "$manifest_sha256" ]]; then
         verify_transaction_backup || return 1
+    elif ((node_quiesced || panel_quiesced)); then
+        # An interrupted backup needs only the pre-stop service records.
+        # Older transactions can fall back to an independently pinned manifest.
+        if ! { (( !node_quiesced )) || runtime_checkpoint node verify; } ||
+            ! { (( !panel_quiesced )) || runtime_checkpoint panel verify; }; then
+            message '停写前的服务状态缺失或与事务记录不一致，须复核完整封存清单。' >&2
+            verify_transaction_backup || return 1
+        fi
     fi
-    if ((node_switched)) && [[ -n "$previous" && -e "$pending/node-may-have-written-wal" ]]; then
-        node_check_recovery_wals "$candidate" "$previous" || return 1
+    if ((node_switched)) && [[ -e "$pending/node-may-have-written-wal" ]]; then
+        if [[ -n "$previous" ]]; then
+            node_check_recovery_wals "$candidate" "$previous" || return 1
+        elif [[ -f "$backup_dir/node-runtime/file-0" ]]; then
+            # A pre-existing standalone manager has no verified release to compare.
+            node_check_lease_target "" || return 1
+        fi
     fi
     if ((panel_quiesced || panel_switched)); then
         if [[ -n "$previous" ]]; then
@@ -1318,6 +1380,7 @@ main_vps() {
                     return
                 fi
             fi
+            if ((has_node)); then node_check_lease_target "$candidate"; fi
             if [[ -n "$resource_profile" && -n "$previous" ]]; then
                 die '资源档位参数只用于首次配置。'
             fi
@@ -1359,8 +1422,13 @@ main_vps() {
             node_save_bootstrap
             vpn_ufw_save_plan
             capture_deployment_backup
-            if ((has_node)) && [[ "$operation" == rollback ]]; then
-                node_check_recovery_wals "$previous" "$candidate"
+            if ((has_node)); then
+                # An explicit update --commit can select a historical release too.
+                if [[ "$operation" == rollback ]] || release_has_bound_lease "$previous"; then
+                    node_check_recovery_wals "$previous" "$candidate"
+                else
+                    node_check_lease_target "$candidate"
+                fi
             fi
             set_step activation '切换组件并检查本机状态。'
             if ((has_panel)); then
@@ -1395,6 +1463,7 @@ main_vps() {
             step=recovery
             [[ -d "$pending" && ! -L "$pending" ]] && private_directory "$pending" &&
                 secret_file "$pending/record" || die '没有可处理的完整事务记录。'
+            local checkpoint
             local -a record=()
             mapfile -t record < "$pending/record"
             ((${#record[@]} == 8 || ${#record[@]} == 10)) || die '事务记录字段数不符。'
@@ -1412,10 +1481,28 @@ main_vps() {
             fi
             [[ "${record[3]}" =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{8}$ ]] || die '事务记录中的备份 ID 无效。'
             backup_dir="$backup_root/${record[3]}"
-            [[ -d "$backup_dir" && ! -L "$backup_dir" ]] || die '事务备份目录无效。'
+            [[ -d "$backup_dir" && ! -L "$backup_dir" ]] && private_directory "$backup_dir" || die '事务备份目录无效。'
             node_quiesced="${record[4]}" panel_quiesced="${record[5]}"
             node_switched="${record[6]}" panel_switched="${record[7]}"
-            [[ "$node_quiesced$panel_quiesced$node_switched$panel_switched" =~ ^[01]{4}$ ]] || die '事务状态无效。'
+            for checkpoint in "$node_quiesced" "$panel_quiesced" "$node_switched" "$panel_switched"; do
+                [[ "$checkpoint" == 0 || "$checkpoint" == 1 ]] || die '事务状态无效。'
+            done
+            [[ "$(<"$candidate/deploy-mode")" == "$mode" ]] &&
+                { [[ -z "$previous" ]] || [[ "$(<"$previous/deploy-mode")" == "$mode" ]]; } &&
+                ((node_switched <= node_quiesced && node_quiesced <= has_node &&
+                  panel_quiesced <= has_panel && panel_switched <= has_panel &&
+                  (!node_switched || !has_panel || panel_switched) &&
+                  (!(panel_quiesced || panel_switched) || !has_node || node_quiesced))) &&
+                { [[ -z "$previous" ]] || ((panel_switched <= panel_quiesced)); } ||
+                die '事务检查点与部署范围或停写顺序不一致，保留现场。'
+            if [[ -L "$deploy_state/current" ]]; then
+                local active
+                active="$(readlink -- "$deploy_state/current")"
+                [[ "$active" == "$previous" || "$active" == "$candidate" ]] ||
+                    die '活动指针与待恢复事务无关，拒绝覆盖。'
+            elif [[ -e "$deploy_state/current" || -n "$previous" ]]; then
+                die '活动版本指针缺失或无效，请离线核对事务。'
+            fi
             if ((${#record[@]} == 10)); then
                 node_config_intent="${record[8]}"
                 node_config_digest="${record[9]}"
@@ -1448,12 +1535,16 @@ main_vps() {
                 panel_check_admin_input
                 if ((has_node)); then
                     node_preflight
+                    node_check_lease_target "$candidate"
                     node_artifacts_verify "$candidate/node-artifacts"
                 fi
                 # A failed resume must stop writers using the same checkpoints as
                 # an interrupted first install.
                 transaction=1
-                if ((node_switched)); then node_stop; fi
+                if ((node_switched)); then
+                    node_stop
+                    node_check_recovery_wals "$candidate" "$candidate"
+                fi
                 panel_service stop-writers
                 panel_activate
                 vpn_ufw_apply
@@ -1488,6 +1579,10 @@ main_vps() {
             candidate="$previous"; revision="$old_revision"
             verify_release "$candidate" "$revision"
             step="$operation"
+            if ((has_node)) && [[ "$operation" == start || "$operation" == restart ]]; then
+                # Check before stopping a working node or changing panel state.
+                node_check_lease_target "$candidate" installed
+            fi
             if [[ "$operation" == backup ]]; then
                 if ((has_panel)); then panel_check_engine; fi
                 create_backup
