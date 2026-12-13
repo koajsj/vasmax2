@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Server;
 use App\Models\ServerRoute;
 use App\Models\User;
+use App\Models\VasmaXNodeCredential;
 use App\Services\Plugin\HookManager;
 use App\Services\VasmaX\AccountPolicy;
 use App\Services\VasmaX\FlowPolicy;
@@ -52,16 +53,15 @@ class ServerService
         $query = Server::inGroup((int) $user->group_id)
             ->where('show', true)->whereNull('vasmax_drained_at')
             ->orderBy('sort', 'ASC');
-        $flowNodes = null;
-        if (FlowPolicy::requiresManagedFlow($user)) {
-            $flowNodes = FlowPolicy::subscriptionCores($user, time());
-            $query->whereIntegerInRaw('id', $flowNodes->keys()->all());
-        }
+        $strict = FlowPolicy::requiresManagedFlow($user);
+        $managed = VasmaXNodeCredential::whereNotNull('flow_journal_from')->pluck('server_id', 'server_id');
+        $flowNodes = $strict || $managed->isNotEmpty() ? FlowPolicy::subscriptionCores($user, time()) : collect();
         $servers = $query
             ->with('parent:id,created_at')
             ->get()
             ->filter(fn (Server $node) => AccountPolicy::permits($user, $node)
-                && ($flowNodes === null || $flowNodes->get($node->id) === FlowPolicy::requiredCore($node)))
+                && ((!$strict && !$managed->has($node->id))
+                    || ($flowNodes->has($node->id) && $flowNodes->get($node->id) === FlowPolicy::requiredCore($node))))
             ->values()
             ->append(['last_check_at', 'last_push_at', 'online', 'is_online', 'available_status', 'cache_key', 'server_key']);
 
@@ -83,14 +83,16 @@ class ServerService
         return $servers;
     }
 
-    /**
-     * 根据权限组获取可用的用户列表
-     * @param array $groupIds
-     * @return Collection
-     */
-    public static function getAvailableUsers(Server $node, bool $signedFlow = false)
+    public static function allowsLegacyPull(Server $node): bool
     {
-        if ($node->vasmax_drained_at !== null || (config('vasmax.require_flow_core') && !$signedFlow)) {
+        // Revoked and rotated signing keys never re-enable token-only provisioning.
+        return !config('vasmax.require_flow_core') && $node->vasmax_drained_at === null
+            && !VasmaXNodeCredential::whereKey($node->id)->exists();
+    }
+
+    public static function getAvailableUsers(Server $node, bool $signedFlow = false, bool $signedSnapshot = false)
+    {
+        if ($node->vasmax_drained_at !== null || (!$signedFlow && !$signedSnapshot && !self::allowsLegacyPull($node))) {
             return collect();
         }
         $users = User::query()
@@ -122,10 +124,6 @@ class ServerService
                 return (object) $data;
             })
             ->values();
-        if ($signedFlow) {
-            return HookManager::filter('server.users.get', $users, $node);
-        }
-
         // Snapshot eligible IDs before calling hooks that can mutate the collection.
         $eligible = array_fill_keys($users->pluck('id')->all(), true);
         $offered = HookManager::filter('server.users.get', $users, $node);

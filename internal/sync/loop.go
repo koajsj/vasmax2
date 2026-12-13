@@ -81,6 +81,9 @@ func NewLoop(
 	}
 	if cfg.NodeHeartbeat != nil {
 		loop.desiredClient, loop.desiredInitErr = nodeheartbeat.New(cfg.APIHost, cfg.APIPrefix, cfg.NodeHeartbeat.KeyID, cfg.NodeHeartbeat.SecretFile)
+	} else {
+		// Cached users cannot prove which credentials the running core loaded before a crash.
+		loop.MarkConfigDirty("reconcile initial legacy credentials")
 	}
 	return loop
 }
@@ -322,6 +325,8 @@ func (l *Loop) pullUsers(ctx context.Context) (applyErr error) {
 	}
 	users, err := l.apiClient.FetchUsers(ctx)
 	if err != nil {
+		// After an outage reconcile a complete list, even if the panel ETag is unchanged.
+		l.apiClient.InvalidateUserETag()
 		return err
 	}
 	defer func() {
@@ -414,7 +419,7 @@ func (l *Loop) loadCachedUsersIntoManager() {
 		return
 	}
 	l.userManager.UpdateUsers(users)
-	l.logger.WithField("count", len(users)).Info("已加载托管用户缓存，避免启动时无变化重载")
+	l.logger.WithField("count", len(users)).Info("已加载托管用户缓存，等待完整配置对账")
 }
 
 func (l *Loop) shouldDeferEmptyUsers(existing []*user.UserEntry, next []api.User) bool {

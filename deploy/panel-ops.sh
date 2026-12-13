@@ -138,7 +138,14 @@ panel_preflight() {
             owned_file "$deploy_config/panel/redis.conf" || return 1
         [[ -z "$panel_domain" ]] || { panel_fail '已有面板域名请单独调整，不在升级时覆盖。'; return 1; }
         panel_check_backup_scope || return 1
-        if [[ "$operation" != rollback ]]; then panel_review_migrations || return 1; fi
+        if [[ "$operation" == rollback ]]; then
+            local database
+            database="$(candidate="$previous"; panel_compose ps -q database)" || return 1
+            # A stopped database is checked during activation, before selecting the image.
+            if [[ -n "$database" ]]; then panel_check_traffic_compatibility "$database" || return 1; fi
+        else
+            panel_review_migrations || return 1
+        fi
     fi
     if [ -n "${panel_domain:-}" ] && ! [[ "$panel_domain" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
         panel_fail '面板域名格式无效。'; return 1
@@ -535,15 +542,18 @@ panel_mysql_read() {
 
 # Refuse to start an older image against accounting state it cannot read or update.
 panel_check_traffic_compatibility() {
-    local database exists table column migration description
-    while read -r table column migration description; do
+    local database="${1:-}" exists table column check migration description
+    while read -r table column check migration description; do
         [[ -f "$candidate/panel/database/migrations/$migration.php" ]] && continue
         if [[ -z "${database:-}" ]]; then
             database="$(panel_compose ps -q database)" || return 1
-            [[ "$database" =~ ^[0-9a-f]{12,64}$ ]] || return 1
         fi
+        [[ "$database" =~ ^[0-9a-f]{12,64}$ ]] || return 1
         if [[ "$column" != - ]]; then
             exists="$(panel_mysql_read "$database" "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = '$table' AND column_name = '$column'" | sed -n '2p')" || return 1
+            if [[ "$exists" == 1 && "$check" == non_null ]]; then
+                exists="$(panel_mysql_read "$database" "SELECT EXISTS(SELECT 1 FROM $table WHERE $column IS NOT NULL)" | sed -n '2p')" || return 1
+            fi
         else
             exists="$(panel_mysql_read "$database" "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '$table'" | sed -n '2p')" || return 1
             if [[ "$exists" == 1 ]]; then
@@ -556,22 +566,25 @@ panel_check_traffic_compatibility() {
             *) return 1 ;;
         esac
     done <<'HISTORY'
-v2_vasmax_traffic_periods unattributed_events 2026_12_11_000001_track_unattributed_period_traffic 当前日/月配额账本
-v2_vasmax_flow_closed_ids - 2026_12_09_000001_compact_vasmax_flow_history 已归档的连接ID
-v2_vasmax_flow_receipt_blocks - 2026_12_11_000002_pack_vasmax_flow_receipts 已归档的流量收据
+v2_vasmax_flow_journals - rows 2026_12_02_000011_create_vasmax_flow_journal 当前 FlowCore 账本
+v2_vasmax_node_credentials flow_journal_from non_null 2026_12_02_000011_create_vasmax_flow_journal 已确认的 FlowCore 切换边界
+v2_vasmax_legacy_traffic_receipts - rows 2026_12_02_000034_create_vasmax_legacy_traffic_receipts 兼容流量去重收据
+v2_vasmax_traffic_periods unattributed_events column 2026_12_11_000001_track_unattributed_period_traffic 当前日/月配额账本
+v2_vasmax_flow_closed_ids - rows 2026_12_09_000001_compact_vasmax_flow_history 已归档的连接ID
+v2_vasmax_flow_receipt_blocks - rows 2026_12_11_000002_pack_vasmax_flow_receipts 已归档的流量收据
 HISTORY
 }
 
 panel_snapshot_metadata() {
-    local database="$1" version ledger legacy packed
+    local database="$1" directory="$2" version ledger legacy packed
     version="$(panel_mysql_read "$database" 'SELECT VERSION() AS mysql_version' | sed -n '2p')" || return 1
     [[ "$version" =~ ^[0-9][0-9A-Za-z.+_-]*$ ]] || return 1
-    printf '%s\n' "mysql_version=$version" >> "$backup_dir/backup-info" || return 1
+    printf '%s\n' "mysql_version=$version" >> "$directory/backup-info" || return 1
     panel_mysql_read "$database" 'SELECT batch, migration FROM migrations ORDER BY batch, migration' \
-        > "$backup_dir/panel-migrations.tsv" || return 1
+        > "$directory/panel-migrations.tsv" || return 1
     ledger="$(panel_mysql_read "$database" "SELECT COUNT(*) AS flow_table FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'v2_vasmax_flow_journals'" | sed -n '2p')" || return 1
     case "$ledger" in
-        0) printf '%s\n' 'mysql_flow_ledger=absent' >> "$backup_dir/backup-info" || return 1 ;;
+        0) printf '%s\n' 'mysql_flow_ledger=absent' >> "$directory/backup-info" || return 1 ;;
         1)
             packed="$(panel_mysql_read "$database" "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'v2_vasmax_flow_journals' AND column_name = 'packed_sequence'" | sed -n '2p')" || return 1
             case "$packed" in
@@ -580,16 +593,16 @@ panel_snapshot_metadata() {
                 *) return 1 ;;
             esac
             panel_mysql_read "$database" "SELECT server_id, core, journal_id, last_sequence$packed FROM v2_vasmax_flow_journals ORDER BY server_id, core, journal_id" \
-                > "$backup_dir/panel-flow-watermarks.tsv" &&
-                printf '%s\n' 'mysql_flow_ledger=present' >> "$backup_dir/backup-info" || return 1 ;;
+                > "$directory/panel-flow-watermarks.tsv" &&
+                printf '%s\n' 'mysql_flow_ledger=present' >> "$directory/backup-info" || return 1 ;;
         *) return 1 ;;
     esac
     legacy="$(panel_mysql_read "$database" "SELECT COUNT(*) AS legacy_table FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'v2_vasmax_legacy_traffic_receipts'" | sed -n '2p')" || return 1
     case "$legacy" in
-        0) printf '%s\n' 'mysql_legacy_ledger=absent' >> "$backup_dir/backup-info" || return 1 ;;
+        0) printf '%s\n' 'mysql_legacy_ledger=absent' >> "$directory/backup-info" || return 1 ;;
         1) panel_mysql_read "$database" 'SELECT server_id, MAX(batch_sequence) AS last_sequence FROM v2_vasmax_legacy_traffic_receipts GROUP BY server_id ORDER BY server_id' \
-               > "$backup_dir/panel-legacy-traffic-watermarks.tsv" &&
-                printf '%s\n' 'mysql_legacy_ledger=present' >> "$backup_dir/backup-info" || return 1 ;;
+               > "$directory/panel-legacy-traffic-watermarks.tsv" &&
+                printf '%s\n' 'mysql_legacy_ledger=present' >> "$directory/backup-info" || return 1 ;;
         *) return 1 ;;
     esac
 }
@@ -654,8 +667,8 @@ panel_backup_size_kib() {
     printf '%s\n' "$((3 * mysql_kib + redis_archive_kib + app_kib))"
 }
 
-panel_backup() {
-    local candidate="$previous" db_container redis_container nontransactional temp
+panel_backup() (
+    local candidate="$previous" db_container redis_container nontransactional temp watermarks
     panel_check_backup_scope || return 1
     panel_web_backup || return 1
     panel_compose stop panel || { panel_fail '无法停止 Web、队列与调度写入。'; return 1; }
@@ -666,10 +679,24 @@ panel_backup() {
     nontransactional="$(panel_mysql_read "$db_container" "SELECT COUNT(*) AS external_tables FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND engine <> 'InnoDB'" | sed -n '2p')" || return 1
     [[ "$nontransactional" == 0 ]] || { panel_fail '存在非 InnoDB 数据表，需在独立停写窗口备份。'; return 1; }
     cp -p -- "$deploy_config/panel/"{panel.env,redis.conf,mysql-root.env} "$backup_dir/" || return 1
-    panel_docker exec "$db_container" sh -c 'exec env MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --single-transaction --quick --set-gtid-purged=OFF --routines --triggers --events --hex-blob xboard' > "$backup_dir/panel-mysql.sql" 2> "$backup_dir/.panel-error" || return 1
+    watermarks="$(mktemp -d "$backup_dir/.mysql-watermarks.XXXXXXXX")" || return 1
+    trap 'rm -rf -- "$watermarks"' EXIT
+    mkdir -- "$watermarks/before" "$watermarks/after" || return 1
+    panel_snapshot_metadata "$db_container" "$watermarks/before" 2> "$backup_dir/.panel-error" ||
+        { panel_fail '无法记录导出前的数据库版本、迁移或流量账本水位。'; return 1; }
+    panel_docker exec "$db_container" sh -c 'exec env MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --single-transaction --quick --set-gtid-purged=OFF --routines --triggers --events --hex-blob xboard' > "$backup_dir/panel-mysql.sql" 2>> "$backup_dir/.panel-error" || return 1
     [[ -s "$backup_dir/panel-mysql.sql" ]] || { panel_fail '数据库备份为空。'; return 1; }
-    panel_snapshot_metadata "$db_container" 2>> "$backup_dir/.panel-error" ||
-        { panel_fail '无法记录数据库版本、迁移或流量账本水位。'; return 1; }
+    panel_snapshot_metadata "$db_container" "$watermarks/after" 2>> "$backup_dir/.panel-error" ||
+        { panel_fail '无法复核导出后的数据库水位。'; return 1; }
+    for temp in "$watermarks"/before/*; do
+        cmp -s -- "$temp" "$watermarks/after/${temp##*/}" ||
+            { panel_fail '导出前后的迁移记录或流量水位不一致，备份未封存。请在全部相关写入方停写后重试。'; return 1; }
+    done
+    cat "$watermarks/before/backup-info" >> "$backup_dir/backup-info" &&
+        printf '%s\n' 'mysql_watermarks_bracketed=1' >> "$backup_dir/backup-info" || return 1
+    for temp in "$watermarks"/before/*.tsv; do
+        cp -- "$temp" "$backup_dir/" || return 1
+    done
     panel_docker exec "$redis_container" sh -ec 'env REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli SAVE | grep -qx OK' >/dev/null || return 1
     panel_docker cp "$redis_container:/data/dump.rdb" "$backup_dir/panel-redis.rdb" || return 1
     [[ -s "$backup_dir/panel-redis.rdb" ]] || return 1
@@ -678,7 +705,7 @@ panel_backup() {
     (cd "$backup_dir" && sha256sum panel.env mysql-root.env redis.conf panel-mysql.sql panel-redis.rdb panel-storage.tar.gz > "$temp") || return 1
     chmod 0600 "$backup_dir"/panel* "$backup_dir/redis.conf" "$backup_dir/mysql-root.env" || return 1
     rm -f -- "$backup_dir/.panel-error"
-}
+)
 
 panel_install_admin() {
     local login admin_password confirm_password result=0
@@ -884,6 +911,7 @@ panel_activate() {
         fi
     else
         panel_state="$(cat "$backup_dir/panel-service-panel")" || return 1
+        panel_start_storage && panel_check_traffic_compatibility || return 1
     fi
     panel_ops_directory || { panel_fail '运维摘要目录权限不安全。'; return 1; }
     panel_set_image || return 1
@@ -891,9 +919,6 @@ panel_activate() {
         panel_compose up -d --no-recreate --wait --wait-timeout 200 database redis || return 1
         panel_compose run --rm -T --no-deps --entrypoint php panel -r 'exit(defined("PASSWORD_ARGON2ID") ? 0 : 1);' \
             >/dev/null 2>&1 || { panel_fail '面板运行环境缺少 Argon2id。'; return 1; }
-    else
-        panel_start_storage || return 1
-        panel_check_traffic_compatibility || return 1
     fi
     if [[ "$init_panel" == 1 ]] && grep -Fxq 'TRUSTED_PROXY_CIDRS=' "$deploy_config/panel/panel.env"; then
         panel_set_host_proxy || { panel_fail '无法确定本机 HTTPS 反代使用的 Compose 网桥网关。'; return 1; }
@@ -934,22 +959,22 @@ panel_restore_stopped_dependencies() {
 panel_resume() {
     panel_check_engine || return 1
     panel_image_matches || { panel_fail '旧面板镜像缺失或版本标记不匹配。'; return 1; }
-    panel_set_image || return 1
     local service status
-    for service in database redis panel; do
+    for service in database redis; do
         status="$(cat "$backup_dir/panel-service-$service")" || return 1
         if [[ "$status" == running ]]; then
-            if [[ "$service" == panel ]]; then
-                panel_check_traffic_compatibility || return 1
-                panel_compose up -d --no-deps panel || return 1
-            else
-                panel_compose start "$service" && panel_wait_storage "$service" || return 1
-            fi
+            panel_compose start "$service" && panel_wait_storage "$service" || return 1
         else
             panel_compose stop "$service" || return 1
         fi
     done
-    if [[ "$status" == running ]]; then panel_wait_ready || return 1; fi
+    status="$(cat "$backup_dir/panel-service-panel")" || return 1
+    if [[ "$status" == running ]]; then
+        panel_check_traffic_compatibility && panel_set_image &&
+            panel_compose up -d --no-deps panel && panel_wait_ready
+    else
+        panel_set_image && panel_compose stop panel
+    fi
 }
 
 panel_service() {

@@ -43,6 +43,7 @@ final class PortalDisplay
             'expired' => '账号已到期',
             'device_pending' => '等待节点确认设备凭证',
             'quota_exhausted' => '流量配额已用尽',
+            'quota_unattributed' => '本期流量待对账，订阅暂不可用',
             'https_required' => '订阅需要有效的 HTTPS 地址',
             'unavailable' => '暂不可用',
             'pending' => '等待节点应用',

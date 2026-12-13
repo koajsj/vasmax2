@@ -167,7 +167,7 @@ func (c *control) health(w http.ResponseWriter, _ *http.Request) {
 	e.mu.Lock()
 	broken, id := e.journal.broken, e.journal.id
 	var version int64
-	if time.Now().Before(e.expiresAt) {
+	if leaseLive(e.expiresAt, time.Now()) {
 		version = e.journal.version
 	}
 	e.mu.Unlock()
@@ -177,7 +177,7 @@ func (c *control) health(w http.ResponseWriter, _ *http.Request) {
 	}
 	jsonResponse(w, map[string]any{
 		"protocol": ProtocolVersion, "core_type": e.coreType, "journal_id": id,
-		"policy_version": version, "journal_bound_ack": true,
+		"policy_version": version, "journal_bound_ack": true, "bound_lease": true,
 	})
 }
 
@@ -305,10 +305,6 @@ func validRate(policy ratePolicy) bool {
 	return true
 }
 
-func validTag(tag string) bool {
-	return tag == "" || tagPattern.MatchString(tag)
-}
-
 func makeAccounts(request stateRequest) (map[int64]*accountState, error) {
 	if request.Accounts == nil || len(request.Accounts) > maxAccountPolicies {
 		return nil, ErrDenied
@@ -318,7 +314,8 @@ func makeAccounts(request stateRequest) (map[int64]*accountState, error) {
 	seenGrants := make(map[string]struct{})
 	for _, a := range request.Accounts {
 		if accounts[a.UserID] != nil || a.UserID <= 0 || a.UserID > 9999999999 ||
-			!validRate(a.ratePolicy) || !validTag(a.CredentialTag) || a.ConnectionLimit < 0 || a.ExpiresAt < 0 ||
+			!versionPattern.MatchString(a.CredentialVersion) || a.CredentialVersion[:16] != a.CredentialTag ||
+			!validRate(a.ratePolicy) || a.ConnectionLimit < 0 || a.ExpiresAt < 0 || a.ExpiresAt > request.ExpiresAt ||
 			a.GrantBytes < -1 || a.GrantBytes > 9007199254740991 {
 			return nil, ErrDenied
 		}
@@ -333,7 +330,7 @@ func makeAccounts(request stateRequest) (map[int64]*accountState, error) {
 		account := &accountState{config: a, devices: make(map[string]*deviceState, len(a.Devices))}
 		for _, d := range a.Devices {
 			if _, seen := seenDevices[d.DeviceID]; seen || !idPattern.MatchString(d.DeviceID) ||
-				!validTag(d.CredentialTag) || !validRate(d.ratePolicy) || len(seenDevices) >= maxDevicePolicies {
+				d.CredentialVersion <= 0 || !tagPattern.MatchString(d.CredentialTag) || !validRate(d.ratePolicy) || len(seenDevices) >= maxDevicePolicies {
 				return nil, ErrDenied
 			}
 			seenDevices[d.DeviceID] = struct{}{}
@@ -359,10 +356,15 @@ func (c *control) state(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	now := time.Now()
 	hash := sha256.Sum256(data)
+	// The daemon authenticated this exact bundle. Bind it again to the live
+	// core and WAL under the same lock as the durable version fence.
 	ttl := time.Unix(request.ExpiresAt, 0).Sub(now)
-	if e.journal.broken || request.Version <= 0 || ttl <= 0 || ttl > maxLease ||
+	if e.journal.broken || request.NodeID <= 0 || request.Core != e.coreType || request.JournalID != e.journal.id ||
+		!idPattern.MatchString(request.LeaseID) || request.IssuedAt < now.Unix()-3 || request.IssuedAt > now.Unix()+3 ||
+		request.ExpiresAt <= request.IssuedAt || request.ExpiresAt > request.IssuedAt+int64(maxLease/time.Second) ||
+		request.Version <= 0 || ttl <= 0 ||
 		request.Version < e.journal.version ||
-		(request.Version == e.journal.version && (!now.Before(e.expiresAt) || c.hash != hash)) {
+		(request.Version == e.journal.version && (!leaseLive(e.expiresAt, now) || c.hash != hash)) {
 		e.mu.Unlock()
 		http.Error(w, "policy is expired, superseded or unavailable", http.StatusConflict)
 		return
@@ -428,8 +430,30 @@ func (c *control) state(w http.ResponseWriter, r *http.Request) {
 			device.rates.update(device.config.ratePolicy, now)
 		}
 	}
+	// A renewal arriving between expiry and the next sweep must not revive old flows.
+	applied := time.Now()
+	for _, flow := range e.flows {
+		previous := e.accounts[flow.info.UserID]
+		if !leaseLive(e.expiresAt, applied) || previous == nil ||
+			(!previous.expiresAt.IsZero() && !leaseLive(previous.expiresAt, applied)) {
+			e.terminate(flow)
+			continue
+		}
+		next := accounts[flow.info.UserID]
+		if next == nil {
+			continue // denied() handles removal and credential tag changes below.
+		}
+		if id := flow.info.DeviceID; id != "" {
+			oldDevice, newDevice := previous.devices[id], next.devices[id]
+			if oldDevice != nil && newDevice != nil && oldDevice.config.CredentialVersion != newDevice.config.CredentialVersion {
+				e.terminate(flow)
+			}
+		} else if previous.config.CredentialVersion != next.config.CredentialVersion {
+			e.terminate(flow)
+		}
+	}
 	e.accounts = accounts
-	e.expiresAt = now.Add(ttl)
+	e.expiresAt = now.Add(min(ttl, maxLease))
 	for grant := range e.waiting {
 		e.signalBudget(grant)
 	}
@@ -502,7 +526,10 @@ func (e *Engine) sweep() {
 			e.mu.Unlock()
 			continue
 		}
-		if !now.Before(nextSeal) {
+		if !leaseLive(e.expiresAt, now) {
+			e.expiresAt = time.Time{}
+		}
+		if !e.expiresAt.IsZero() && !now.Before(nextSeal) {
 			room := maxPending - 2 - len(e.journal.entries) - len(e.journal.intents) - len(e.flows)
 			e.journal.sealPastGrants(now, min(128, room))
 			nextSeal = now.Add(10 * time.Second)

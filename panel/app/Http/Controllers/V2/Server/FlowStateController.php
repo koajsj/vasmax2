@@ -19,9 +19,12 @@ final class FlowStateController
     {
         $result = $this->signed->execute($request, 1024, function (VasmaXNodeCredential $node, string $body, int $now) use ($request): array {
             $payload = $this->decode($body);
-            abort_unless(count($payload) === 2, 422, 'Invalid flow state request');
-            $state = $this->policy->offer($node, $payload['core'], $payload['journal_id'], $now);
-            $response = json_encode(['issued_at' => time(), 'data' => $state], JSON_THROW_ON_ERROR);
+            $bound = ($payload['bound_lease'] ?? false) === true;
+            abort_unless(count($payload) === ($bound ? 3 : 2), 422, 'Invalid flow state request');
+            $state = $this->policy->offer($node, $payload['core'], $payload['journal_id'], $now, $bound);
+            // One signed lease bundle per single-use request. Each subject is scoped by its user/device and credential version.
+            $state['lease_id'] = $request->header('X-VasmaX-Nonce');
+            $response = json_encode(['issued_at' => $now, 'data' => $state], JSON_THROW_ON_ERROR);
             $canonical = implode("\n", [
                 'vasmax-flow-state-v1',
                 $node->key_id,

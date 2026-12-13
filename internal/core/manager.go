@@ -956,10 +956,21 @@ func (m *Manager) ensureXrayService() error {
 }
 
 func (m *Manager) prepareFlowDirectory(coreName string) error {
+	dir := filepath.Dir(flowcontrol.Path(coreName))
 	if m.config == nil || m.config.NodeHeartbeat == nil || !m.config.NodeHeartbeat.FlowControl {
+		// A configuration rollback must not start a formerly managed core without its lease gate.
+		for _, name := range []string{"journal.wal", "journal.wal.lock"} {
+			if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+				return fmt.Errorf("refusing to disable FlowControl for %s with an existing journal or lock", coreName)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
 		return nil
 	}
-	dir := filepath.Dir(flowcontrol.Path(coreName))
+	if m.config.Standalone {
+		return errors.New("FlowControl requires a managed node")
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}

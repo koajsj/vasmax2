@@ -75,9 +75,17 @@
                         <p class="portal-muted text-sm">本期有无法归属的旧节点记录，实际用量未知。</p>
                     @elseif ($bucket['measurement_status'] === 'unknown')
                         <p class="portal-muted text-sm">本期暂无可核对的计量记录。</p>
+                    @elseif ($bucket['measurement_status'] === 'uncertain')
+                        <p class="portal-muted text-sm">仅有未确认流量。</p>
                     @endif
-                    @if ($bucket['warning'])<p class="portal-muted text-sm">本期配额即将耗尽或已经用尽。</p>@endif
-                    @if ($bucket['uncertain_events'])<p class="portal-muted text-sm">另有未确认的流量记录。</p>@endif
+                    @if ($bucket['exhausted'])
+                        <p class="portal-muted text-sm">本期配额已用尽。</p>
+                    @elseif ($bucket['warning'])
+                        <p class="portal-muted text-sm">本期配额即将耗尽。</p>
+                    @endif
+                    @if ($bucket['uncertain_events'] && $bucket['measurement_status'] !== 'uncertain')
+                        <p class="portal-muted text-sm">另有未确认的流量记录。</p>
+                    @endif
                 </div>
             @endforeach
         </div>

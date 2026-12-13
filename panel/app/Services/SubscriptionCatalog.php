@@ -81,10 +81,11 @@ class SubscriptionCatalog
         $now = time();
         $managed = VasmaXNodeCredential::query()->whereIntegerInRaw('server_id', $applied)
             ->whereNull('revoked_at')->whereBetween('last_seen_at', [$now - 180, $now])
-            ->pluck('server_id', 'server_id')->all();
-        if (FlowPolicy::requiresManagedFlow($user)) {
-            $managed = array_intersect_key($managed, FlowPolicy::subscriptionCores($user, $now, $device->id)->all());
-        }
+            ->pluck('flow_journal_from', 'server_id');
+        $strict = FlowPolicy::requiresManagedFlow($user);
+        $leased = FlowPolicy::subscriptionCores($user, $now, $device->id);
+        $managed = $managed->filter(fn ($cutover, $id) => (!$strict && $cutover === null) || $leased->has($id))
+            ->keys()->flip()->all();
         $servers = array_filter($servers, function (array $server) use ($managed): bool {
             return isset($managed[(int) ($server['id'] ?? 0)])
                 && AccountPolicy::supportsDevice((string) $this->protocolFor($server));
@@ -104,8 +105,8 @@ class SubscriptionCatalog
             $user->banned || $user->suspended_at !== null || $user->closed_at !== null => 'account_blocked',
             $user->expired_at !== null && $user->expired_at <= time() => 'expired',
             !$user->group_id || $user->transfer_enable <= 0 => 'no_subscription',
-            $user->getRemainingTraffic() <= 0 || !app(TrafficLedger::class)->allows($user, $periodTraffic) => 'quota_exhausted',
-            default => 'active',
+            $user->getRemainingTraffic() <= 0 => 'quota_exhausted',
+            default => app(TrafficLedger::class)->subscriptionBlockReason($user, $periodTraffic) ?? 'active',
         };
     }
 
@@ -162,10 +163,8 @@ class SubscriptionCatalog
     {
         $available = ServerService::getAvailableServers($user);
         $servers = HookManager::filter('client.subscribe.servers', $available, $user, $request);
-        if (FlowPolicy::requiresManagedFlow($user)) {
-            $eligible = array_fill_keys(array_column($available, 'id'), true);
-            $servers = array_filter($servers, fn (array $server): bool => isset($eligible[$server['id'] ?? null]));
-        }
+        $eligible = array_fill_keys(array_column($available, 'id'), true);
+        $servers = array_filter($servers, fn (array $server): bool => isset($eligible[$server['id'] ?? null]));
         if ($forDevice || $servers === []) {
             return array_values($servers);
         }

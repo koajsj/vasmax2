@@ -42,11 +42,11 @@
                     <h2 id="device-{{ $id }}" class="break-all text-lg font-semibold">{{ $device['name'] }}</h2>
                     <p class="portal-muted mt-1 break-all text-xs">{{ $id }}</p>
                 </div>
-                <span class="portal-pill">{{ $enabled ? '已启用' : '已停用' }}</span>
+                <span class="portal-pill">{{ $enabled ? '面板已启用' : '面板已停用' }}</span>
             </header>
             <dl class="portal-metrics">
                 <div><dt>设备类型</dt><dd>{{ $deviceType }}</dd></div>
-                <div><dt>节点同步</dt><dd>{{ App\Support\PortalDisplay::status($device['node_sync_status']) }}</dd></div>
+                <div><dt>节点同步</dt><dd>{{ !$enabled && !$device['node_sync_confirmed'] ? '撤销待确认' : App\Support\PortalDisplay::status($device['node_sync_status']) }}</dd></div>
                 <div><dt>最近代理活动</dt><dd>{{ App\Support\PortalDisplay::timestamp($device['last_seen_at'] ?? null) }}</dd></div>
                 <div><dt>最近来源 IP · 24 小时</dt><dd>{{ $device['recent_peer_ip'] ?? '未知' }}</dd></div>
             </dl>

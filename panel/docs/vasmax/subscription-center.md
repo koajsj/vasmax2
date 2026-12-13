@@ -20,7 +20,13 @@ VasmaX2 的 Blade 个人中心在浏览器内生成并下载订阅二维码。�
 
 目录数据位于 `data`。`subscribe_url` 是客户端自动识别入口，`formats` 是可用的整组客户端格式。每个 `groups` 元素带有协议标识、节点数、节点名称及各格式的订阅链接。标准目录仅包含账户权限组中标记为显示、且序列化器支持的节点。账号订阅中的签名节点还需确认当前账号凭证。账号代理凭证轮换或首次回执尚未完成时，暂不提供该节点链接。设备订阅继续核对设备凭证版本。旧版客户端还会应用版本兼容过滤。Hysteria 1 和 Hysteria 2 分别使用 `hysteria` 和 `hysteria2`。
 
-`status` 可为 `active`、`account_blocked`、`no_subscription`、`no_nodes`、`device_pending`、`expired`、`quota_exhausted` 或 `https_required`。缺少可导出节点时，目录返回 `no_nodes` 和空链接。生产环境的订阅链接使用配置中的 HTTPS 站点或订阅地址，设备链接使用站点地址。需要首次修改密码、会话过期或已停用等情况由账户鉴权处理。
+`status` 可为 `active`、`account_blocked`、`no_subscription`、`no_nodes`、`device_pending`、`expired`、`quota_exhausted`、`quota_unattributed` 或 `https_required`。缺少可导出节点时，目录返回 `no_nodes` 和空链接。生产环境的订阅链接使用配置中的 HTTPS 站点或订阅地址，设备链接使用站点地址。需要首次修改密码、会话过期或已停用等情况由账户鉴权处理。
+
+| 目录状态 | 触发条件 | 接口与页面 |
+|---|---|---|
+| `quota_unattributed` | 为账号设置了日或月限额，对应 UTC 周期有 `unattributed_events > 0`。已确认用尽的额度优先返回 `quota_exhausted`。 | 鉴权及参数有效时，目录 HTTP 200，`data.status` 标明原因，`subscribe_url=null`、`node_count=0`、`formats/groups` 为空数组。用户端和管理端显示「本期流量待对账，订阅暂不可用」，管理端用量显示「实际用量未知，待对账」。 |
+
+此状态下账号与设备均暂停发放链接。直接请求客户端订阅或单节点分享返回 403，生成二维码、下载二维码和 Blade 取链返回 422。FlowCore 不再为该账号续租，原有授权最迟在本地租约到期时停止，更新策略可提前拒绝。旧兼容核心离线时无法据此证明撤销。待受限周期均完成对账或自然进入无未归属事件的新周期，且额度、账号权限和当前节点凭证及租约回执均合格后恢复。跨日不会解除仍在当月的月配额限制。
 
 Blade 每次进入订阅页都会重新读取目录。查看、复制或生成二维码时，认证请求会再次核对当前账号、设备归属和节点状态。严格模式按设备凭证版本和当前有效租约核对回执。浏览器已经复制出去的链接仍应由服务端在访问时校验。 [设备订阅验收](../../../docs/VPS_ACCEPTANCE.md#主链路与计量)
 

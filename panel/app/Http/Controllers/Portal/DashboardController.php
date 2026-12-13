@@ -64,15 +64,16 @@ final class DashboardController extends Controller
         $page = (int) ($input['page'] ?? 1);
 
         if ($section === 'dashboard') {
+            $periodTraffic = app(TrafficLedger::class)->summary($user);
             $data['dashboard'] = [
                 'account' => ['username' => $user->username, 'email' => $user->email],
-                'status' => $catalog->status($user), 'expired_at' => $user->expired_at,
+                'status' => $catalog->status($user, $periodTraffic), 'expired_at' => $user->expired_at,
                 'used_bytes' => $user->getTotalUsedTraffic(), 'quota_bytes' => $user->transfer_enable,
                 'remaining_bytes' => $user->getRemainingTraffic(),
                 'registered_devices' => VasmaXDevice::where('user_id', $user->id)->whereNull('deleted_at')->count(),
                 'last_login_at' => $user->last_login_at,
                 'last_activity_at' => app(FlowConnectionHistory::class)->activity((int) $user->id)->max('last_observed_at'),
-                'period_traffic' => app(TrafficLedger::class)->summary($user),
+                'period_traffic' => $periodTraffic,
             ];
             $data['connectionSummary'] = app(VasmaXConnectionController::class)->ownSummary($request)->getData(true)['data'];
         } elseif ($section === 'subscription') {

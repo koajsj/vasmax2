@@ -41,6 +41,7 @@ type Health struct {
 	JournalID       string `json:"journal_id"`
 	PolicyVersion   int64  `json:"policy_version"`
 	JournalBoundAck bool   `json:"journal_bound_ack"`
+	BoundLease      bool   `json:"bound_lease"`
 	PeerPID         int32  `json:"-"`
 }
 type Connection struct {
@@ -167,11 +168,16 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 }
 func (c *Client) Apply(ctx context.Context, raw []byte) (int64, int64, error) {
 	var out struct {
-		Version int64 `json:"version"`
-		Pending int64 `json:"pending_closures"`
+		Version int64  `json:"version"`
+		Pending *int64 `json:"pending_closures"`
 	}
-	err := c.call(ctx, "POST", "/state", raw, &out)
-	return out.Version, out.Pending, err
+	if err := c.call(ctx, "POST", "/state", raw, &out); err != nil {
+		return 0, 0, err
+	}
+	if out.Pending == nil || *out.Pending < 0 {
+		return 0, 0, errors.New("missing or invalid flow closure count")
+	}
+	return out.Version, *out.Pending, nil
 }
 func (c *Client) Connections(ctx context.Context) ([]Connection, error) {
 	var out struct {

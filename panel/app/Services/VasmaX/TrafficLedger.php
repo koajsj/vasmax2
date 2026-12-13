@@ -94,28 +94,37 @@ final class TrafficLedger
             $hasMeasuredUsage = $row !== null && ($used > 0 || ((int) $row->uncertain_events === 0 && $unattributed === 0));
             $limit = $user->{$key . '_quota_bytes'};
             $known = $hasMeasuredUsage && $unattributed === 0;
-            $warning = $limit !== null && ($limit === 0 || ($known && $used >= $limit * .8));
+            $exhausted = $limit !== null && $used >= $limit;
+            $warning = $exhausted || ($limit !== null && $known && $used >= $limit * .8);
             $result[$key] = [
                 'period' => $period, 'used_bytes' => $known ? $used : null, 'quota_bytes' => $limit, 'warning' => $warning,
                 'measurement_status' => $row === null || $unattributed > 0 ? 'unknown' : ($known ? 'recorded' : 'uncertain'),
                 'upload_bytes' => $known ? (string) $row->upload_bytes : null,
                 'download_bytes' => $known ? (string) $row->download_bytes : null,
-                'remaining_bytes' => $limit === 0 ? 0 : ($limit === null || !$known ? null : max(0, (int) $limit - $used)),
+                'remaining_bytes' => $exhausted ? 0 : ($limit === null || !$known ? null : $limit - $used),
                 'uncertain_events' => $row ? (int) $row->uncertain_events : null,
                 'unattributed_events' => $unattributed,
-                'exhausted' => $limit === 0 || ($limit !== null && $known && $used >= $limit),
+                'exhausted' => $exhausted,
             ];
         }
         return $result;
     }
 
-    public function allows(User $user, ?array $summary = null): bool
+    public function subscriptionBlockReason(User $user, ?array $summary = null): ?string
     {
         if ($user->daily_quota_bytes === null && $user->monthly_quota_bytes === null) {
-            return true;
+            return null;
         }
         $summary ??= $this->summary($user);
-        return !$summary['daily']['exhausted'] && !$summary['monthly']['exhausted'];
+        if ($summary['daily']['exhausted'] || $summary['monthly']['exhausted']) {
+            return 'quota_exhausted';
+        }
+        foreach (['daily', 'monthly'] as $key) {
+            if ($summary[$key]['quota_bytes'] !== null && $summary[$key]['unattributed_events'] > 0) {
+                return 'quota_unattributed';
+            }
+        }
+        return null;
     }
 
     /** @param Collection<int, User> $users @return array<int, true> */

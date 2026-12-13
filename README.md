@@ -89,7 +89,7 @@ React 管理中心提供访问策略、账号与设备管理、插件、管理�
 
 ## 数据来源
 
-本地审计修订的源码范围、修复和待验收项见 [静态审计报告](AUDIT.md)。更新既有严格托管部署时，先升级面板并应用租约回执迁移，等待节点重新确认租约，再核对订阅和节点状态。
+本地审计修订的源码范围、修复和待验收项见 [静态审计报告](AUDIT.md)。更新既有严格托管部署时，先升级面板并应用所需迁移，再同步升级节点管理器和补丁核心，等待节点重新确认租约，再核对订阅和节点状态。
 
 托管 Xray 的 VLESS、VMess、Trojan 和托管 sing-box 的 Hysteria2、TUIC、AnyTLS、SOCKS、Naive 走受控代理路径。支持设备身份证明的协议由面板单独标记。注册设备、已观测在线设备与连接、未覆盖节点分开显示。托管流量按各核心适配器的写入结果计量。Xray 已确认的端点写入按方向单列，其他路径仍使用管道口径。可确认归属目标的域名计入相应域名，其余归入 UNKNOWN。域名审计不读取 HTTPS 内容。 [流量控制协议](flowcore/README.md) · [面板流量台账](panel/docs/vasmax-flow-journal.md)
 
@@ -97,7 +97,7 @@ React 管理中心提供访问策略、账号与设备管理、插件、管理�
 
 首次安装可按上方的 [同机部署步骤](#一台-vps-安装面板和节点) 固定源码提交。也可从已审阅的源码运行 `sudo bash ./install.sh vps` 进入安装向导，选择同机、仅节点或仅面板。 [个人 VPN 安装](docs/PERSONAL_VPN_SETUP.md) · [网站地址与 HTTPS](docs/WEB_ACCESS_SETUP.md)
 
-私有仓库可用仅限此仓库的 GitHub 只读令牌或 Deploy Key。管理端显示最近核验的运维状态，系统更新、备份和恢复通过服务器终端办理。 [VPS 安装与维护](deploy/VPS.md) · [低配 VPS 配置](docs/LOW_RESOURCE_VPS.md) · [候选发布说明](docs/RELEASE_CANDIDATE.md)
+私有仓库可用仅限此仓库的 GitHub 只读令牌或 Deploy Key。管理端显示最近核验的运维状态，系统更新、备份、回滚和恢复在服务器终端使用[固定新版安装器](deploy/VPS.md#更新及日常操作)。回滚后 `current` 指向旧版。恢复前从独立可信渠道取回封存时保存的清单摘要。 [VPS 安装与维护](deploy/VPS.md) · [低配 VPS 配置](docs/LOW_RESOURCE_VPS.md) · [候选发布说明](docs/RELEASE_CANDIDATE.md)
 
 逐文件盘点和静态检查见 [审查覆盖报告](docs/AUDIT_COVERAGE.md)，部署打包范围和体积见 [仓库体积报告](docs/REPOSITORY_SIZE_REPORT.md)。独立节点升级后要重新生成已有运行配置和 Nginx 片段，再核对回环监听与订阅读取权限。严格托管节点使用签名账本。
 

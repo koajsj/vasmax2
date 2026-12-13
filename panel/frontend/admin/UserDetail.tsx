@@ -4,8 +4,14 @@ import { Button } from "./components/ui/button";
 import { number, bytes, date, stateLabel } from "./display";
 
 type RecordValue = Record<string, any>;
+const leaseLabels: Record<string, string> = {
+    valid: "租约有效", expiring: "租约即将到期", expired: "租约已过期", unknown: "凭证状态未知",
+};
 function rateStatus(status?: string): string {
-    const labels: Record<string, string> = { unavailable: "暂无节点回执", applied: "已确认", pending: "等待节点回执", partial: "部分节点已确认", confirmed: "已确认" };
+    const labels: Record<string, string> = {
+        unavailable: "暂无可用确认", applied: "已确认", pending: "等待节点回执", partial: "部分节点已确认",
+        confirmed: "已确认", expired: "授权已过期", failed: "应用失败", closing: "撤销待确认", blocked: "策略未授权",
+    };
     return status ? labels[status] ?? status : "等待节点回执";
 }
 type Pane<T> = { data: T | null; pending: boolean; error: string; retry: () => void };
@@ -96,16 +102,20 @@ export function UserDetail({
                     ] as const).map(([period, label]) => {
                         const summary = detail.quota_summary?.[period];
                         const measurement = summary?.measurement_status;
-                        const used = measurement === "unknown" || !summary
-                            ? "暂无计量"
-                            : measurement === "uncertain"
-                                ? "仅有未确认流量"
-                                : bytes(summary.used_bytes);
+                        let used = "暂无可核对的计量记录";
+                        if (summary?.unattributed_events > 0) {
+                            used = "实际用量未知，待对账";
+                        } else if (measurement === "uncertain") {
+                            used = "仅有未确认流量";
+                        } else if (measurement === "recorded") {
+                            used = bytes(summary.used_bytes);
+                        }
                         return <React.Fragment key={period}>
                             <dt>{label}配额 / 已入账</dt>
                             <dd>
                                 {bytes(detail[`${period}_quota_bytes`])} / {used}
-                                {measurement === "recorded" && summary.uncertain_events > 0
+                                {summary?.exhausted ? "，本期配额已用尽" : ""}
+                                {measurement !== "uncertain" && summary?.uncertain_events > 0
                                     ? "，另有未确认流量" : ""}
                             </dd>
                         </React.Fragment>;
@@ -116,7 +126,7 @@ export function UserDetail({
                     <dd>{detail.remarks || "—"}</dd>
                 </dl>
                 <p className="notice">
-                    托管节点的速率和连接数限制以有效策略回执为准。缺少回执的节点无法确认执行状态。
+                    日/月用量采用 UTC。托管节点的速率和连接数限制以有效策略回执为准。缺少回执的节点无法确认执行状态。
                 </p>
             </section>
             <section className="panel">
@@ -146,6 +156,7 @@ export function UserDetail({
                                             : "拒绝"}
                                     </td>
                                     <td>
+                                        {!op.desired_enabled && op.status !== "applied" && <strong>撤销待确认 · </strong>}
                                         {(
                                             {
                                                 applied:
@@ -200,6 +211,7 @@ export function UserDetail({
                                     no_subscription: "无有效订阅",
                                     no_nodes: "无可用节点",
                                     quota_exhausted: "配额已用尽",
+                                    quota_unattributed: "本期流量待对账，订阅暂不可用",
                                     https_required: "需要配置 HTTPS",
                                 };
                                 if (typeof result?.status !== "string" || !Number.isSafeInteger(result.node_count) || result.node_count < 0) {
@@ -317,7 +329,8 @@ export function UserDetail({
             <section className="panel">
                 <h2>节点策略执行状态</h2>
                 <p>
-                    仅当前有效的签名回执可确认为已应用，过期或离线节点会单独列出。
+                    以下为 {date(accountPolicy.observed_at)} 的回执快照。兼容节点离线后，旧凭证可能继续使用。
+                    {" "}<Button variant="outline" onClick={policyRead.retry} disabled={policyRead.pending}>刷新租约</Button>
                 </p>
                 <div><ResponsiveTable label="节点策略执行">
                     <table>
@@ -347,7 +360,11 @@ export function UserDetail({
                                                 "—"}
                                         </td>
                                         <td>
-                                            {node.status}
+                                            {node.mode === "STRICT_MANAGED" ? "严格托管模式" : "兼容模式"}
+                                            <small>{node.online === false ? "节点离线 · " : ""}
+                                                {leaseLabels[node.lease_status] ?? leaseLabels.unknown}
+                                            </small>
+                                            <small>{rateStatus(node.status)}</small>
                                         </td>
                                         <td>
                                             {node.upload_mbps ??
@@ -370,7 +387,7 @@ export function UserDetail({
                                             )}
                                             <small>
                                                 {date(
-                                                    node.expires_at,
+                                                    node.lease_expires_at,
                                                 )}
                                             </small>
                                         </td>
@@ -464,8 +481,8 @@ export function UserDetail({
                                 </td>
                                 <td>{d.status}</td>
                                 <td>
-                                    {d.node_sync_status ||
-                                        "未知"}
+                                    {d.status !== "enabled" && !d.node_sync_confirmed && "撤销待确认 · "}
+                                    {rateStatus(d.node_sync_status)}
                                 </td>
                                 {(
                                     [
@@ -590,7 +607,7 @@ export function UserDetail({
                                                     },
                                                     d.status ===
                                                         "enabled"
-                                                        ? "停用设备？当前凭证将失效。"
+                                                        ? "停用设备？面板将停止发放，旧凭证失效需等待节点执行。"
                                                         : "恢复设备并签发新凭证？用户需重新导入订阅。",
                                                     "设备状态已保存，等待节点同步。",
                                                     "PUT",
@@ -627,7 +644,7 @@ export function UserDetail({
                                                     `${prefix}/user/${detail.id}/devices/${d.id}`,
                                                     {},
                                                     "撤销该设备？",
-                                                    "设备已撤销，等待节点同步。",
+                                                    "面板已移除设备，节点撤销待确认。",
                                                     "DELETE",
                                                 )
                                             }

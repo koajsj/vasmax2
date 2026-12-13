@@ -32,13 +32,17 @@ final class VasmaXMaintenanceController extends Controller
                 SUM(xray_endpoint_upload_bytes) AS xray_endpoint_upload_bytes,
                 SUM(xray_endpoint_download_bytes) AS xray_endpoint_download_bytes,
                 SUM(CASE WHEN core = ? THEN upload_bytes + download_bytes - xray_endpoint_upload_bytes - xray_endpoint_download_bytes END) AS xray_pipe_bytes', ['xray'])->first();
-        $credential = VasmaXNodeCredential::whereKey($id)->first(['server_id', 'revoked_at', 'flow_journal_from', 'signed_traffic_at']);
+        $credential = VasmaXNodeCredential::whereKey($id)->first(['server_id', 'key_id', 'last_seen_at', 'revoked_at', 'flow_journal_from', 'signed_traffic_at', 'capabilities']);
         $managed = $credential !== null && $credential->revoked_at === null;
         $core = FlowPolicy::requiredCore($node);
+        $state = DB::table('v2_vasmax_flow_state')->where(['server_id' => $id, 'core' => $core])->first();
+        $now = time();
         return $this->success($node->only(['id', 'name', 'host', 'port', 'server_port', 'show', 'rate', 'group_ids', 'route_ids']) + [
             'protocol' => AccountPolicy::protocol($node),
             'required_core' => $core,
             'managed' => $managed,
+            'mode' => FlowPolicy::enforcementMode($credential, $state),
+            'online' => $managed ? $credential->last_seen_at >= $now - 180 && $credential->last_seen_at <= $now : null,
             'flow_accounting' => $this->usesFlowAccounting($credential),
             'traffic_cutover_pending' => $managed && TrafficCutover::pending($credential, $node),
             'maintenance_available' => $managed && $core !== null && (bool) config('vasmax.require_flow_core'),

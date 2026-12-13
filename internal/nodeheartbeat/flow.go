@@ -23,27 +23,34 @@ import (
 )
 
 type flowState struct {
-	Version   int64 `json:"version"`
-	ExpiresAt int64 `json:"expires_at"`
+	NodeID    int    `json:"node_id"`
+	Core      string `json:"core"`
+	JournalID string `json:"journal_id"`
+	LeaseID   string `json:"lease_id"`
+	IssuedAt  int64  `json:"issued_at"`
+	Version   int64  `json:"version"`
+	ExpiresAt int64  `json:"expires_at"`
 	Accounts  []struct {
-		UserID        int64  `json:"user_id"`
-		CredentialTag string `json:"credential_tag"`
-		GrantBytes    int64  `json:"grant_bytes"`
-		Devices       []struct {
-			DeviceID      string `json:"device_id"`
-			CredentialTag string `json:"credential_tag"`
+		UserID            int64  `json:"user_id"`
+		CredentialVersion string `json:"credential_version"`
+		CredentialTag     string `json:"credential_tag"`
+		GrantBytes        int64  `json:"grant_bytes"`
+		Devices           []struct {
+			DeviceID          string `json:"device_id"`
+			CredentialVersion int    `json:"credential_version"`
+			CredentialTag     string `json:"credential_tag"`
 		} `json:"devices"`
 	} `json:"accounts"`
 }
 
 // flowPolicy validates the signed response against the exact request nonce.
-func (c *Client) flowPolicy(ctx context.Context, core, journalID string) ([]byte, flowState, error) {
+func (c *Client) flowPolicy(ctx context.Context, nodeID int, core, journalID string) ([]byte, flowState, error) {
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return nil, flowState{}, err
 	}
 	nonceHex := hex.EncodeToString(nonce[:])
-	body, err := json.Marshal(map[string]string{"core": core, "journal_id": journalID})
+	body, err := json.Marshal(map[string]any{"core": core, "journal_id": journalID, "bound_lease": true})
 	if err != nil {
 		return nil, flowState{}, err
 	}
@@ -67,7 +74,11 @@ func (c *Client) flowPolicy(ctx context.Context, core, journalID string) ([]byte
 	canonical := strings.Join([]string{"vasmax-flow-state-v1", c.keyID, nonceHex, hex.EncodeToString(digest[:])}, "\n")
 	mac := hmac.New(sha256.New, c.key[:])
 	mac.Write([]byte(canonical))
-	signature, err := hex.DecodeString(res.Header.Get("X-VasmaX-Response-Signature"))
+	signatures := res.Header.Values("X-VasmaX-Response-Signature")
+	if len(signatures) != 1 || !keyPattern.MatchString(signatures[0]) {
+		return nil, flowState{}, errors.New("missing or malformed flow policy signature")
+	}
+	signature, err := hex.DecodeString(signatures[0])
 	if err != nil || !hmac.Equal(signature, mac.Sum(nil)) {
 		return nil, flowState{}, errors.New("invalid flow policy response signature")
 	}
@@ -76,8 +87,23 @@ func (c *Client) flowPolicy(ctx context.Context, core, journalID string) ([]byte
 		IssuedAt int64           `json:"issued_at"`
 	}
 	var state flowState
-	if json.Unmarshal(data, &envelope) != nil || json.Unmarshal(envelope.Data, &state) != nil || state.Version <= 0 || envelope.IssuedAt < time.Now().Unix()-3 || envelope.IssuedAt > time.Now().Unix()+3 || state.Accounts == nil || state.ExpiresAt <= time.Now().Unix() {
+	now := time.Now().Unix()
+	if json.Unmarshal(data, &envelope) != nil || json.Unmarshal(envelope.Data, &state) != nil ||
+		state.NodeID != nodeID || nodeID <= 0 || state.Core != core || state.JournalID != journalID ||
+		state.LeaseID != nonceHex || state.Version <= 0 || state.Accounts == nil ||
+		state.IssuedAt != envelope.IssuedAt || state.IssuedAt < now-3 || state.IssuedAt > now+3 ||
+		state.ExpiresAt <= now || state.ExpiresAt <= state.IssuedAt || state.ExpiresAt > state.IssuedAt+25 {
 		return nil, flowState{}, errors.New("invalid flow policy")
+	}
+	for _, account := range state.Accounts {
+		if !keyPattern.MatchString(account.CredentialVersion) || account.CredentialVersion[:16] != account.CredentialTag {
+			return nil, flowState{}, errors.New("invalid account credential binding")
+		}
+		for _, device := range account.Devices {
+			if device.CredentialVersion < 1 || len(device.CredentialTag) != 16 {
+				return nil, flowState{}, errors.New("invalid device credential binding")
+			}
+		}
 	}
 	return envelope.Data, state, nil
 }
@@ -91,8 +117,20 @@ func (c *Client) flowApply(ctx context.Context, core, journal string, version in
 	if err != nil {
 		return err
 	}
-	_, err = c.post(ctx, "flow-apply", body)
-	return err
+	response, err := c.post(ctx, "flow-apply", body)
+	if err != nil {
+		return err
+	}
+	var receipt struct {
+		Data struct {
+			Version int64  `json:"version"`
+			Status  string `json:"status"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(response, &receipt) != nil || receipt.Data.Version != version || receipt.Data.Status != status {
+		return errors.New("invalid flow apply receipt")
+	}
+	return nil
 }
 
 func (c *Client) relayJournal(ctx context.Context, core string, engine *flowcontrol.Client, page flowcontrol.Journal) (bool, error) {
@@ -215,12 +253,12 @@ func (c *Client) RunFlowJournal(ctx context.Context, logger *logrus.Logger, core
 	}
 }
 
-func (c *Client) RunFlowCore(ctx context.Context, logger *logrus.Logger, core string, engine *flowcontrol.Client, gate *flowcontrol.Gate) {
+func (c *Client) RunFlowCore(ctx context.Context, logger *logrus.Logger, nodeID int, core string, engine *flowcontrol.Client, gate *flowcontrol.Gate) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		pollCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		err := c.refreshFlowPolicy(pollCtx, logger, core, engine, gate)
+		err := c.refreshFlowPolicy(pollCtx, logger, nodeID, core, engine, gate)
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			gate.Invalidate(core)
@@ -234,12 +272,15 @@ func (c *Client) RunFlowCore(ctx context.Context, logger *logrus.Logger, core st
 	}
 }
 
-func (c *Client) refreshFlowPolicy(ctx context.Context, logger *logrus.Logger, core string, engine *flowcontrol.Client, gate *flowcontrol.Gate) error {
+func (c *Client) refreshFlowPolicy(ctx context.Context, logger *logrus.Logger, nodeID int, core string, engine *flowcontrol.Client, gate *flowcontrol.Gate) error {
 	health, err := engine.Health(ctx)
 	if err != nil {
 		return err
 	}
-	raw, state, err := c.flowPolicy(ctx, core, health.JournalID)
+	if !health.JournalBoundAck || !health.BoundLease {
+		return errors.New("flow core lacks bound lease enforcement")
+	}
+	raw, state, err := c.flowPolicy(ctx, nodeID, core, health.JournalID)
 	if err != nil {
 		return err
 	}
@@ -270,7 +311,7 @@ func (c *Client) refreshFlowPolicy(ctx context.Context, logger *logrus.Logger, c
 		}
 		identities = append(identities, flowcontrol.Identity{UserID: account.UserID, CredentialTag: account.CredentialTag})
 		for _, device := range account.Devices {
-			identities = append(identities, flowcontrol.Identity{UserID: account.UserID, DeviceID: device.DeviceID, CredentialTag: device.CredentialTag})
+			identities = append(identities, flowcontrol.Identity{UserID: account.UserID, DeviceID: device.DeviceID, CredentialTag: device.CredentialTag, CredentialVersion: device.CredentialVersion})
 		}
 	}
 	gate.Applied(core, current, state.ExpiresAt, identities, pending)

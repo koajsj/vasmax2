@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\V2\Server;
 
 use App\Models\VasmaXNodeCredential;
+use App\Services\VasmaX\FlowPolicy;
+use App\Services\VasmaX\NodeDesiredState;
 use App\Services\VasmaX\SignedNodeRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,8 +18,17 @@ final class VasmaXHeartbeatController
     public function __invoke(Request $request): JsonResponse
     {
         return $this->signedRequests->executeForJson($request, 4096, function (VasmaXNodeCredential $credential, string $body, int $now): array {
-            $credential->last_seen_at = max($credential->last_seen_at ?? 0, $now);
-            $credential->capabilities = $this->capabilities($body);
+            if ($credential->last_seen_at !== null && ($credential->last_seen_at < $now - 180 || $credential->last_seen_at > $now)) {
+                NodeDesiredState::requireReconciliation((int) $credential->server_id);
+            }
+            $credential->last_seen_at = $now;
+            $capabilities = $this->capabilities($body);
+            // Heartbeat claims cannot establish or replace the signed policy negotiation.
+            abort_if(in_array(FlowPolicy::BOUND_LEASE, $capabilities, true), 422, 'Reserved flow capability');
+            if (FlowPolicy::supportsBoundLease($credential)) {
+                $capabilities[] = FlowPolicy::BOUND_LEASE;
+            }
+            $credential->capabilities = $capabilities;
             $credential->save();
 
             return [

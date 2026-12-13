@@ -24,7 +24,7 @@ const (
 	maxInFlight = 128
 	maxFlows    = 2048
 	maxPending  = 8192
-	maxLease    = 5 * time.Minute
+	maxLease    = 25 * time.Second
 )
 
 // MaxWriteBytes is the maximum per-operation accounting reservation.
@@ -40,10 +40,11 @@ var (
 	// how many bytes it accepted. Charge its bound without claiming observed bytes.
 	ErrWriteOutcomeUnknown = errors.New("proxy write outcome unknown")
 
-	labelPattern = regexp.MustCompile(`^user_([1-9][0-9]{0,9})(?:-device_([a-f0-9]{32}))?(?:-credential_([a-f0-9]{16}))?(?:-anytls)?$`)
-	idPattern    = regexp.MustCompile(`^[a-f0-9]{32}$`)
-	tagPattern   = regexp.MustCompile(`^[a-f0-9]{16}$`)
-	domainLabel  = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+	labelPattern   = regexp.MustCompile(`^user_([1-9][0-9]{0,9})(?:-device_([a-f0-9]{32}))?(?:-credential_([a-f0-9]{16}))?(?:-anytls)?$`)
+	idPattern      = regexp.MustCompile(`^[a-f0-9]{32}$`)
+	tagPattern     = regexp.MustCompile(`^[a-f0-9]{16}$`)
+	versionPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	domainLabel    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
 type ratePolicy struct {
@@ -54,22 +55,29 @@ type ratePolicy struct {
 
 type devicePolicy struct {
 	ratePolicy
-	DeviceID      string `json:"device_id"`
-	CredentialTag string `json:"credential_tag,omitempty"`
+	DeviceID          string `json:"device_id"`
+	CredentialTag     string `json:"credential_tag"`
+	CredentialVersion int    `json:"credential_version"`
 }
 
 type accountPolicy struct {
 	ratePolicy
-	UserID          int64          `json:"user_id"`
-	CredentialTag   string         `json:"credential_tag,omitempty"`
-	ConnectionLimit int            `json:"connection_limit"`
-	GrantID         string         `json:"grant_id"`
-	GrantBytes      int64          `json:"grant_bytes"`
-	ExpiresAt       int64          `json:"expires_at,omitempty"`
-	Devices         []devicePolicy `json:"devices"`
+	UserID            int64          `json:"user_id"`
+	CredentialTag     string         `json:"credential_tag"`
+	CredentialVersion string         `json:"credential_version"`
+	ConnectionLimit   int            `json:"connection_limit"`
+	GrantID           string         `json:"grant_id"`
+	GrantBytes        int64          `json:"grant_bytes"`
+	ExpiresAt         int64          `json:"expires_at,omitempty"`
+	Devices           []devicePolicy `json:"devices"`
 }
 
 type stateRequest struct {
+	NodeID    int64           `json:"node_id"`
+	Core      string          `json:"core"`
+	JournalID string          `json:"journal_id"`
+	LeaseID   string          `json:"lease_id"`
+	IssuedAt  int64           `json:"issued_at"`
 	Version   int64           `json:"version"`
 	ExpiresAt int64           `json:"expires_at"`
 	Accounts  []accountPolicy `json:"accounts"`
@@ -214,12 +222,21 @@ func cleanDomain(domain string) string {
 	return domain
 }
 
+// A lease must still be live on both clocks. Wall time can jump during
+// suspend or time correction; monotonic time must never be extended by it.
+func leaseLive(deadline, now time.Time) bool {
+	remaining := deadline.Sub(now)
+	wall := deadline.Round(0).Sub(now)
+	drift := wall - remaining
+	return remaining > 0 && wall > 0 && drift > -time.Second && drift < time.Second
+}
+
 func (e *Engine) authorized(f *Flow, now time.Time) (*accountState, *deviceState, error) {
 	if e.journal.broken {
 		return nil, nil, ErrStore
 	}
 	account := e.accounts[f.info.UserID]
-	if !now.Before(e.expiresAt) || account == nil || (!account.expiresAt.IsZero() && !now.Before(account.expiresAt)) {
+	if !leaseLive(e.expiresAt, now) || account == nil || (!account.expiresAt.IsZero() && !leaseLive(account.expiresAt, now)) {
 		return nil, nil, ErrDenied
 	}
 	if account.config.GrantBytes > 0 {
@@ -230,12 +247,12 @@ func (e *Engine) authorized(f *Flow, now time.Time) (*accountState, *deviceState
 	}
 	if f.info.DeviceID != "" {
 		device := account.devices[f.info.DeviceID]
-		if device == nil || (device.config.CredentialTag != "" && device.config.CredentialTag != f.credentialTag) {
+		if device == nil || device.config.CredentialTag != f.credentialTag {
 			return nil, nil, ErrDenied
 		}
 		return account, device, nil
 	}
-	if account.config.CredentialTag != "" && account.config.CredentialTag != f.credentialTag {
+	if account.config.CredentialTag != f.credentialTag {
 		return nil, nil, ErrDenied
 	}
 	return account, nil, nil
@@ -479,7 +496,7 @@ func (f *Flow) transfer(ctx context.Context, upload bool, requested int, domain,
 		}
 		if sendErr == nil {
 			now := time.Now()
-			if !now.Before(reservation.expiresAt) ||
+			if !leaseLive(reservation.expiresAt, now) ||
 				(reservation.Entry.GrantID != "" && now.Unix()/86400 != reservation.Entry.RecordedAt/86400) {
 				sendErr = ErrDenied
 			}

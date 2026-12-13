@@ -85,8 +85,13 @@ final class VasmaXDesiredStateController
                     'operation_id', 'desired_version', 'desired_enabled', 'credential_version', 'status', 'offered_at', 'applied_at', 'error_code',
                 ]);
             }
-            DB::table('v2_vasmax_node_apply_state')->updateOrInsert(['server_id' => $node->server_id],
-                ['offered_version' => $state['version'], 'offered_at' => $now, 'offered_managed_flow' => $managedFlow]);
+            // A → B → A may have the same hash as the last ACK but new pending operations.
+            $offer = ['offered_version' => $state['version'], 'offered_at' => $now, 'offered_managed_flow' => $managedFlow];
+            if ($accountOperations || $deviceOperations) {
+                $offer['status'] = 'pending';
+                $offer['error_code'] = null;
+            }
+            DB::table('v2_vasmax_node_apply_state')->updateOrInsert(['server_id' => $node->server_id], $offer);
             return $state;
         });
     }
@@ -114,10 +119,12 @@ final class VasmaXDesiredStateController
                 $update['applied_version'] = $payload['version'];
                 $update['applied_at'] = $now;
             }
-            DB::table('v2_server')->where('id', $node->server_id)
-                ->whereNotNull('vasmax_maintenance_operation')->whereNull('vasmax_maintenance_applied_at')
-                ->update(['vasmax_maintenance_applied_at' => $update['applied_at'] ?? null,
-                    'vasmax_maintenance_error' => $update['error_code']]);
+            if ($managedFlow && $current['bound_lease']) {
+                DB::table('v2_server')->where('id', $node->server_id)
+                    ->whereNotNull('vasmax_maintenance_operation')->whereNull('vasmax_maintenance_applied_at')
+                    ->update(['vasmax_maintenance_applied_at' => $update['applied_at'] ?? null,
+                        'vasmax_maintenance_error' => $update['error_code']]);
+            }
             DB::table('v2_vasmax_node_apply_state')->where('server_id', $node->server_id)->update($update);
             DB::table('v2_vasmax_node_account_apply')->where('server_id', $node->server_id)
                 ->where('desired_version', $payload['version'])->update([

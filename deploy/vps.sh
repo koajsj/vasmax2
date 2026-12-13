@@ -31,7 +31,8 @@ panel_web_mode= panel_port= panel_web_options=0 panel_web_hosts=() manage_ufw=0
 confirm_asset_prune=0
 allow_changed_migrations=0 compatible_recovery=0 resume_initialization=0 admin_account= admin_password_file= address_family=-4
 node_switched=0 panel_switched=0 node_quiesced=0 panel_quiesced=0 log_file=
-backup_dir= target= verified_backup_members=
+backup_dir= target= manifest_sha256= verified_backup_members=
+stage_unverified=0 backup_source=UNVERIFIED
 node_config_intent=none node_config_digest=
 step=preflight
 has_node=0 has_panel=0
@@ -53,7 +54,7 @@ install.sh vps {status|start|stop|restart|logs|backup|uninstall}
 install.sh vps backup-list
 install.sh vps assets-status
 install.sh vps assets-prune --confirm-asset-prune
-install.sh vps backup-check <backup ID>
+install.sh vps backup-check <backup ID> [--manifest-sha256 SHA256]
 install.sh vps verify-https [--ipv6]
 install.sh vps admin-url
 install.sh vps setup-code  # 在私有服务器终端重新签发首次设置代码
@@ -61,8 +62,8 @@ install.sh vps {github-auth|github-auth-remove}
 install.sh vps versions [--github-https]
 install.sh vps {firewall-status|firewall-remove}
 install.sh vps rollback <commit SHA> --confirm-recovery-compatibility
-install.sh vps restore <backup ID>
-install.sh vps recover [--confirm-recovery-compatibility]
+install.sh vps restore <backup ID> [--manifest-sha256 SHA256] [--stage-unverified]
+install.sh vps recover [--confirm-recovery-compatibility] [--manifest-sha256 SHA256]
 install.sh vps recover --resume-initialization [--admin-account USERNAME_OR_EMAIL --admin-password-file /absolute/private-file]
 HELP
 }
@@ -179,6 +180,14 @@ parse_options() {
                 confirm_asset_prune=1; shift ;;
             --allow-panel-migrations) allow_migrations=1; shift ;;
             --allow-changed-migrations) allow_changed_migrations=1; shift ;;
+            --stage-unverified)
+                [[ "$operation" == restore ]] || die '只允许在 restore 时确认隔离暂存。'
+                stage_unverified=1; shift ;;
+            --manifest-sha256)
+                [[ "$operation" == backup-check || "$operation" == restore || "$operation" == recover ]] &&
+                    [[ -z "$manifest_sha256" && "${2:-}" =~ ^[0-9a-f]{64}$ ]] ||
+                    die 'REJECTED 请提供独立可信渠道保存的清单 SHA-256（64 位小写十六进制）。'
+                manifest_sha256="$2"; shift 2 ;;
             --confirm-recovery-compatibility)
                 [[ "$operation" == recover || "$operation" == rollback ]] || die '只能确认当前恢复或回滚操作的兼容性。'
                 compatible_recovery=1; shift ;;
@@ -530,7 +539,7 @@ create_backup() {
     backup_dir="$(mktemp -d "$backup_root/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX")"
     printf '%s\n' "$mode" > "$backup_dir/mode"
     printf '%s\n' "$old_revision" > "$backup_dir/revision"
-    printf '%s\n' 'format=3' "started_utc=$(date -u +%FT%TZ)" "mode=$mode" \
+    printf '%s\n' 'format=3' "backup_id=${backup_dir##*/}" "started_utc=$(date -u +%FT%TZ)" "mode=$mode" \
         "source_commit=${old_revision:-unknown}" "candidate_commit=$revision" > "$backup_dir/backup-info"
 }
 
@@ -546,7 +555,7 @@ check_archive_mounts() {
 }
 
 seal_backup() (
-    local manifest manifest_name
+    local manifest manifest_name digest
     [[ ! -e "$backup_dir/SHA256SUMS" && ! -L "$backup_dir/SHA256SUMS" ]] || return 1
     printf '%s\n' "sealed_utc=$(date -u +%FT%TZ)" "node_capture=$has_node" \
         "panel_capture=$((has_panel && !init_panel))" >> "$backup_dir/backup-info" || return 1
@@ -558,8 +567,12 @@ seal_backup() (
         find . -type f ! -path "./$manifest_name" -print0 | sort -z | xargs -0r sha256sum -- > "$manifest"
     ) || return 1
     verify_backup_contents "$backup_dir" "$manifest" >/dev/null || return 1
+    digest="$(sha256sum < "$manifest")" || return 1
     sync -f "$backup_dir" && mv -T -- "$manifest" "$backup_dir/SHA256SUMS" && sync "$backup_dir" || return 1
-    message "备份已封存：$backup_dir"
+    digest="${digest%% *}"
+    # Pin the active transaction outside the backup before allowing a switch.
+    printf '%s\n' "$digest" > "$pending/manifest.sha256" && sync "$pending/manifest.sha256" "$pending" || return 1
+    message "备份已封存：$backup_dir。请通过独立可信渠道保存备份 ID 和清单 SHA-256 $digest"
 )
 
 write_transaction_record() (
@@ -693,15 +706,112 @@ verify_backup_archive() {
     tar --absolute-names --quoting-style=escape -tzf "$path" |
         awk -v members="$members" -v archive="${path##*/}" -v xray_wal="$xray_wal" -v sbox_wal="$sbox_wal" '
             $0 !~ members || $0 ~ /(^|\/)\.\.(\/|$)/ { exit 1 }
-            archive == "panel-web-certificate.tar.gz" && seen[$0]++ { exit 1 }
-            $0 == "etc/vasmax/flow-xray/journal.wal" { ++xray }
-            $0 == "etc/vasmax/flow-singbox/journal.wal" { ++sbox }
+            { path = $0; sub(/\/$/, "", path); if (seen[path]++) exit 1 }
+            $0 ~ /(^|\/)\.(\/|$)|\/\// { exit 1 }
+            path == "etc/vasmax/flow-xray/journal.wal" { ++xray }
+            path == "etc/vasmax/flow-singbox/journal.wal" { ++sbox }
             END {
                 if (NR == 0 || (archive == "panel-web-certificate.tar.gz" && NR != 2)) exit 1
                 if (archive == "node-data.tar.gz" && (xray + 0 != (xray_wal == "present") ||
                     sbox + 0 != (sbox_wal == "present"))) exit 1
             }
-        ' || { die "备份归档损坏，含意外路径或缺少水位对应的 WAL：${path##*/}"; return 1; }
+        ' || { die "备份归档损坏，含意外或重复路径，或 WAL 与捕获清单不符：${path##*/}"; return 1; }
+}
+
+verify_wal_watermark() {
+    local path="$1" watermark journal last ack partial
+    local number='(0|[1-9][0-9]{0,18})' uuid='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+    # The inspector writes one compact Go JSON object. An uninitialized WAL
+    # can report an empty ID, but cannot have a nonzero sequence.
+    local format='^\{"flowcore_protocol":[1-9][0-9]*,"journal_id":"('"$uuid"')?","last_sequence":'"$number"',"acknowledged":'"$number"
+    format+=',"policy_version":'"$number"',"pending_bytes":'"$number"',"open_flows":'"$number"',"partial_tail":(true|false)\}$'
+    [[ "$(stat -c %s -- "$path")" -le 1024 ]] || return 1
+    watermark="$(<"$path")"
+    [[ "$watermark" =~ $format ]] || return 1
+    journal="${BASH_REMATCH[1]}"; last="${BASH_REMATCH[3]}"; ack="${BASH_REMATCH[4]}"; partial="${BASH_REMATCH[8]}"
+    [[ -n "$journal" || "$last" == 0 ]] &&
+        { ((${#last} < 19)) || [[ "$last" < 9223372036854775808 ]]; } &&
+        { ((${#ack} < ${#last})) || { ((${#ack} == ${#last})) && [[ "$ack" == "$last" || "$ack" < "$last" ]]; }; } ||
+        return 1
+    printf '%s|%s|%s|%s\n' "$journal" "$last" "$ack" "$partial"
+}
+
+verify_panel_wal_pair() {
+    local file="$1" core="$2" journal="$3" ack="$4" last="$5" count
+    # Compare as decimal strings. A panel snapshot can include external nodes,
+    # so a missing or ambiguous journal match is not evidence of sequence 0.
+    count="$(awk -F '\t' -v core="$core" -v journal="$journal" -v ack="$ack" -v last="$last" '
+        function less(a, b) {
+            return length(a) < length(b) || (length(a) == length(b) && "x" a < "x" b)
+        }
+        NR > 1 && $3 == journal && ($2 == core || (core == "sing-box" && $2 == "singbox")) {
+            ++matches
+            if (less($4, ack) || less(last, $4)) mismatch = 1
+        }
+        END {
+            if (matches == 1 && mismatch) exit 1
+            print matches + 0
+        }
+    ' "$file")" || { die '配套面板水位不在节点 ACK 与 WAL 末序号之间。'; return 1; }
+    if [[ "$count" != 1 ]]; then
+        message '面板水位中无法唯一匹配此 WAL。须在离线恢复时确认节点身份及实际末序号。' >&2
+    fi
+}
+
+verify_node_backup_wals() {
+    local root="$1" kind flag member expected digest line listed legacy=0
+    local watermark journal last ack partial core
+    local -a paths=()
+    local -A hashes=()
+    for kind in xray sbox; do
+        flag="${meta[${kind}_wal]}"
+        expected="${meta[${kind}_wal_sha256]:-}"
+        if [[ "$flag" == absent ]]; then
+            [[ -z "${meta[${kind}_wal_sha256]+listed}" ]] || return 1
+            continue
+        fi
+        watermark="$(verify_wal_watermark "$root/wal-$kind.json")" ||
+            { die "节点 WAL 水位无效：$kind"; return 1; }
+        IFS='|' read -r journal last ack partial <<< "$watermark"
+        if [[ "$partial" == true ]]; then
+            message "$kind WAL 有未完整写入的尾段。启动节点前须在离线副本复核。" >&2
+        fi
+        if [[ -n "${meta[${kind}_wal_sha256]+listed}" ]]; then
+            [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
+        else
+            legacy=1
+        fi
+        if [[ -n "$journal" && "${meta[mysql_flow_ledger]:-}" == present ]]; then
+            core="$kind"
+            if [[ "$kind" == sbox ]]; then core=sing-box; fi
+            verify_panel_wal_pair "$root/panel-flow-watermarks.tsv" "$core" "$journal" "$ack" "$last" || return 1
+        else
+            message "$kind WAL 缺少配套面板水位或日志身份。须离线配对。" >&2
+        fi
+        member=etc/vasmax/flow-xray/journal.wal
+        if [[ "$kind" == sbox ]]; then member=etc/vasmax/flow-singbox/journal.wal; fi
+        paths+=("$member")
+        hashes[$member]="$expected"
+    done
+    ((${#paths[@]})) || return 0
+
+    # GNU tar streams only regular file contents to this command. Nothing is
+    # unpacked to disk, and the archive member name is passed as data.
+    listed="$(tar -xzf "$root/node-data.tar.gz" --to-command='
+        case "$TAR_SIZE" in ""|*[!0-9]*) exit 1 ;; esac
+        [ "$TAR_SIZE" -le 134217728 ] || exit 1
+        hash=$(sha256sum) || exit 1
+        printf "%s %s\n" "${hash%% *}" "$TAR_FILENAME"
+    ' -- "${paths[@]}")" || { die '无法读取归档内的 WAL。'; return 1; }
+    for member in "${paths[@]}"; do
+        line="$(awk -v member="$member" '$2 == member && NF == 2 { print $1 }' <<< "$listed")"
+        digest="${hashes[$member]}"
+        [[ "$line" =~ ^[0-9a-f]{64}$ && ( -z "$digest" || "$line" == "$digest" ) ]] ||
+            { die "归档内的 WAL 不是预期的常规文件，或内容与水位不匹配：$member"; return 1; }
+    done
+    if ((legacy)); then
+        message '历史备份未记录水位对应的 WAL 摘要。使用前需离线重放归档中的 WAL 并核对水位。' >&2
+    fi
 }
 
 verify_backup_contents() (
@@ -728,6 +838,10 @@ verify_backup_contents() (
         esac
     }
     for file in mode revision backup-info; do require_members "$file" || return 1; done
+    if [[ -n "$manifest_sha256" ]]; then
+        line="$(sha256sum < "$manifest")" && [[ "${line%% *}" == "$manifest_sha256" ]] ||
+            { die '封存清单与指定或暂存前记录的摘要不符。'; return 1; }
+    fi
     (cd -- "$root" && sha256sum -c --strict --quiet -- "$manifest") ||
         { die '备份摘要不符。'; return 1; }
     while IFS='=' read -r key value; do
@@ -735,7 +849,11 @@ verify_backup_contents() (
         meta[$key]="$value"
     done < "$root/backup-info"
     [[ "${meta[format]:-}" == 3 ]] ||
-        { die '历史备份只有摘要，缺少组件捕获清单，无法确认可暂存。请保留原件并离线复核。'; return 1; }
+        { die 'UNVERIFIED 历史备份只有摘要，缺少组件捕获清单，无法确认可暂存。请保留原件并离线复核。'; return 1; }
+    if [[ -n "${meta[backup_id]+yes}" && "${meta[backup_id]}" != "${backup_dir##*/}" ]]; then
+        die '清单中的备份 ID 与请求不一致。'
+        return 1
+    fi
     old_rev="$(<"$root/revision")"
     [[ -z "$old_rev" || "$old_rev" =~ ^[0-9a-f]{40}$ ]] || return 1
     [[ "${meta[source_commit]:-}" == "${old_rev:-unknown}" &&
@@ -796,8 +914,17 @@ verify_backup_contents() (
             check_optional "${meta[mysql_legacy_ledger]:-}" panel-legacy-traffic-watermarks.tsv ||
             { die '面板账本缺少匹配的水位。'; return 1; }
         IFS= read -r line < "$root/panel-migrations.tsv" && [[ "$line" == $'batch\tmigration' ]] || return 1
+        case "${meta[mysql_watermarks_bracketed]-legacy}" in
+            1) ;;
+            legacy) message '历史面板备份没有导出前后水位核对记录。以隔离导入的 SQL 为准。' >&2 ;;
+            *) return 1 ;;
+        esac
         if [[ "${meta[mysql_flow_ledger]}" == present ]]; then
             awk -F '\t' '
+                function sequence(s) {
+                    return s ~ /^(0|[1-9][0-9]*)$/ &&
+                        (length(s) < 16 || (length(s) == 16 && "x" s <= "x9007199254740991"))
+                }
                 NR == 1 {
                     header = "server_id\tcore\tjournal_id\tlast_sequence"
                     if ($0 == header) fields = 4
@@ -806,15 +933,17 @@ verify_backup_contents() (
                     next
                 }
                 NF != fields || $1 !~ /^[1-9][0-9]*$/ || $2 !~ /^(xray|singbox|sing-box)$/ ||
-                    length($3) != 36 || $3 ~ /[^0-9a-f-]/ || $4 !~ /^(0|[1-9][0-9]*)$/ { exit 1 }
-                fields == 5 && ($5 !~ /^(0|[1-9][0-9]*)$/ || $5 + 0 > $4 + 0 || ($5 + 0) % 1024 != 0) { exit 1 }
-                seen[$1, $2, $3]++ { exit 1 }
+                    length($3) != 36 || $3 ~ /[^0-9a-f-]/ || !sequence($4) { exit 1 }
+                fields == 5 && (!sequence($5) || $5 + 0 > $4 + 0 || ($5 + 0) % 1024 != 0) { exit 1 }
+                seen[$1, ($2 == "singbox" ? "sing-box" : $2), $3]++ { exit 1 }
+                END { if (!NR) exit 1 }
             ' "$root/panel-flow-watermarks.tsv" || return 1
         fi
         if [[ "${meta[mysql_legacy_ledger]}" == present ]]; then
             awk -F '\t' '
                 NR == 1 { if ($0 != "server_id\tlast_sequence") exit 1; next }
                 NF != 2 || $1 !~ /^[1-9][0-9]*$/ || $2 !~ /^[1-9][0-9]*$/ || seen[$1]++ { exit 1 }
+                END { if (!NR) exit 1 }
             ' "$root/panel-legacy-traffic-watermarks.tsv" || return 1
         fi
         case "${meta[panel_web]:-}" in
@@ -832,6 +961,7 @@ verify_backup_contents() (
             verify_backup_archive "$root/$file" "${meta[xray_wal]:-}" "${meta[sbox_wal]:-}" || return 1
         fi
     done
+    if ((node)); then verify_node_backup_wals "$root" || return 1; fi
     if ((!node)) && [[ -d "$root/node-runtime" ]]; then return 1; fi
     printf '%s\n' "$members"
 )
@@ -843,15 +973,54 @@ verify_backup() {
     [[ -d "$verified" && ! -L "$verified" ]] && private_directory "$verified" &&
         secret_file "$verified/SHA256SUMS" ||
         { die '备份未封存或清单权限不安全。'; return 1; }
+    backup_dir="$verified"
+    if [[ "$operation" == restore && -z "$manifest_sha256" ]]; then
+        # Freeze this read across staging. A locally computed digest does not authenticate the source.
+        local initial
+        initial="$(sha256sum < "$verified/SHA256SUMS")" || return 1
+        manifest_sha256="${initial%% *}"
+    fi
     members="$(verify_backup_contents "$verified" "$verified/SHA256SUMS")" ||
         { die '备份完整性未通过，不能暂存。'; return 1; }
-    backup_dir="$verified"
     verified_backup_members="$members"
 }
 
+check_restore_source() {
+    local supplied="$manifest_sha256"
+    if [[ "$operation" == restore && -z "$supplied" && "$stage_unverified" == 0 ]]; then
+        die 'UNVERIFIED 未指定外部摘要。请先用 backup-check 核对，取得独立摘要，或明确选择 --stage-unverified 仅供离线复核。'
+        return 1
+    fi
+    verify_backup "$target" || return 1
+    if [[ -n "$supplied" ]] && grep -Fxq -- "backup_id=$target" "$backup_dir/backup-info"; then
+        backup_source=VERIFIED
+        message 'VERIFIED 清单与指定备份 ID 和外部摘要匹配。来源信任依赖摘要的独立保管。'
+    else
+        message 'UNVERIFIED 未提供独立可信摘要或历史清单未绑定备份 ID。内部校验只能检查完整性。' >&2
+        if [[ "$operation" == restore && "$stage_unverified" == 0 ]]; then
+            die '历史清单无法绑定备份 ID。请离线核验，或用 --stage-unverified 仅暂存供复核。'
+            return 1
+        fi
+    fi
+}
+
 verify_transaction_backup() {
+    local manifest_sha256="$manifest_sha256" pinned="$pending/manifest.sha256" digest
+    if [[ -e "$pinned" || -L "$pinned" ]]; then
+        secret_file "$pinned" || return 1
+        digest="$(<"$pinned")"
+        [[ "$digest" =~ ^[0-9a-f]{64}$ && ( -z "$manifest_sha256" || "$manifest_sha256" == "$digest" ) ]] ||
+            { die '事务清单摘要无效或与外部摘要冲突。'; return 1; }
+        manifest_sha256="$digest"
+    elif [[ -z "$manifest_sha256" ]]; then
+        die 'UNVERIFIED 缺少事务独立记录。请离线核验后用 recover --manifest-sha256 指定可信清单摘要。'
+        return 1
+    fi
     verify_backup "${backup_dir##*/}" || return 1
     local info="$backup_dir/backup-info"
+    if ! grep -Fxq -- "backup_id=${backup_dir##*/}" "$info"; then
+        message 'UNVERIFIED 历史事务清单缺少备份 ID 绑定。仅核对事务与指定清单，不执行数据导入。' >&2
+    fi
     [[ "$(<"$backup_dir/mode")" == "$mode" && "$(<"$backup_dir/revision")" == "$old_revision" ]] &&
         grep -Fxq -- "candidate_commit=$revision" "$info" ||
         { die '封存备份与当前事务的部署范围或版本不一致。'; return 1; }
@@ -869,14 +1038,15 @@ restore_backup_bundle() {
     # Copy only entries covered by the sealed hash manifest. Never unpack application data here.
     while IFS= read -r file; do
         if [[ "$file" == node-runtime/* ]]; then mkdir -p -m 0700 -- "$output/node-runtime"; fi
-        cp -p -- "$backup_dir/$file" "$output/$file"
+        cp -pP -- "$backup_dir/$file" "$output/$file"
     done <<< "$verified_backup_members"
-    cp -- "$backup_dir/SHA256SUMS" "$output/"
+    cp -P -- "$backup_dir/SHA256SUMS" "$output/"
+    secret_file "$output/SHA256SUMS" || die '暂存清单不是安全的常规文件。'
     verify_backup_contents "$output" "$output/SHA256SUMS" >/dev/null
     sync -f "$output"
     mv -T -- "$output" "$restore_root/$target"
     sync "$restore_root"
-    message "已暂存恢复点 $restore_root/$target。按部署文档将对应的数据恢复到隔离环境。"
+    message "STAGED 来源 $backup_source，恢复点 $restore_root/$target。尚未导入数据。仍须离线复核 SQL、WAL 和节点身份。"
 }
 
 list_backups() {
@@ -901,24 +1071,27 @@ uninstall_deployment() {
 
 recover_transaction() {
     local rc=0
-    local blocked=0
+    local blocked=0 stop_node=$((node_switched || (panel_switched && node_quiesced)))
     if [[ "$operation" != recover || "$compatible_recovery" == 0 ]] &&
         [[ -e "$pending/panel-schema-touched" || -e "$pending/node-may-have-written-wal" ]]; then
         blocked=1
     fi
-    if ((node_switched)); then
+    if ((stop_node)); then
         node_stop || rc=1
     fi
+    if ((panel_switched)) && [[ -f "$deploy_state/panel/.owner" ]]; then
+        panel_service stop-writers || rc=1
+    fi
     if ((blocked)); then
-        if ((panel_quiesced || panel_switched)); then
-            if [[ -f "$deploy_state/panel/.owner" ]]; then panel_service stop-writers || rc=1; fi
-        fi
         message '已进入数据库迁移或节点 WAL 写入阶段。核对恢复版本的兼容性后再恢复服务。'
         return 1
     fi
     ((rc == 0)) || return 1
     if ((node_switched)) || { ((panel_switched)) && [[ -n "$previous" ]]; }; then
         verify_transaction_backup || return 1
+    fi
+    if ((node_switched)) && [[ -n "$previous" && -e "$pending/node-may-have-written-wal" ]]; then
+        node_check_recovery_wals "$candidate" "$previous" || return 1
     fi
     if ((panel_quiesced || panel_switched)); then
         if [[ -n "$previous" ]]; then
@@ -947,6 +1120,12 @@ recover_transaction() {
     if ((rc == 0)); then
         stop_transaction || rc=1
     fi
+    if ((rc != 0)) && [[ -d "$pending" ]]; then
+        if ((stop_node)); then node_stop || message '无法确认节点已停写。'; fi
+        if ((panel_switched)) && [[ -f "$deploy_state/panel/.owner" ]]; then
+            panel_service stop-writers || message '无法确认面板已停写。'
+        fi
+    fi
     return "$rc"
 }
 
@@ -967,6 +1146,9 @@ finish() {
     local rc=$?
     trap - EXIT INT TERM
     if ((rc != 0)); then
+        if [[ "$operation" == restore || "$operation" == backup-check ]]; then
+            message 'REJECTED 备份检查或暂存未完成，禁止据此恢复。' >&2
+        fi
         message "操作 $operation 在 $step 失败，退出码 $rc。"
         if [[ "$step" == backup && -n "$backup_dir" && -d "$backup_dir" && ! -e "$backup_dir/SHA256SUMS" ]]; then
             message "未封存的备份文件保留在 $backup_dir。"
@@ -988,7 +1170,7 @@ finish() {
             fi
         fi
     fi
-    if ((rc == 0)); then message "操作 $operation 已完成。"; fi
+    if ((rc == 0)) && [[ "$operation" != restore ]]; then message "操作 $operation 已完成。"; fi
     [[ -z "$stage" ]] || rm -rf -- "$stage"
     return "$rc"
 }
@@ -1058,7 +1240,10 @@ main_vps() {
             ;;
         firewall-status|firewall-remove) vpn_ufw_action "$operation"; return ;;
         backup-list) list_backups; return ;;
-        backup-check) verify_backup "$target"; message '备份文件、水位清单和摘要已核对，可暂存为恢复点。恢复前仍需核对面板与节点账本。'; return ;;
+        backup-check)
+            check_restore_source
+            message '内部完整性检查通过。导入前须离线核对实际 SQL 与 WAL。'
+            return ;;
         recover|restore) ;;
         *)
             [[ ! -e "$pending" ]] || die '上一次更新未完成。先执行 recover 处理事务记录。'
@@ -1174,6 +1359,9 @@ main_vps() {
             node_save_bootstrap
             vpn_ufw_save_plan
             capture_deployment_backup
+            if ((has_node)) && [[ "$operation" == rollback ]]; then
+                node_check_recovery_wals "$previous" "$candidate"
+            fi
             set_step activation '切换组件并检查本机状态。'
             if ((has_panel)); then
                 panel_switched=1
@@ -1290,7 +1478,7 @@ main_vps() {
             ;;
         restore)
             step=verify-backup
-            verify_backup "$target"
+            check_restore_source
             restore_backup_bundle
             ;;
         status|start|stop|restart|logs|backup|uninstall|verify-https|admin-url|setup-code)

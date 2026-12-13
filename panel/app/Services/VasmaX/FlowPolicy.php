@@ -22,7 +22,15 @@ final class FlowPolicy
     private const RATE_SCALE = 100000;
     private const AXES = ['upload_mbps', 'download_mbps', 'total_mbps', 'connection_limit'];
 
-    public function offer(VasmaXNodeCredential $node, string $core, string $journalId, int $now): array
+    // Only the signed flow-state request made after local core inspection can set this capability.
+    public const BOUND_LEASE = 'flow.bound_lease_v1';
+
+    public static function supportsBoundLease(?VasmaXNodeCredential $node): bool
+    {
+        return in_array(self::BOUND_LEASE, $node?->capabilities ?? [], true);
+    }
+
+    public function offer(VasmaXNodeCredential $node, string $core, string $journalId, int $now, bool $bound): array
     {
         $serverId = (int) $node->server_id;
         $server = Server::query()->lockForUpdate()->findOrFail($serverId);
@@ -31,14 +39,25 @@ final class FlowPolicy
 
         $scope = ['server_id' => $serverId, 'core' => $core];
         $previous = DB::table(self::STATE)->where($scope)->lockForUpdate()->first();
-        $sameIdentity = $previous && $previous->journal_id === $journalId && $previous->key_id === $node->key_id;
+        $changed = self::supportsBoundLease($node) !== $bound;
+        if ($changed) {
+            $capabilities = $node->capabilities ?? [];
+            $node->capabilities = $bound ? [...$capabilities, self::BOUND_LEASE]
+                : array_values(array_diff($capabilities, [self::BOUND_LEASE]));
+            $node->saveOrFail();
+        }
+        // A receipt from before an upgrade or downgrade cannot confirm this execution mode.
+        $sameIdentity = !$changed && $previous && $previous->journal_id === $journalId && $previous->key_id === $node->key_id;
+        if (!$sameIdentity) {
+            NodeDesiredState::requireReconciliation($serverId);
+        }
         $version = max($now * 1000, (int) ($previous?->offered_version ?? 0) + 1);
         $dayStart = intdiv($now, 86400) * 86400;
         $periodEnd = $dayStart + 86400 - self::CLOCK_MARGIN;
         $expiresAt = min($now + self::TTL, $periodEnd);
         $accounts = [];
         if ($now >= $dayStart + self::CLOCK_MARGIN && $expiresAt > $now) {
-            $accounts = $this->allocate($server, $scope + ['journal_id' => $journalId], $version, $now, $expiresAt);
+            $accounts = $this->allocate($server, $scope + ['journal_id' => $journalId], $version, $now, $expiresAt, $bound);
         } else {
             $expiresAt = $now + self::TTL;
         }
@@ -56,7 +75,8 @@ final class FlowPolicy
             'pending_closures' => $sameIdentity ? $previous->pending_closures : null,
         ]);
 
-        return ['version' => $version, 'expires_at' => $expiresAt, 'accounts' => $accounts];
+        return ['node_id' => $serverId, 'core' => $core, 'journal_id' => $journalId,
+            'issued_at' => $now, 'version' => $version, 'expires_at' => $expiresAt, 'accounts' => $accounts];
     }
 
     public function acknowledge(VasmaXNodeCredential $node, array $receipt, int $now): array
@@ -68,6 +88,7 @@ final class FlowPolicy
             409, 'Flow state was superseded or expired');
 
         if ($receipt['status'] === 'applied') {
+            abort_if(self::supportsBoundLease($node) && !isset($receipt['pending_closures']), 422, 'Missing closure count');
             if ((int) $state->applied_version !== $receipt['version'] || $state->applied_expires_at === null) {
                 DB::table(self::LEASES)->where($scope + [
                     'journal_id' => $receipt['journal_id'], 'version' => $receipt['version'],
@@ -87,6 +108,14 @@ final class FlowPolicy
         return ['version' => $receipt['version'], 'status' => $receipt['status']];
     }
 
+    public static function enforcementMode(?VasmaXNodeCredential $credential, ?object $state): string
+    {
+        return $credential && $credential->revoked_at === null && $credential->flow_journal_from !== null
+            && self::supportsBoundLease($credential)
+            && $state && $state->key_id === $credential->key_id && $state->applied_version !== null
+            && $state->pending_closures !== null ? 'STRICT_MANAGED' : 'LEGACY_COMPAT';
+    }
+
     public function accountSummary(User $user, int $now): array
     {
         $history = DB::table(self::LEASES)->where('user_id', $user->id)->where('subject', '')->get()->groupBy('server_id');
@@ -98,7 +127,7 @@ final class FlowPolicy
         $serverIds = $servers->pluck('id')->all();
         $states = DB::table(self::STATE)->whereIntegerInRaw('server_id', $serverIds)->get()->groupBy('server_id');
         $credentials = VasmaXNodeCredential::query()->whereIntegerInRaw('server_id', $serverIds)->whereNull('revoked_at')
-            ->pluck('key_id', 'server_id');
+            ->get(['server_id', 'key_id', 'revoked_at', 'flow_journal_from', 'last_seen_at', 'capabilities'])->keyBy('server_id');
         $grants = DB::table(self::GRANTS)->whereIn('id', $history->flatten(1)->pluck('grant_id')->filter()->unique()->all())
             ->get()->keyBy('id');
 
@@ -109,13 +138,17 @@ final class FlowPolicy
                 ->first(fn (object $row): bool => $row->core === $core && $row->journal_id === $state?->journal_id);
             $grant = $lease ? $grants->get($lease->grant_id) : null;
             $matches = $lease && (int) $lease->version === (int) $state?->offered_version;
-            $current = $state && $state->key_id === $credentials->get($server->id);
+            $credential = $credentials->get($server->id);
+            $current = $state && $state->key_id === $credential?->key_id;
+            $mode = self::enforcementMode($credential, $state);
+            $managed = $mode === 'STRICT_MANAGED';
+            $online = $credential && $credential->last_seen_at >= $now - 180 && $credential->last_seen_at <= $now;
             $applied = $current && (int) $state->applied_version === (int) $state->offered_version;
             $status = match (true) {
-                !$current => 'unavailable',
+                !$current || !$online => 'unavailable',
                 $state->expires_at <= $now || ($matches && $lease->expires_at <= $now) => 'expired',
                 (int) $state->failed_version === (int) $state->offered_version => 'failed',
-                !$applied => 'pending',
+                !$applied || !$managed || $state->applied_expires_at === null || $state->applied_at > $now => 'pending',
                 (int) $state->pending_closures > 0 => 'closing',
                 !$matches => 'blocked',
                 default => 'applied',
@@ -124,6 +157,16 @@ final class FlowPolicy
             return [
                 'server_id' => (int) $server->id,
                 'name' => $server->name,
+                'mode' => $mode,
+                'online' => $credential ? $online : null,
+                'lease_status' => match (true) {
+                    !$managed || !$lease || $lease->applied_expires_at === null => 'unknown',
+                    $lease->applied_expires_at <= $now => 'expired',
+                    $status !== 'applied' || (int) $lease->applied_version !== (int) $state->applied_version => 'unknown',
+                    $lease->applied_expires_at <= $now + 5 => 'expiring',
+                    default => 'valid',
+                },
+                'lease_expires_at' => $managed ? $lease?->applied_expires_at : null,
                 'core' => $core,
                 'status' => $status,
                 'offered_version' => $current ? (int) $state->offered_version : null,
@@ -145,26 +188,33 @@ final class FlowPolicy
             default => 'unavailable',
         };
 
-        return ['user_id' => (int) $user->id, 'status' => $status, 'nodes' => $nodes->all()];
+        return ['user_id' => (int) $user->id, 'status' => $status, 'observed_at' => $now, 'nodes' => $nodes->all()];
     }
 
     public static function subscriptionCores(User $user, int $now, ?string $deviceId = null): Collection
     {
         $subjects = $deviceId === null ? [''] : ['', $deviceId];
-        return self::currentReceipts($now)
-            ->join(self::LEASES . ' as lease', function ($join): void {
-                $join->on('lease.server_id', '=', 'state.server_id')->on('lease.core', '=', 'state.core')
-                    ->on('lease.journal_id', '=', 'state.journal_id')->on('lease.applied_version', '=', 'state.applied_version');
-            })
-            ->where('lease.user_id', $user->id)->whereIn('lease.subject', $subjects)->where('lease.applied_expires_at', '>', $now)
+        return self::subjectReceipts($user, $now, $subjects)
             ->groupBy('state.server_id', 'state.core')->havingRaw('COUNT(DISTINCT lease.subject) = ?', [count($subjects)])
             ->pluck('state.core', 'state.server_id');
     }
 
-    public static function hasCurrentReceipt(Server $server, int $now): bool
+    public static function subjectReceipts(User $user, int $now, array $subjects)
+    {
+        return self::currentReceipts($now)
+            ->when(self::requiresManagedFlow($user), fn ($query) => $query->whereJsonContains('credential.capabilities', self::BOUND_LEASE))
+            ->join(self::LEASES . ' as lease', function ($join): void {
+                $join->on('lease.server_id', '=', 'state.server_id')->on('lease.core', '=', 'state.core')
+                    ->on('lease.journal_id', '=', 'state.journal_id')->on('lease.applied_version', '=', 'state.applied_version');
+            })
+            ->where('lease.user_id', $user->id)->whereIn('lease.subject', $subjects)->where('lease.applied_expires_at', '>', $now);
+    }
+
+    public static function hasCurrentReceipt(Server $server, int $now, bool $requireBound = true): bool
     {
         $core = self::requiredCore($server);
         return $core !== null && self::currentReceipts($now)
+            ->when($requireBound, fn ($query) => $query->whereJsonContains('credential.capabilities', self::BOUND_LEASE))
             ->where('state.server_id', $server->id)->where('state.core', $core)->exists();
     }
 
@@ -174,12 +224,13 @@ final class FlowPolicy
             ->join('v2_vasmax_node_credentials as credential', function ($join): void {
                 $join->on('credential.server_id', '=', 'state.server_id')->on('credential.key_id', '=', 'state.key_id');
             })
-            ->whereNull('credential.revoked_at')->whereNotNull('state.applied_version')
+            ->whereNull('credential.revoked_at')->whereNotNull('credential.flow_journal_from')
+            ->whereNotNull('state.applied_version')->where('state.pending_closures', 0)
             ->whereBetween('state.applied_at', [$now - self::TTL + 1, $now])
             ->where('state.applied_expires_at', '>', $now);
     }
 
-    private function allocate(Server $server, array $identity, int $version, int $now, int $expiresAt): array
+    private function allocate(Server $server, array $identity, int $version, int $now, int $expiresAt, bool $bound): array
     {
         $candidates = ServerService::getAvailableUsers($server, signedFlow: true)->pluck('id')->unique();
         abort_if($candidates->count() > 20000, 503, 'Too many flow policies for this core');
@@ -189,7 +240,8 @@ final class FlowPolicy
 
         // Ledger ingestion, account resets and device changes use this same user row lock.
         $users = User::query()->with('plan:id,archived_at,allowed_protocols,allowed_node_ids,speed_limit,upload_mbps,download_mbps')->whereIntegerInRaw('id', $candidates->all())->orderBy('id')->lockForUpdate()->get()
-            ->filter(fn (User $user): bool => $this->eligible($user, $server, $now))->values();
+            ->filter(fn (User $user): bool => ($bound || !self::requiresManagedFlow($user))
+                && $this->eligible($user, $server, $now))->values();
         if ($users->isEmpty()) {
             return [];
         }
@@ -251,6 +303,7 @@ final class FlowPolicy
             $account = $this->wireRates($rates) + [
                 'user_id' => $userId,
                 'credential_tag' => self::credentialTag($user->uuid),
+                'credential_version' => hash('sha256', $user->uuid),
                 'grant_id' => $grant['id'],
                 'grant_bytes' => $grant['bytes'],
                 'devices' => [],
@@ -276,6 +329,7 @@ final class FlowPolicy
                 $account['devices'][] = $wire + [
                     'device_id' => $device->id,
                     'credential_tag' => self::credentialTag($device->credential_uuid),
+                    'credential_version' => (int) $device->credential_version,
                 ];
                 $authorizedDevices[] = [
                     'server_id' => $identity['server_id'], 'device_id' => $device->id,

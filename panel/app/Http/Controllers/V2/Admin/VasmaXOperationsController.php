@@ -14,6 +14,7 @@ use App\Services\Auth\WebCredentials;
 use App\Services\TrafficResetService;
 use App\Services\SubscriptionCatalog;
 use App\Services\VasmaX\AccountPolicy;
+use App\Services\VasmaX\FlowPolicy;
 use App\Services\VasmaX\TrafficLedger;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
@@ -159,7 +160,8 @@ final class VasmaXOperationsController extends Controller
             $heartbeat = $nodes->get($server->id);
             $receipt = $applied->get($server->id);
             $available = $heartbeat !== null && $heartbeat->revoked_at === null;
-            $fresh = $available && $heartbeat->last_seen_at >= time() - 180;
+            $now = time();
+            $fresh = $available && $heartbeat->last_seen_at >= $now - 180 && $heartbeat->last_seen_at <= $now;
             return $server->only(['id', 'name', 'type', 'show']) + [
                 'last_seen_at' => $heartbeat?->last_seen_at,
                 'key_id' => $available ? $heartbeat->key_id : null,
@@ -173,7 +175,8 @@ final class VasmaXOperationsController extends Controller
                 'sync_status' => !$available ? 'unmanaged' : (!$fresh ? 'offline' : match (true) {
                     !$receipt => 'awaiting_node',
                     $receipt->status === 'failed' => 'failed',
-                    $receipt->offered_version && $receipt->offered_version === $receipt->applied_version => 'last_snapshot_applied',
+                    $receipt->status === 'applied' && $receipt->offered_version
+                        && $receipt->offered_version === $receipt->applied_version => 'last_snapshot_applied',
                     default => 'awaiting_node',
                 }),
                 'error_code' => $receipt?->error_code,
@@ -191,21 +194,27 @@ final class VasmaXOperationsController extends Controller
                 $query->orWhere(fn ($nodes) => $nodes->inGroup((int) $user->group_id));
             }
         })->get(['id', 'name', 'type', 'group_ids', 'protocol_settings', 'vasmax_drained_at']);
-        $nodes = VasmaXNodeCredential::query()->whereIn('server_id', $servers->pluck('id'))->whereNull('revoked_at')
-            ->get(['server_id', 'last_seen_at'])->keyBy('server_id');
+        $nodes = VasmaXNodeCredential::query()->whereIn('server_id', $servers->pluck('id'))
+            ->get(['server_id', 'last_seen_at', 'revoked_at', 'flow_journal_from', 'capabilities'])->keyBy('server_id');
+        $now = time();
+        $leased = FlowPolicy::subscriptionCores($user, $now);
         $eligible = app(SubscriptionCatalog::class)->status($user) === 'active';
         $credentialHash = hash('sha256', $user->uuid);
-        return $servers->map(function (Server $server) use ($user, $receipts, $nodes, $eligible, $credentialHash): array {
-            $desired = $eligible && $server->vasmax_drained_at === null && in_array((int) $user->group_id, array_map('intval', $server->group_ids ?? []), true)
-                && AccountPolicy::permits($user, $server);
+        return $servers->map(function (Server $server) use ($user, $receipts, $nodes, $eligible, $credentialHash, $now, $leased): array {
             $node = $nodes->get($server->id);
+            $strict = FlowPolicy::requiresManagedFlow($user);
+            $managed = $node?->flow_journal_from !== null;
+            $desired = $eligible && $node?->revoked_at === null && (!$strict || ($managed && FlowPolicy::supportsBoundLease($node)))
+                && $server->vasmax_drained_at === null && in_array((int) $user->group_id, array_map('intval', $server->group_ids ?? []), true)
+                && AccountPolicy::permits($user, $server);
             $receipt = $receipts->get($server->id);
             $matches = $receipt && (bool) $receipt->desired_enabled === $desired
                 && (!$desired || $receipt->credential_hash === $credentialHash);
             $status = match (true) {
-                !$node => 'unmanaged',
-                $node->last_seen_at < time() - 180 => 'offline',
+                !$node || $node->revoked_at !== null => 'unmanaged',
+                $node->last_seen_at < $now - 180 || $node->last_seen_at > $now => 'offline',
                 !$matches => 'awaiting_node',
+                $desired && $managed && (!$leased->has($server->id) || $leased->get($server->id) !== FlowPolicy::requiredCore($server)) => 'pending',
                 default => $receipt->status,
             };
             return [

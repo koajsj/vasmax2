@@ -56,7 +56,7 @@ final class DeviceController
             ? array_filter($request->only('registration_key', 'name', 'type'), 'is_string')
             : [];
         try {
-            $operation();
+            $response = $operation();
         } catch (ValidationException $error) {
             return $back->withErrors($error->errors())->withInput($retry);
         } catch (ApiException $error) {
@@ -64,6 +64,14 @@ final class DeviceController
                 ->withInput($retry);
         }
 
-        return $back->with('status', '设备记录已更新。节点应用结果请查看设备状态。');
+        $device = $response->getData(true)['data'];
+        if (!$device['node_sync_confirmed']) {
+            $message = $device['status'] === 'enabled'
+                ? '设备记录已保存，尚未收到全部节点确认。请查看节点同步状态。'
+                : '面板已停止发放该设备的凭证。节点撤销待确认，离线兼容节点仍可能接受旧凭证。';
+            return $back->with('status', $message);
+        }
+
+        return $back->with('status', '设备记录已更新，相关节点已确认配置。');
     }
 }

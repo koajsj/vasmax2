@@ -67,7 +67,7 @@ final class InitialSetup
         $server = Server::find($state->server_id);
         $plan = Plan::whereNull('archived_at')->find($state->plan_id);
         $receipt = DB::table('v2_vasmax_node_apply_state')->where('server_id', $state->server_id)->first();
-        $nodeReady = $server?->show && $receipt?->status === 'applied' && $receipt->offered_version
+        $nodeReady = $server?->show && $receipt?->status === 'applied' && $receipt->offered_managed_flow && $receipt->offered_version
             && $receipt->offered_version === $receipt->applied_version && FlowPolicy::hasCurrentReceipt($server, time());
         $user = null;
         $deviceCount = 0;

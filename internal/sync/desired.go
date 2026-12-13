@@ -23,7 +23,7 @@ func (l *Loop) pullDesiredState(ctx context.Context) error {
 			expanded[i].CredentialTagged = flowEnabled
 		}
 		for _, device := range state.Devices {
-			expanded = append(expanded, api.User{ID: device.UserID, UUID: device.UUID, DeviceID: device.DeviceID, CredentialTagged: flowEnabled})
+			expanded = append(expanded, api.User{ID: device.UserID, UUID: device.UUID, DeviceID: device.DeviceID, CredentialTagged: flowEnabled, CredentialVersion: device.CredentialVersion})
 		}
 		if l.desiredVersion != "" && !l.configDirty && canReuseDesiredCredentials(l.desiredCoreUsers, expanded, flowEnabled) {
 			if flowEnabled && (l.flowGate == nil || !l.flowGate.Confirms(ctx, expanded)) {

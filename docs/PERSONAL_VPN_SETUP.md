@@ -43,15 +43,16 @@ sudo bash ./install.sh vps
 
 ## 5. 日常维护
 
-使用当前版本的同一个入口，执行前先确认目标版本。
+先按[固定新版运维入口](../deploy/VPS.md#更新及日常操作)设置 `VPS_INSTALLER`，更新前指定目标提交 `TARGET_COMMIT`。回滚后仍用同一固定新版安装器。
 
 ```sh
-sudo bash /var/lib/vasmax2/current/install.sh vps status
-sudo bash /var/lib/vasmax2/current/install.sh vps logs
-sudo bash /var/lib/vasmax2/current/install.sh vps versions
-sudo bash /var/lib/vasmax2/current/install.sh vps backup
-sudo bash /var/lib/vasmax2/current/install.sh vps backup-list
-sudo bash /var/lib/vasmax2/current/install.sh vps update --allow-panel-migrations
+
+sudo bash "$VPS_INSTALLER" vps status
+sudo bash "$VPS_INSTALLER" vps logs
+sudo bash "$VPS_INSTALLER" vps versions
+sudo bash "$VPS_INSTALLER" vps backup
+sudo bash "$VPS_INSTALLER" vps backup-list
+sudo bash "$VPS_INSTALLER" vps update --commit "${TARGET_COMMIT:?请先指定目标版本}" --allow-panel-migrations
 ```
 
-管理后台的 **VPS 运维** 显示最近检查、证书到期、队列、调度和最近封存的面板备份，可复制服务器命令。更新默认选择稳定标签，也可用 `--tag` 或 `--commit` 指定；有迁移变更时须单独审阅和确认。备份短暂停写，将应用数据、适用的节点账本和托管网站配置封存在 `/var/lib/vasmax2/backups/`。用 `backup-check` 校验后，`restore` 会暂存恢复文件，随后在隔离环境导入数据。代码回滚前核对旧版本对当前数据库和 WAL 的兼容性。 [备份、恢复和回滚](../deploy/VPS.md#备份恢复和回滚) · [低配设置](LOW_RESOURCE_VPS.md)
+管理后台的 **VPS 运维** 显示最近检查、证书到期、队列、调度和最近封存的面板备份，可复制服务器命令。更新默认选择稳定标签，也可用 `--tag` 或 `--commit` 指定；有迁移变更时须单独审阅和确认。备份短暂停写，将应用数据、适用的节点账本和托管网站配置封存在 `/var/lib/vasmax2/backups/`。封存时独立保存清单摘要。`backup-check` 和 `restore` 均传入 `--manifest-sha256` 及该摘要。暂存后仍需在隔离环境核验并导入。代码回滚前核对旧版本对当前数据库和 WAL 的兼容性。 [备份、恢复和回滚](../deploy/VPS.md#备份恢复和回滚) · [低配设置](LOW_RESOURCE_VPS.md)

@@ -66,7 +66,7 @@ class NodeSyncService
             if (!self::isNodeOnline($server->id))
                 continue;
 
-            if (!FlowPolicy::requiresManagedFlow($user) && $server->vasmax_drained_at === null
+            if (!FlowPolicy::requiresManagedFlow($user) && ServerService::allowsLegacyPull($server)
                 && !$user->proxyAccessBlocked() && $user->getRemainingTraffic() > 0 && AccountPolicy::permits($user, $server)) {
                 $rate = AccountPolicy::rateLimits($user)['total_mbps'];
                 self::push($server->id, 'sync.user.delta', [

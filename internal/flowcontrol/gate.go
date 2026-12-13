@@ -14,6 +14,7 @@ import (
 type Identity struct {
 	UserID                  int64
 	DeviceID, CredentialTag string
+	CredentialVersion       int
 }
 type appliedPolicy struct {
 	expires    int64
@@ -21,7 +22,7 @@ type appliedPolicy struct {
 	version    int64
 	journalID  string
 	peerPID    int32
-	identities map[string]string
+	identities map[string]Identity
 }
 type Gate struct {
 	mu       sync.RWMutex
@@ -50,9 +51,9 @@ func (g *Gate) Applied(core string, health Health, expires int64, identities []I
 		delete(g.policies, core)
 		return
 	}
-	values := make(map[string]string, len(identities))
+	values := make(map[string]Identity, len(identities))
 	for _, i := range identities {
-		values[identityKey(i.UserID, i.DeviceID)] = i.CredentialTag
+		values[identityKey(i.UserID, i.DeviceID)] = i
 	}
 	g.policies[core] = appliedPolicy{expires: expires, observed: time.Now().Unix(), version: health.PolicyVersion,
 		journalID: health.JournalID, peerPID: health.PeerPID, identities: values}
@@ -67,10 +68,10 @@ func (g *Gate) Confirms(ctx context.Context, users []api.User) bool {
 	if len(g.expected) == 0 {
 		return false
 	}
-	desired := map[string]string{}
+	desired := map[string]Identity{}
 	for _, u := range users {
 		sum := sha256.Sum256([]byte(u.UUID))
-		desired[identityKey(int64(u.ID), u.DeviceID)] = hex.EncodeToString(sum[:8])
+		desired[identityKey(int64(u.ID), u.DeviceID)] = Identity{UserID: int64(u.ID), DeviceID: u.DeviceID, CredentialTag: hex.EncodeToString(sum[:8]), CredentialVersion: u.CredentialVersion}
 	}
 	now := time.Now().Unix()
 	g.mu.RLock()

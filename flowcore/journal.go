@@ -113,6 +113,15 @@ type JournalWatermark struct {
 // InspectJournal reuses startup replay validation but neither repairs nor writes the WAL.
 // Callers must stop the writer before inspecting or taking a backup.
 func InspectJournal(path string) (JournalWatermark, error) {
+	lock, err := openPrivateFile(path+".lock", syscall.O_RDONLY)
+	if err == nil {
+		defer lock.Close()
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+			return JournalWatermark{}, ErrStore
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return JournalWatermark{}, err
+	}
 	file, err := openPrivateFile(path, syscall.O_RDONLY)
 	if err != nil {
 		return JournalWatermark{}, err
@@ -162,7 +171,13 @@ func ownedByService(info os.FileInfo) bool {
 }
 
 func openJournal(path string) (*journal, error) {
-	lock, err := openPrivateFile(path+".lock", syscall.O_CREAT|syscall.O_RDWR)
+	// Only first initialization may create a WAL. A retained lock with no
+	// ledger cannot establish the policy version or the accounting watermark.
+	lock, err := openPrivateFile(path+".lock", syscall.O_CREAT|syscall.O_EXCL|syscall.O_RDWR)
+	first := err == nil
+	if errors.Is(err, os.ErrExist) {
+		lock, err = openPrivateFile(path+".lock", syscall.O_RDWR)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -170,10 +185,21 @@ func openJournal(path string) (*journal, error) {
 		lock.Close()
 		return nil, err
 	}
-	file, err := openPrivateFile(path, syscall.O_CREAT|syscall.O_RDWR)
+	flags := syscall.O_RDWR
+	if first {
+		flags |= syscall.O_CREAT
+	}
+	file, err := openPrivateFile(path, flags)
 	if err != nil {
 		lock.Close()
 		return nil, err
+	}
+	if !first {
+		if info, err := file.Stat(); err != nil || info.Size() == 0 {
+			file.Close()
+			lock.Close()
+			return nil, ErrStore
+		}
 	}
 	j := newJournal(file, lock, path)
 	if err := j.recover(nil, journalRecovery{}); err != nil {
@@ -244,6 +270,10 @@ func (j *journal) recover(previous *journal, results journalRecovery) error {
 	}
 	if previous != nil && (j.id != previous.id || j.next < previous.next ||
 		j.acked < previous.acked || j.version < previous.version) {
+		return ErrStore
+	}
+	// A damaged first checkpoint must not be truncated into a new identity.
+	if partial && j.size == 0 {
 		return ErrStore
 	}
 	// All successfully synced records have a newline. An incomplete last line

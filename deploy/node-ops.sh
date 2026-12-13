@@ -238,6 +238,36 @@ node_artifacts_verify() {
     [[ "$(cat -- "$dir/revision")" == "$revision" ]]
 }
 
+# Compare both readers while the managed cores are stopped. Their verified
+# artifacts embed the FlowCore module used by the matching patched cores.
+node_check_recovery_wals() {
+    local source="$1" target="$2" path reference restored index kind
+    local -a wals=()
+    for index in 0 1; do
+        kind=xray
+        ((index == 0)) || kind=sbox
+        path="${node_stamps[index]%/*}/journal.wal"
+        if [[ -e "$path" || -L "$path" ]]; then
+            wals+=("$path")
+        elif grep -Fxq -- "${kind}_wal=present" "$backup_dir/backup-info" ||
+            [[ -e "$path.lock" || -L "$path.lock" ]]; then
+            die "回滚所需的 $kind WAL 缺失，已保留当前数据。"
+            return 1
+        fi
+    done
+    ((${#wals[@]})) || return 0
+    (candidate="$source"; revision="${source##*/}"; node_artifacts_verify "$candidate/node-artifacts") &&
+        (candidate="$target"; revision="${target##*/}"; node_artifacts_verify "$candidate/node-artifacts") ||
+        { die '节点回滚工件未通过来源与摘要核对。'; return 1; }
+    for path in "${wals[@]}"; do
+        secret_file "$path" &&
+            reference="$("$source/node-artifacts/VasmaX_linux_$ARCH" --inspect-flow-journal "$path")" &&
+            restored="$("$target/node-artifacts/VasmaX_linux_$ARCH" --inspect-flow-journal "$path")" &&
+            [[ "$restored" == "$reference" ]] ||
+            { die '目标节点无法离线读取当前 WAL 或水位不一致，已保留当前数据。'; return 1; }
+    done
+}
+
 node_installed_artifact_verify() {
     local index="$1" binary expected actual
     case "$index" in
@@ -363,7 +393,7 @@ node_backup_size_kib() {
 }
 
 node_backup() {
-    local path index kind artifact inspector expected hash paths=() runtime_files=()
+    local path index kind artifact inspector expected hash inspector_ready=0 paths=() runtime_files=()
     for index in "${!node_runtime_paths[@]}"; do
         path="${node_runtime_paths[index]}"
         if [[ -e "$path" || -L "$path" ]]; then
@@ -378,16 +408,26 @@ node_backup() {
             paths+=("$path")
         fi
     done
-    inspector="$candidate/node-artifacts/VasmaX_linux_$ARCH"
-    if [[ "$operation" == rollback ]]; then inspector="$previous/node-artifacts/VasmaX_linux_$ARCH"; fi
+    inspector="$candidate"
+    if [[ "$operation" == rollback ]]; then inspector="$previous"; fi
     for index in 1 2; do
         kind=xray
         ((index == 1)) || kind=sbox
         path="${node_stamps[index-1]%/*}/journal.wal"
         if [[ -e "$path" || -L "$path" ]]; then
-            "$inspector" --inspect-flow-journal "$path" > "$backup_dir/wal-$kind.json" ||
+            if ((inspector_ready == 0)); then
+                (candidate="$inspector"; revision="${inspector##*/}"; node_artifacts_verify "$candidate/node-artifacts") ||
+                    { die '无法校验用于 WAL 备份的节点工件。'; return 1; }
+                inspector_ready=1
+            fi
+            secret_file "$path" || return 1
+            hash="$(sha256sum -- "$path")" || return 1
+            "$inspector/node-artifacts/VasmaX_linux_$ARCH" --inspect-flow-journal "$path" > "$backup_dir/wal-$kind.json" ||
                 { die "无法检查 $kind WAL，已保留当前文件。"; return 1; }
-            printf '%s\n' "${kind}_wal=present" >> "$backup_dir/backup-info" || return 1
+            printf '%s\n' "${kind}_wal=present" "${kind}_wal_sha256=${hash%% *}" >> "$backup_dir/backup-info" || return 1
+        elif [[ -e "$path.lock" || -L "$path.lock" ]]; then
+            die "$kind WAL 锁仍在，但账本文件缺失。备份未封存。"
+            return 1
         else
             printf '%s\n' "${kind}_wal=absent" >> "$backup_dir/backup-info" || return 1
         fi

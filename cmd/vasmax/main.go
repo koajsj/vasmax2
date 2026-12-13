@@ -457,7 +457,7 @@ func startManagedSignedReports(ctx context.Context, cfg *internalConfig.Config, 
 			if wireName == "singbox" {
 				wireName = "sing-box"
 			}
-			workers.Go(func() { client.RunFlowCore(ctx, logger, wireName, engine, flowGate) })
+			workers.Go(func() { client.RunFlowCore(ctx, logger, cfg.NodeID, wireName, engine, flowGate) })
 			workers.Go(func() { client.RunFlowJournal(ctx, logger, wireName, engine) })
 		}
 		connectionPoll := 10 * time.Second

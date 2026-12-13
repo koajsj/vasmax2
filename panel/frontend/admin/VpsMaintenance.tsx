@@ -25,6 +25,8 @@ const certificates: Record<Status["certificate"], string> = {
     expiring: "记录中的证书将在 14 天内过期",
     valid_at_check: "记录中的证书仍在有效期内",
 };
+const maintenanceCommand = (action: string) =>
+    'sudo bash "${VPS_INSTALLER:?请先指定固定新版安装器}" vps ' + action;
 const commands = [
     ["检查 HTTPS", "verify-https"],
     ["查看可用版本", "versions"],
@@ -57,7 +59,7 @@ export function VpsMaintenance({ request }: {
     async function copy(action: string) {
         setFeedback("");
         try {
-            await navigator.clipboard.writeText("sudo bash /var/lib/vasmax2/current/install.sh vps " + action);
+            await navigator.clipboard.writeText(maintenanceCommand(action));
             setFeedback("命令已复制，请在 VPS 的终端执行。");
         } catch {
             setFeedback("无法访问剪贴板，请手动选择并复制命令。");
@@ -86,7 +88,7 @@ export function VpsMaintenance({ request }: {
             setStatus(null); setError(""); setBusy(true); setCheck(check + 1);
         }}>重新检查面板状态</Button>
         <h2>在 VPS 终端维护</h2>
-        <p>系统更新、完整备份和恢复需要服务器授权。更新时先选择经过审阅的提交，恢复时先核对备份摘要及数据库和流量账本的版本。</p>
+        <p>先在终端将 <code>VPS_INSTALLER</code> 设为已审阅的固定新版 install.sh 绝对路径。回滚后仍使用该路径。更新时先选择经过审阅的提交，恢复时先核对备份摘要及数据库和流量账本的版本。</p>
         <div className="toolbar wrap">
             {commands.map(([label, action]) => <Button variant="outline" key={action} onClick={() => void copy(action)}>
                 复制「{label}」命令
@@ -95,7 +97,7 @@ export function VpsMaintenance({ request }: {
         <p className="subtle" role="status">{feedback}</p>
         <details>
             <summary>查看完整命令</summary>
-            <ul>{commands.map(([label, action]) => <li key={action}>{label} <code>sudo bash /var/lib/vasmax2/current/install.sh vps {action}</code></li>)}</ul>
+            <ul>{commands.map(([label, action]) => <li key={action}>{label} <code>{maintenanceCommand(action)}</code></li>)}</ul>
         </details>
     </section>;
 }

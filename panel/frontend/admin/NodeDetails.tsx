@@ -16,6 +16,8 @@ type Node = {
     route_ids: (string | number)[] | null;
     required_core: string | null;
     managed: boolean;
+    mode: "STRICT_MANAGED" | "LEGACY_COMPAT";
+    online: boolean | null;
     flow_accounting: boolean;
     traffic_cutover_pending: boolean;
     maintenance_available: boolean;
@@ -43,6 +45,9 @@ const nodeForm = (node: Node) => ({
 });
 const status = (node: Node) => {
     if (!node.operation_id) return "暂无维护操作";
+    if (node.online !== true) return node.maintenance_applied_at
+        ? `历史回执 ${new Date(node.maintenance_applied_at * 1000).toLocaleString()} · 当前执行状态未知`
+        : "节点未在线确认";
     if (node.maintenance_error) return `节点返回失败（${node.maintenance_error}）`;
     return node.maintenance_applied_at
         ? `节点已确认 ${new Date(node.maintenance_applied_at * 1000).toLocaleString()}`
@@ -113,6 +118,10 @@ export function NodeDetails({ id, request, editable, onChanged, onClose }: {
             <dl>
                 <dt>协议与地址</dt><dd>{node.protocol} · {node.host} · {node.port} · 监听端口 {node.server_port}</dd>
                 <dt>核心与身份</dt><dd>{node.required_core ?? "无托管核心"} · {node.managed ? "已配置节点签名" : "未配置节点签名"}</dd>
+                <dt>凭证执行</dt><dd>
+                    {node.mode === "STRICT_MANAGED" ? "严格托管模式" : "兼容模式 · 未确认本地到期能力，离线旧凭证可能继续使用"}
+                    {" · "}{node.online === true ? "心跳正常" : node.online === false ? "节点离线" : "心跳未知"}
+                </dd>
                 <dt>今日适配器计量（UTC，上行 / 下行）</dt><dd>{node.managed_upload_bytes ?? "未知"} / {node.managed_download_bytes ?? "未知"} B</dd>
                 {Number(node.managed_uncertain_bytes) > 0 && <>
                     <dt>未确认写入上界</dt><dd>{node.managed_uncertain_bytes} B</dd>

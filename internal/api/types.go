@@ -50,12 +50,13 @@ type RouteRule struct {
 // User 用户信息
 // SpeedLimit/DeviceLimit 可以为 JSON null，使用 *int 指针类型处理
 type User struct {
-	ID               int    `json:"id"`
-	UUID             string `json:"uuid"`
-	DeviceID         string `json:"device_id,omitempty"`
-	CredentialTagged bool   `json:"-"`
-	SpeedLimit       *int   `json:"speed_limit"`  // Mbps, nil 或 0=不限
-	DeviceLimit      *int   `json:"device_limit"` // nil 或 0=不限
+	ID                int    `json:"id"`
+	UUID              string `json:"uuid"`
+	DeviceID          string `json:"device_id,omitempty"`
+	CredentialTagged  bool   `json:"-"`
+	CredentialVersion int    `json:"-"`
+	SpeedLimit        *int   `json:"speed_limit"`  // Mbps, nil 或 0=不限
+	DeviceLimit       *int   `json:"device_limit"` // nil 或 0=不限
 }
 
 // NodeStatus 节点负载状态

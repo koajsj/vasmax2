@@ -60,16 +60,20 @@ sudo bash /var/lib/vasmax2/current/install.sh vps setup-code
 
 ## 更新及日常操作
 
+`current/install.sh` 跟随正在选用的版本，适合首装后领取设置代码和核对网站。更新、回滚与事务恢复请一直使用固定新版入口。先把 `OPS_COMMIT` 设为本机已安装、已审阅的新版完整 40 位提交号，把 `TARGET_COMMIT` 设为目标提交号。确认下列版本目录中的 `install.sh` 和相邻的 `deploy/vps.sh` 都存在，缺少后者时入口可能回退到 `current`。也可以把 `VPS_INSTALLER` 设为另一份完整、已审阅的固定新版源码中的绝对路径。按需单独选择命令。
+
 ```sh
-sudo bash /var/lib/vasmax2/current/install.sh vps status
-sudo bash /var/lib/vasmax2/current/install.sh vps logs
-sudo bash /var/lib/vasmax2/current/install.sh vps versions
-sudo bash /var/lib/vasmax2/current/install.sh vps backup
-sudo bash /var/lib/vasmax2/current/install.sh vps backup-list
-sudo bash /var/lib/vasmax2/current/install.sh vps update --tag v1.2.3 --allow-panel-migrations
+VPS_INSTALLER="/var/lib/vasmax2/releases/${OPS_COMMIT:?请先指定运维版本}/install.sh"
+
+sudo bash "$VPS_INSTALLER" vps status
+sudo bash "$VPS_INSTALLER" vps logs
+sudo bash "$VPS_INSTALLER" vps versions
+sudo bash "$VPS_INSTALLER" vps backup
+sudo bash "$VPS_INSTALLER" vps backup-list
+sudo bash "$VPS_INSTALLER" vps update --commit "${TARGET_COMMIT:?请先指定目标版本}" --allow-panel-migrations
 ```
 
-版本默认选择最近的稳定 `vX.Y.Z`，可用 `--tag`、`--commit`（完整 SHA）或显式 `--main`。上例的版本号是格式示例。已有独立面板继续使用自身的 Compose 和数据库维护流程。升级单独既有节点到源码管理时，从审阅过的 checkout 运行 `install.sh vps update --mode node`。安装器拒绝接管路径和实际启动命令不符的服务。普通 `vasmax` 菜单和旧安装命令仍可用于原有运维，源码管理的程序及核心统一通过 `install.sh vps update` 升级，避免版本指针与已安装程序不一致。
+版本默认选择最近的稳定 `vX.Y.Z`，可用 `--tag`、`--commit`（完整 SHA）或显式 `--main`。已有独立面板继续使用自身的 Compose 和数据库维护流程。升级单独既有节点到源码管理时，从审阅过的 checkout 运行 `install.sh vps update --mode node`。安装器拒绝接管路径和实际启动命令不符的服务。普通 `vasmax` 菜单和旧安装命令仍可用于原有运维，源码管理的程序及核心统一通过 `install.sh vps update` 升级，避免版本指针与已安装程序不一致。
 
 更新、备份、卸载和独立核心维护共用 `/run/vasmax-installer/lock`。中断留下的事务须经 `recover` 处理。源码部署启用后，旧入口拒绝替换受管理的节点或核心。`status` 会核对节点工件摘要，维护面板只读运维摘要。构建失败时在 root 私有目录保留有大小上限的诊断。Git 失败时检查只读凭据有效期、授权仓库和主机公钥。
 
@@ -107,7 +111,9 @@ GeoData 手工更新与 cron 共用安装锁。一次 Loyalsoldier Release 查�
 
 独立协议菜单的配置快照写入 `/etc/vasmax/snapshots/install-*/`，清单最后落盘。回滚失败后可保留完整的该代目录检查。这个快照仅覆盖菜单操作涉及的配置、服务和核心程序，托管 VPS 更新备份另含 WAL 和面板数据。
 
-备份格式 3 记录组件、必要文件和账本水位。先生成临时清单，通过完整性检查和同步后才发布 `SHA256SUMS`。`backup-check` 与 `restore` 使用同一规则，核对所有预期成员、归档路径和摘要。节点备份记录了 WAL 水位时，节点归档内也必须包含对应的 WAL。已切换组件的事务恢复还核对封存备份的部署范围、旧版本与候选版本。恢复前仍须核对节点 ACK、面板末序号和 WAL 末序号。旧版在封存后写入的两个私有诊断文件不会进入暂存或参与恢复。旧格式即使部分摘要可以核对，也可能缺少捕获范围证据，保留原件并按其原部署范围离线核实。只在项目私有目录内使用这些恢复件。
+备份格式 3 记录组件、必要文件和账本水位。先生成临时清单，通过完整性检查和同步后才发布 `SHA256SUMS`。`backup-check` 与 `restore` 共用完整性规则，核对必需成员、重复路径和摘要。WAL 必须是归档内的常规文件，本地 ACK 不得超过 WAL 末序号。新备份会核对 WAL 摘要，以及 SQL 导出前后的迁移清单和账本水位。水位变化会阻止封存。同一备份内能按核心和 `journal_id` 唯一匹配时，还检查节点 ACK ≤ 面板末序号 ≤ WAL 末序号。外接节点、匹配不唯一、WAL 尾段不完整，以及缺少 WAL 摘要或导出前后水位记录的历史格式 3，均需离线复核。实际导入的 SQL 和离线重放的 WAL 是最终配对依据。
+
+备份目录内的 `SHA256SUMS` 可用于发现损坏。备份被替换时，攻击者也能重算该清单。应在可信主机封存时另存 `SHA256SUMS` 文件本身的 SHA-256，随受保护的保管记录保存。异地取回时可给 `backup-check` 和 `restore` 传入 `--manifest-sha256 SHA256`。不要把取回的归档内提供的摘要当作可信记录。只在隔离环境解包已确认来源的归档，并检查符号链接、硬链接和特殊文件。暂存只复制清单内的常规文件。历史格式缺少组件捕获清单时，须保留原件并按原部署范围离线复核。
 
 升级和手动备份使用同一套停写、采集和封存步骤，文件保存在 `/var/lib/vasmax2/backups/`。面板子清单保留原格式，并在封存校验时与外层已核验的摘要比对。面板备份包含 MySQL 事务导出、Redis RDB、应用 storage 和环境文件。托管 Nginx 还封存站点配置、专用 ACME 目录和续期文件，或所配置的自备证书及私钥。外部反代的配置和证书要单独封存。节点备份包含默认配置、核心配置、控制 WAL、密钥、日志、程序、systemd 文件和核心摘要。发现独立子挂载或外置 MySQL／Redis 时停止自动备份。自定义节点路径、插件挂载和外部节点需纳入同一维护窗口。
 
@@ -123,22 +129,37 @@ Redis 数据卷与备份目录位于同一文件系统时，合计检查 `SAVE` 
 
 旧无批次接口现在在同一数据库事务内完成额度与统计写入，不再拆成三类队列任务；其日期以面板接收时间为近似，不是节点采样时间。已经序列化到队列的历史任务仍可由旧队列处理，须在启用 FlowCore 前停止所有旧上报、等待在途旧请求结束、排空 `traffic_fetch` 与 `stat`，再核查失败任务和账目。历史任务与重置落在同一天、无法确定归属时，保留失败任务供核对；切换标记写入后，迟到的旧任务也会失败而不是修改账目。不要盲目重试或清空失败队列。上述变更不为无批次客户端补造幂等键，响应丢失仍可能触发重发。
 
+### 兼容节点迁移
+
+`LEGACY_COMPAT` 无法保证离线到期。即使订阅已停止，旧凭证也可能继续使用。将旧入口隔离并确认核心停止接受连接，保留待发流水；无法接管的机器按未撤销处理，先在可控网络边界隔离。重新上线后先同步完整名单，核对旧配置、进程和回执，再开放服务。传统拉取没有签名执行回执时须人工确认。启用日/月配额前必须完成迁移。
+
+先安排维护窗口。先升级面板，再配套升级节点和补丁核心。严格开关开启或设置日/月限额时，旧节点会暂停获得相关账号的授权，直至新版签名协商及回执完成。签名只能确认持有节点密钥的一方作出了声明，还须核对已安装的核心工件。分别轮换节点签名密钥、账号代理凭证（管理员 `user/resetSecret` 同时更换订阅令牌和 UUID）和各设备凭证，重新分发链接。单独改 Web 密码或刷新链接不能撤销旧核心已加载的凭证。按下述步骤完成计量切换，设置 `node_heartbeat.flow_control: true`，核对签名心跳、`STRICT_MANAGED`、当前凭证和有效租约、零待关闭连接。旧签名密钥不能退回普通令牌拉取。在已有 WAL 或对应锁文件的核心上，管理器拒绝关闭流控后重新启动该核心。保留 WAL 和版本水位。
+
 切换兼容计量到 FlowCore 时，先隐藏或排空旧节点，停止旧写入方，核对旧流量作业及本地待发队列。排空后保持停写，比较面板收据顺序和本地最后批次。新版兼容节点会在私有 `legacy-traffic/traffic-ledger.json` 保留 `legacy_acked_payload`（Base64 编码的原始 JSON）及已确认采样终点 `legacy_acknowledged_through`。待发 `pending` 和延后采样 `deferred` 都须为空。不要把面板接收时间当采样终点。
 
 用面板容器内的 `php artisan vasmax:confirm-traffic-cutover NODE_ID UTC_SECOND --writers-stopped-and-reconciled` 固定对账边界。`UTC_SECOND` 应晚于核验的所有采样终点且不得晚于当前时间。存在兼容批次时，还须把最后批次原始 JSON 通过私有文件 `--legacy-proof=/绝对路径` 或通过容器标准输入 `--legacy-proof-stdin` 提交。面板按已存收据核对原始字节 SHA-256、批次 ID、序号和采样终点。最后一个兼容序号不一定有最晚采样时间。旧收据未保存所有采样终点时，切换时间还必须晚于最大兼容收据接收时间加 300 秒（旧接口允许的时钟偏差）；这是保护边界，不是实测采样时间。证明缺失或无法归属的历史继续显示待对账。旧 `traffic.json` 和旧收据原样保留。确认完成后再启用 FlowCore；使用全新节点 ID 时保留旧节点及其历史。
 
+### 恢复暂存与版本回滚
+
+先按[更新及日常操作](#更新及日常操作)设置固定入口。`MANIFEST_SHA256` 须取自封存时另行保管的 64 位小写十六进制摘要。下列命令各自独立，暂存后无需执行回滚或事务恢复。
+
 ```sh
-sudo bash /var/lib/vasmax2/current/install.sh vps backup-check "$BACKUP_ID"
-sudo bash /var/lib/vasmax2/current/install.sh vps restore "$BACKUP_ID"
-sudo bash /var/lib/vasmax2/current/install.sh vps rollback "$TARGET_COMMIT" --confirm-recovery-compatibility
-sudo bash /var/lib/vasmax2/current/install.sh vps recover
+sudo bash "$VPS_INSTALLER" vps backup-check "$BACKUP_ID" --manifest-sha256 "${MANIFEST_SHA256:?需要独立摘要}"
+sudo bash "$VPS_INSTALLER" vps restore "$BACKUP_ID" --manifest-sha256 "${MANIFEST_SHA256:?需要独立摘要}"
+sudo bash "$VPS_INSTALLER" vps rollback "$TARGET_COMMIT" --confirm-recovery-compatibility
+sudo bash "$VPS_INSTALLER" vps recover
 ```
 
-执行前设置 `BACKUP_ID` 或 `TARGET_COMMIT`。`restore` 仅复制封存清单内的常规文件，复核摘要和归档目录后发布到 `/var/lib/vasmax2/restore-points/`。更新事务未完成时仍可用已审阅的入口暂存恢复件，不导入活动数据库。数据恢复先在隔离环境验证，将同个恢复点的 SQL 导入专用 MySQL、按照 Redis 运行版本和 AOF 策略正确导入 RDB，再验证配对的环境密钥、面板数据和节点 WAL。禁止把旧 WAL 直接合并到新账本。 [面板数据恢复流程](../panel/docs/vasmax/deployment.md#备份与恢复)
+- `VERIFIED` 表示完整清单与外部摘要匹配，清单覆盖的元数据绑定请求的备份 ID。操作人仍须确认摘要来自独立可信渠道。
+- `UNVERIFIED` 表示没有独立摘要或历史清单未绑定 ID。`backup-check` 可检查内部一致性，`restore` 默认拒绝。人工确认仅供隔离核查时，可用 `sudo bash "$VPS_INSTALLER" vps restore "$BACKUP_ID" --stage-unverified`。仍须保留原件，不得导入活动服务。
+- `REJECTED` 表示拒绝操作。摘要冲突、缺项或水位冲突不能用人工暂存选项绕过。`STAGED` 仅表示已复制和复核。`RESTORE_READY` 只由操作人在隔离环境完成来源、实际 SQL、WAL 重放和凭证配对核验后判定，脚本不自动授予。
+- `recover` 处理未完成的部署事务。涉及已切换版本的备份使用归档外的私有事务记录校验，旧事务缺少该记录时须另行提供 `recover --manifest-sha256 "$MANIFEST_SHA256"`。本机记录依赖受信任的主机，不能替代异地保管。
+
+执行前把 `VPS_INSTALLER` 设为已审阅、包含现有账本检查的 `install.sh` 完整路径，并设置 `BACKUP_ID` 或 `TARGET_COMMIT`。回滚后继续使用这个固定路径执行启动、更新和恢复，`current` 会指向旧版本。安装器核对数据库及 WAL 读取兼容性，不能证明旧程序仍执行绑定租约。严格节点不得单独回退至缺少 `bound_lease` 的版本，先在隔离环境核对面板、管理器、核心和数据的配对关系。`restore` 仅复制封存清单内的常规文件，复核摘要和归档目录后发布到 `/var/lib/vasmax2/restore-points/`。更新事务未完成时仍可用已审阅的入口暂存恢复件，不导入活动数据库。数据恢复先在隔离环境验证，将同个恢复点的 SQL 导入专用 MySQL、按照 Redis 运行版本和 AOF 策略正确导入 RDB，再验证配对的环境密钥、面板数据和节点 WAL。禁止把旧 WAL 直接合并到新账本。 [面板数据恢复流程](../panel/docs/vasmax/deployment.md#备份与恢复)
 
 当旧版本与最新数据兼容时，`rollback` 切到本机已有且符合当前来源校验的历史工件和面板镜像。回滚在补装系统依赖前检查兼容性确认及目标版本。早期缺少制品来源文件的节点版本需要先在隔离环境重新核对工件。已开始迁移或新节点可能写入 WAL 后，失败处理会尝试停止写入并保留事务。核对数据库迁移状态、签名协议以及 WAL 格式，确认旧程序可以安全读写当前数据后使用 `recover --confirm-recovery-compatibility`。首次初始化已写入数据库时用 `recover --resume-initialization` 和原管理员凭据继续事务。续装失败沿用同一停写处理并保留恢复记录。若版本指针尚未建立，从原安装使用的已审阅 checkout 执行 `recover`。若卸载中断，使用 `status` 查看状态并重试 `uninstall`。 [恢复演练与核对顺序](../docs/VPS_ACCEPTANCE.md#数据恢复演练)
 
-历史连接或流量收据首次归档后，回滚目标面板须识别对应的归档表。数据库一旦加入日/月未归属列，目标也须支持新版周期计量。使用带这些检查的安装器执行回滚或事务恢复。确需使用更早版本时，从目标支持的同一封存恢复点还原数据库及节点 WAL，并核对恢复点之后的流量。归档迁移中断后可重试已审阅的更新，迁移会续做未完成的建表或加索引步骤。遇到不匹配的表结构时先核对备份和实际结构，保留归档表及流量回执。 [FlowCore 保留和恢复规则](../panel/docs/vasmax-flow-journal.md)
+历史连接或流量收据首次归档后，回滚目标面板须识别对应的归档表。数据库一旦加入日/月未归属列，目标也须支持新版周期计量。若已有 FlowCore 账本、切换边界或兼容流量收据，目标也须识别对应数据。数据库运行时，回滚会在停写前检查，并在选择面板镜像前复核。数据库原本停止时，在启动存储服务后检查。带节点的回滚在停写后，用核验过的两版节点工件离线读取当前 WAL 并比较水位。兼容性复核失败时保留数据和未完成事务；读取成功仍须核对数据库、节点协议和收据边界。Docker 自动重启沿用之前的容器配置，数据库结构或快照变更应在面板保持停写时进行，并通过已审阅的安装器启动。确需使用更早版本时，从目标支持的同一封存恢复点还原数据库及节点 WAL，并核对恢复点之后的流量。归档迁移中断后可重试已审阅的更新，迁移会续做未完成的建表或加索引步骤。遇到不匹配的表结构时先核对备份和实际结构，保留归档表及流量回执。 [FlowCore 保留和恢复规则](../panel/docs/vasmax-flow-journal.md)
 
 ## 常见失败
 
