@@ -205,7 +205,7 @@ find_node_service() {
 }
 
 check_install_paths() {
-    local file cron_mode
+    local expected_binary="${1:-}" file cron_mode
     for file in "$INSTALL_PATH" "$INSTALLER_PATH" "$MENU_PATH" "$CRON_FILE"; do
         if [[ -L "$file" || ( -e "$file" && ( ! -f "$file" || "$(stat -c %u -- "$file")" != 0 ) ) ]]; then
             red "保留未确认归属的路径：$file"
@@ -227,26 +227,17 @@ check_install_paths() {
             return 1
         fi
     fi
-    find_node_service
+    find_node_service || return 1
     if [[ -f "$INSTALL_PATH" && "$node_service" -eq 0 && ! -f "$INSTALLER_PATH" && ! -f "$MENU_PATH" ]]; then
-        red "无法确认现有二进制属于 VasmaX：$INSTALL_PATH"
-        return 1
+        if [[ -z "$expected_binary" ]] || ! cmp -s -- "$expected_binary" "$INSTALL_PATH"; then
+            red "无法确认现有二进制属于 VasmaX：$INSTALL_PATH"
+            return 1
+        fi
     fi
 }
 
-setup_service() {
-    if [[ "$OS_TYPE" == alpine ]]; then
-        yellow "Alpine 的 OpenRC 服务由部署者管理"
-        return 0
-    fi
-    if [[ "$node_service" -eq 1 ]]; then
-        yellow "保留现有 ${SERVICE_FILE}"
-        return 0
-    fi
-
-    local unit_tmp
-    unit_tmp="$(mktemp "$(dirname "$SERVICE_FILE")/.vasmax-unit.XXXXXXXX")" || return 1
-    cat > "$unit_tmp" << 'EOF' || { rm -f -- "$unit_tmp"; return 1; }
+node_service_content() {
+    cat << 'EOF'
 # Managed by VasmaX.
 [Unit]
 Description=VasmaX - Proxy Node Manager
@@ -270,12 +261,28 @@ LimitNOFILE=65535
 [Install]
 WantedBy=multi-user.target
 EOF
+}
+
+setup_service() {
+    if [[ "$OS_TYPE" == alpine ]]; then
+        yellow "Alpine 的 OpenRC 服务由部署者管理"
+        return 0
+    fi
+    if [[ "$node_service" -eq 1 ]]; then
+        yellow "保留现有 ${SERVICE_FILE}"
+        return 0
+    fi
+
+    local unit_tmp
+    unit_tmp="$(mktemp "$(dirname "$SERVICE_FILE")/.vasmax-unit.XXXXXXXX")" || return 1
+    node_service_content > "$unit_tmp" || { rm -f -- "$unit_tmp"; return 1; }
     if ! chmod 0644 "$unit_tmp" || ! mv -fT -- "$unit_tmp" "$SERVICE_FILE"; then
         rm -f -- "$unit_tmp"
         return 1
     fi
     created_service=1
-    systemctl daemon-reload && systemctl enable VasmaX.service
+    systemctl daemon-reload || return 1
+    if [[ "${VASMAX_DEFER_NODE_START:-0}" != 1 ]]; then systemctl enable VasmaX.service || return 1; fi
 }
 
 install_menu_alias() {

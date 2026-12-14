@@ -18,10 +18,10 @@ React 节点详情按签名节点身份展示当前流量。旧节点归属未�
 
 先准备 [VPS 基础要求](../deploy/VPS.md#初次准备)、支持 HTTPS 的系统 Nginx（含 HTTP real-IP 模块）、`dig`、Python 3、OpenSSL，自动签证书时还需要 Certbot。现有 Nginx 的 `http` 配置应加载 `/etc/nginx/conf.d/*.conf`。只安装代理节点时使用 `--mode node`，不需要网站依赖。
 
-从审阅过的源码版本执行。替换示例域名。默认由安装器检测公网地址并签发证书，首次设置无需邮箱。如需为支持的 ACME 客户端注册联系人，可显式传入 `--panel-acme-email`。证书到期状态以本机检查为准。 [Let's Encrypt 证书到期通知](https://letsencrypt.org/docs/expiration-emails/)
+默认同机部署直接使用 [README 的一键安装命令](../README.md#一键安装)。下面的命令适用于单独安装面板，需要替换示例域名，并按运维手册选择已审阅的版本。安装器默认检测公网地址并签发证书，首次设置无需邮箱。如需为支持的 ACME 客户端注册联系人，可显式传入 `--panel-acme-email`。证书到期状态以本机检查为准。 [VPS 安装与维护](../deploy/VPS.md#安装和-https) · [Let's Encrypt 证书到期通知](https://letsencrypt.org/docs/expiration-emails/)
 
 ```bash
-sudo bash ./install.sh vps install --mode panel --panel-domain panel.example.com --allow-panel-migrations
+sudo bash ./install.sh vps install --github-https --mode panel --panel-domain panel.example.com --allow-panel-migrations
 ```
 
 - 同机部署改用 `--mode all`。手动指定地址时，传入与 A 和 AAAA 对应的 `--panel-ipv4`、`--panel-ipv6`。可通过 `--panel-port` 指定宿主机回环端口，容器 Web 端口为 `7001`。

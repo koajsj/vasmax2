@@ -4,30 +4,21 @@
 
 ## 1. 准备 VPS 和域名
 
-使用带 systemd 的 Linux VPS。同机模式需要 Docker Engine 28.3.3 或更新的受维护正式版、Docker Compose 插件，以及 Go 1.21 或更新的正式版引导工具链。准备新节点工件时，向导可在确认后通过系统软件源安装缺少的 Go。源内版本过低时需使用可信来源安装满足要求的版本。Docker 与 Compose 由部署者维护。 [VPS 安装与维护](../deploy/VPS.md#初次准备) · [Go 工具链](https://go.dev/doc/toolchain)
+使用带 systemd 和 Git 的 Linux VPS。同机模式需要 Docker Engine 28.3.3 或更新的受维护正式版、Docker Compose 插件，以及 Go 1.21 或更新的正式版引导工具链。准备新节点工件时，向导可在确认后通过系统软件源安装缺少的 Go。源内版本过低时需使用可信来源安装满足要求的版本。 [VPS 安装与维护](../deploy/VPS.md#初次准备) · [Go 工具链](https://go.dev/doc/toolchain)
 
 把域名的 A 记录设为 VPS 公网 IPv4。有可用公网 IPv6 时再加 AAAA。使用自动签发时允许 80/tcp 和 443/tcp 到达 VPS，另为选定的 VPN 协议放行对应端口。默认 Hysteria2 使用 8443/udp，可选 AnyTLS 使用 8443/tcp。使用前确认客户端支持所选协议。面板、数据库和 Redis 的内部端口不对外开放。 [网站与 DNS](WEB_ACCESS_SETUP.md) · [sing-box 协议](https://sing-box.sagernet.org/configuration/inbound/)
 
-## 2. 给 VPS 开通私有仓库的只读访问
+## 2. 拉取源码并启动向导
 
-进入 GitHub **Settings → Developer settings → Personal access tokens → Fine-grained tokens**，选定有效期和 `koajsj/vasmax2` 仓库，授予 **Contents → Read-only**。在 GitHub 打开已审阅的提交并下载源码 ZIP，把它传到 VPS 的私有目录并解压。没有稳定标签时，记下提交页的完整 SHA。 [创建细粒度访问令牌](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token)
-
-在解压目录执行下面的命令，粘贴令牌时终端会隐藏输入。安装器先检查仓库的 `main` 可读取，再用 root 私有文件保存凭据。更新同样读取该文件。已有只读 SSH Deploy Key 的部署可跳过该命令，确保 root 可用该密钥并核对 GitHub 主机公钥。 [GitHub Deploy Key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys) · [GitHub 主机公钥指纹](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints)
-
-```sh
-sudo bash ./install.sh vps github-auth
-sudo bash ./install.sh vps
-```
-
-向导优先选择稳定标签。缺少稳定标签时，有 Git 元数据的检出目录可确认当前完整提交。使用 ZIP 时，先把 `TARGET_COMMIT` 设为记录的完整提交，再执行 `sudo bash ./install.sh vps install --mode all --commit "$TARGET_COMMIT" --allow-panel-migrations`。同意由系统软件源补装缺失工具时加 `--install-deps`。安装器只从远端取得已关联的源码修订。
+SSH 登录 VPS，执行 [README 的一键安装命令](../README.md#一键安装)。公开仓库允许匿名通过 HTTPS 拉取。向导使用刚检出的完整提交号，从 GitHub 获取并核对该版本。想固定历史版本时，先检出已审阅的提交，再从该目录运行 `sudo bash ./install.sh vps`。如果使用源码压缩包，向导会要求输入对应的完整提交号。
 
 ## 3. 完成安装向导
 
-1. 选择 `all` 在同一台 VPS 安装面板和节点。`panel` 只装面板，`node` 只装节点。
-2. 输入主域名。向导查询 A 和 AAAA，与本机网卡地址匹配。VPS 使用 NAT 等情况需要手动输入云控制台列出的公网地址。自动签发无需邮箱。
-3. 全新同机模式选择 VPN 协议，默认 Hysteria2，端口 8443，节点名「本机 VPN」。已有节点或 `external` 外部反代沿用自己的配置。UDP 受限时可选择 AnyTLS。
-4. 确认建立托管数据库表和首位管理员，输入管理员用户名、强密码和确认密码。向导可在授权后安装系统工具，检查冲突和磁盘。已运行的独立 UFW 可以在确认后为网站和选定 VPN 添加入站规则，云安全组仍由你设置。
-5. 浏览器打开 `https://你的域名/admin/` 登录。用户访问 `https://你的域名/`。
+1. 选择 `all` 在同一台 VPS 安装面板和节点，直接回车即可。`panel` 只装面板，`node` 只装节点。
+2. 按提示确认所需系统工具和数据库初始化。面板需要 Docker。全新且受支持的 Debian 或 Ubuntu 主机缺少 Docker 时，可输入 `INSTALL DOCKER` 确认安装。已有 Docker 由向导检查版本和 Compose。
+3. 输入主域名。向导查询 A 和 AAAA，与本机网卡地址匹配。VPS 使用 NAT 时按提示输入云控制台列出的公网地址。自动签发无需邮箱。
+4. 全新同机模式选择 VPN 协议，默认 Hysteria2，端口 8443，节点名「本机 VPN」。UDP 受限时可选择 AnyTLS，并放行 8443/tcp。已运行的独立 UFW 可以在确认后为网站和选定 VPN 添加入站规则，云安全组仍由你设置。
+5. 输入管理员用户名和强密码，确认密码。安装结束后打开 `https://你的域名/admin/` 登录。用户访问 `https://你的域名/`。
 
 ## 4. 创建用户并导入客户端
 
@@ -49,10 +40,10 @@ sudo bash ./install.sh vps
 
 sudo bash "$VPS_INSTALLER" vps status
 sudo bash "$VPS_INSTALLER" vps logs
-sudo bash "$VPS_INSTALLER" vps versions
+sudo bash "$VPS_INSTALLER" vps versions --github-https
 sudo bash "$VPS_INSTALLER" vps backup
 sudo bash "$VPS_INSTALLER" vps backup-list
-sudo bash "$VPS_INSTALLER" vps update --commit "${TARGET_COMMIT:?请先指定目标版本}" --allow-panel-migrations
+sudo bash "$VPS_INSTALLER" vps update --github-https --commit "${TARGET_COMMIT:?请先指定目标版本}" --allow-panel-migrations
 ```
 
 管理后台的 **VPS 运维** 显示最近检查、证书到期、队列、调度和最近封存的面板备份，可复制服务器命令。更新默认选择稳定标签，也可用 `--tag` 或 `--commit` 指定；有迁移变更时须单独审阅和确认。备份短暂停写，将应用数据、适用的节点账本和托管网站配置封存在 `/var/lib/vasmax2/backups/`。封存时独立保存清单摘要。`backup-check` 和 `restore` 均传入 `--manifest-sha256` 及该摘要。暂存后仍需在隔离环境核验并导入。代码回滚前核对旧版本对当前数据库和 WAL 的兼容性。 [备份、恢复和回滚](../deploy/VPS.md#备份恢复和回滚) · [低配设置](LOW_RESOURCE_VPS.md)

@@ -10,6 +10,7 @@ node_runtime_paths=(
 )
 node_include=(etc/vasmax var/log/vasmax usr/local/xray-core/geodata)
 node_config_input=
+node_resume_artifacts=
 
 node_unit_owned() {
     local index="$1" path executable command
@@ -28,46 +29,86 @@ node_unit_owned() {
     fi
 }
 
+# Only binaries absent in the sealed pre-install state can be attributed to
+# a partial first installation by comparing them to its verified artifacts.
+node_resume_artifact() {
+    local index="$1" slot binary
+    [[ -n "$node_resume_artifacts" ]] || return 1
+    case "$index" in
+        0) slot=0; binary="VasmaX_linux_$ARCH" ;;
+        1) slot=5; binary="VasmaX2_flow_xray_linux_$ARCH" ;;
+        2) slot=6; binary="VasmaX2_flow_sbox_linux_$ARCH" ;;
+    esac
+    grep -Fxq 'absent disabled' "$backup_dir/node-runtime/service-$index" &&
+        [[ ! -e "$backup_dir/node-runtime/file-$slot" && ! -L "$backup_dir/node-runtime/file-$slot" ]] || return 1
+    printf '%s\n' "$node_resume_artifacts/$binary"
+}
+
 node_preflight() {
-    check_install_paths
-    local index status path parent permissions
+    local index status path parent permissions expected manager
+    manager="$(node_resume_artifact 0 || :)"
+    check_install_paths "$manager" || return 1
     for index in 0 1 2; do
         status=0
         node_unit_owned "$index" || status=$?
-        ((status < 2)) || die "无法确认 ${node_units[index]} 的归属。"
+        ((status < 2)) || { die "无法确认 ${node_units[index]} 的归属。"; return 1; }
         path="${node_binaries[index]}"
         parent="$(dirname -- "$path")"
         if [[ -e "$parent" || -L "$parent" ]]; then
             [[ -d "$parent" && ! -L "$parent" && "$(stat -c %u "$parent")" == 0 ]] ||
-                die "节点程序目录不安全：$parent"
-            permissions="$(stat -c %a "$parent")"
-            (( (8#$permissions & 022) == 0 )) || die "节点程序目录权限过宽：$parent"
+                { die "节点程序目录不安全：$parent"; return 1; }
+            permissions="$(stat -c %a "$parent")" || return 1
+            (( (8#$permissions & 022) == 0 )) || { die "节点程序目录权限过宽：$parent"; return 1; }
         fi
         if [[ -e "$path" || -L "$path" ]]; then
-            owned_file "$path" || die "程序文件不安全：$path"
-            if ((status == 1)) && [[ -z "$old_revision" ]]; then
+            owned_file "$path" || { die "程序文件不安全：$path"; return 1; }
+            expected="$(node_resume_artifact "$index" || :)"
+            if [[ -n "$expected" ]]; then
+                cmp -s -- "$expected" "$path" ||
+                    { die "续装发现程序与事务工件不同，保留现有文件：$path"; return 1; }
+            elif ((status == 1)) && [[ -z "$old_revision" ]]; then
                 die "现有程序缺少可验证的服务归属：$path"
+                return 1
             fi
         fi
     done
-    if [[ -f "$INSTALL_PATH" && ! -e "$SERVICE_FILE" ]]; then
+    if [[ -f "$INSTALL_PATH" && ! -e "$SERVICE_FILE" && -z "$manager" ]]; then
         die '现有节点没有可验证的 systemd 服务。'
+        return 1
     fi
     for path in "$CONFIG_DIR" "$LOG_DIR" "${node_stamps[0]%/*}" "${node_stamps[1]%/*}"; do
         if [[ -e "$path" || -L "$path" ]]; then
-            private_directory "$path" || die "节点状态目录权限过宽：$path"
+            private_directory "$path" || { die "节点状态目录权限过宽：$path"; return 1; }
         fi
     done
     if [[ -e "$CONFIG_FILE" || -L "$CONFIG_FILE" ]]; then
-        secret_file "$CONFIG_FILE" || die '现有节点配置需要 root 所有且限制读取。'
+        secret_file "$CONFIG_FILE" || { die '现有节点配置需要 root 所有且限制读取。'; return 1; }
         if [[ -n "$node_config" ]]; then
-            [[ "$node_config" == /* ]] && secret_file "$node_config" || die '节点配置必须是 root 私有的绝对路径。'
-            cmp -s -- "$node_config" "$CONFIG_FILE" || die '已有节点配置，请通过原 vasmax 菜单单独修改。'
+            [[ "$node_config" == /* ]] && secret_file "$node_config" ||
+                { die '节点配置必须是 root 私有的绝对路径。'; return 1; }
+            cmp -s -- "$node_config" "$CONFIG_FILE" ||
+                { die '已有节点配置，请通过原 vasmax 菜单单独修改。'; return 1; }
         fi
     elif [[ -n "$node_config" ]]; then
-        [[ "$node_config" == /* ]] && secret_file "$node_config" || die '节点配置必须是 root 私有的绝对路径。'
+        [[ "$node_config" == /* ]] && secret_file "$node_config" ||
+            { die '节点配置必须是 root 私有的绝对路径。'; return 1; }
         node_config_input="$node_config"
     fi
+}
+
+node_prepare_initial_resume() {
+    local artifact_dir="$candidate/node-artifacts"
+    node_artifacts_verify "$artifact_dir" || return 1
+    if ((node_switched)); then
+        node_resume_artifacts="$artifact_dir"
+        if node_resume_artifact 0 >/dev/null && [[ -e "$SERVICE_FILE" || -L "$SERVICE_FILE" ]]; then
+            # The unit can have been published just before daemon-reload.
+            owned_file "$SERVICE_FILE" && cmp -s -- "$SERVICE_FILE" <(node_service_content) ||
+                { die '续装发现不同的 VasmaX 服务文件，保留现有配置。'; return 1; }
+            systemctl daemon-reload || return 1
+        fi
+    fi
+    node_preflight && node_check_lease_target "$candidate"
 }
 
 node_import_digest() {
@@ -586,8 +627,9 @@ node_restore_runtime() {
 }
 
 node_activate() {
-    local dir="$candidate/node-artifacts" action=install index kind binary stamp hash stamp_source state enabled
-    check_install_paths || return 1
+    local dir="$candidate/node-artifacts" action=install index kind binary stamp hash stamp_source state enabled manager
+    manager="$(node_resume_artifact 0 || :)"
+    check_install_paths "$manager" || return 1
     ((node_service == 0)) || action=update
     if [[ -n "$node_config_input" ]]; then
         [[ "$(node_import_digest "$node_config_input")" == "$node_config_digest" ]] ||
@@ -621,9 +663,10 @@ node_activate() {
     done
     node_installed_verify || die '已安装节点或核心与候选版本摘要不一致。'
     "$INSTALL_PATH" --validate-config -c "$CONFIG_FILE" >/dev/null 2>&1 || die '已安装的节点配置未通过校验。'
-    read -r state enabled < "$backup_dir/node-runtime/service-0"
+    read -r state enabled < "$backup_dir/node-runtime/service-0" || return 1
     if [[ "$state" == active || "$state" == absent ]]; then
         atomic_file "$backup_dir/mode" "$pending/node-may-have-written-wal" 0600 || return 1
+        if [[ "$state" == absent ]]; then systemctl enable VasmaX.service || return 1; fi
         systemctl start VasmaX.service || return 1
         sleep 10
         systemctl is-active --quiet VasmaX.service || die '节点服务未保持运行，请核对节点日志。'

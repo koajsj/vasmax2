@@ -6,7 +6,7 @@ VasmaX2 从指定的 Git 提交准备 VasmaX 节点、两个受控核心和 Lara
 
 - 使用带 systemd 的 Debian、Ubuntu、CentOS、RHEL、Fedora、Rocky Linux 或 AlmaLinux。节点支持 amd64 和 arm64。
 - 准备新节点工件需要 Go 1.21 或更新的正式版引导工具链。面板需要本机 Docker Engine 28.3.3 或更新的受维护正式版，以及支持 `up --wait-timeout` 的 Docker Compose 插件。`--install-deps` 可从系统软件源安装缺失的 Go、Git、curl、OpenSSL、CA 包及所选网站工具。交互式向导在安装前询问。发行版的 Go 若低于最低版本，安装会在准备工件前停止。Docker 与 Compose 由部署者维护。源码准备下载精确锁定、经 Go 校验和数据库验证的工具链以及项目依赖。 [Go 工具链](https://go.dev/doc/toolchain) · [Docker Engine 网络修复](https://docs.docker.com/engine/release-notes/28/)
-- 私有仓库可运行 `sudo bash ./install.sh vps github-auth`，隐藏输入仅授予此仓库 **Contents → Read-only** 的 fine-grained PAT。验证成功后保存到 root 私有的 `/etc/vasmax2/github-read-token`，仅用于项目的 HTTPS 仓库地址。再次运行可更换，`github-auth-remove` 移除服务器副本，GitHub 端应单独撤销。使用 SSH 则配置单仓库只读 Deploy Key，并从独立可信来源核对主机公钥。已有受控 HTTPS 凭据助手可用 `--github-https`。 [凭据创建步骤](../docs/PERSONAL_VPN_SETUP.md#2-给-vps-开通私有仓库的只读访问)
+- 首次向导通过 HTTPS 获取公开仓库源码。以前为私有仓库保存过令牌时，安装器仍会使用 root 私有的 `/etc/vasmax2/github-read-token`。不再需要该令牌时，用 `sudo bash ./install.sh vps github-auth-remove` 移除服务器副本，并在 GitHub 撤销。私有访问仍可通过 `github-auth` 隐藏输入单仓库只读令牌，或用已有 SSH Deploy Key 从显式 `install`、`update` 命令拉取。SSH 访问前需从独立可信来源核对主机公钥。
 - 从只读仓库取一份审阅过的启动脚本所在源码。首次执行可在该目录使用以下命令。部署版本目录属于 root，取源码的 SSH 或 Git 凭据留在宿主机。
 
 ```sh
@@ -19,14 +19,14 @@ sudo bash ./install.sh vps preflight --mode all
 
 ## 安装和 HTTPS
 
-从已审阅的检出目录运行 `sudo bash ./install.sh vps` 进入向导。无稳定标签时可确认当前检出的完整 SHA，或用 `--commit` 指定。 [简明步骤](../docs/PERSONAL_VPN_SETUP.md)
+第一次安装可按 [README 的一键安装命令](../README.md#一键安装)拉取公开仓库源码并启动向导。从已检出的目录运行 `sudo bash ./install.sh vps` 时，向导使用当前完整提交号。从源码压缩包启动时，按提示输入对应的提交号。已有部署通过 `update` 显式选择目标并保留配置。
 
 ```sh
 # 单独安装节点。管理节点用 root 私有的现有配置文件。
-sudo bash ./install.sh vps install --mode node --node-config /root/vasmax-node.yaml
+sudo bash ./install.sh vps install --github-https --mode node --node-config /root/vasmax-node.yaml
 
 # 面板与节点同机。首次输入管理员用户名和高强度密码。
-sudo bash ./install.sh vps install --mode all --panel-domain panel.example.com \
+sudo bash ./install.sh vps install --github-https --mode all --panel-domain panel.example.com \
   --allow-panel-migrations
 
 # 面板单独部署时使用 --mode panel。
@@ -54,7 +54,7 @@ sudo bash /var/lib/vasmax2/current/install.sh vps setup-code
 
 ### Docker 可选安装与访问验收
 
-建议复用能通过预检的 Docker Engine 28.3.3 或更新正式版和 Compose。全新面板或同机主机可额外传入 `--install-docker`。此选项适用 Debian 12/13、Ubuntu 22.04/24.04/26.04 LTS 的 amd64 和 arm64。工具会核对发行版、已有服务和数据目录，再等待终端输入 `INSTALL DOCKER`。确认后仅使用 Docker 的签名 apt 软件源及架构匹配的候选包。软件包可能启用并启动 Docker 和 containerd，Docker 会管理自身网络规则。选装路径遇到旧软件包、数据目录或其他 Docker 软件源会停下。仅节点安装无需 Docker。 [Debian 软件源](https://docs.docker.com/engine/install/debian/) · [Ubuntu 软件源](https://docs.docker.com/engine/install/ubuntu/)
+建议复用能通过预检的 Docker Engine 28.3.3 或更新正式版和 Compose。全新面板或同机向导会检查 Docker 是否已安装；显式 `install` 命令可额外传入 `--install-docker`。自动安装适用 Debian 12/13、Ubuntu 22.04/24.04/26.04 LTS 的 amd64 和 arm64。工具会核对发行版、已有服务和数据目录，再等待终端输入 `INSTALL DOCKER`。确认后仅使用 Docker 的签名 apt 软件源及架构匹配的候选包。软件包可能启用并启动 Docker 和 containerd，Docker 会管理自身网络规则。选装路径遇到旧软件包、数据目录或其他 Docker 软件源会停下。仅节点安装无需 Docker。 [Debian 软件源](https://docs.docker.com/engine/install/debian/) · [Ubuntu 软件源](https://docs.docker.com/engine/install/ubuntu/)
 
 安装日志中的回环 HTTPS 检查仅验证本机反代和证书。随后从另一网络打开公网域名和 `/admin/`，验证外部 DNS、路径及证书。再用普通账号登记设备，在目标客户端导入该设备订阅，最后建立连接并核对实际转发和计量。HTTPS、导入和转发分别记录结果。
 
@@ -67,10 +67,10 @@ VPS_INSTALLER="/var/lib/vasmax2/releases/${OPS_COMMIT:?请先指定运维版本}
 
 sudo bash "$VPS_INSTALLER" vps status
 sudo bash "$VPS_INSTALLER" vps logs
-sudo bash "$VPS_INSTALLER" vps versions
+sudo bash "$VPS_INSTALLER" vps versions --github-https
 sudo bash "$VPS_INSTALLER" vps backup
 sudo bash "$VPS_INSTALLER" vps backup-list
-sudo bash "$VPS_INSTALLER" vps update --commit "${TARGET_COMMIT:?请先指定目标版本}" --allow-panel-migrations
+sudo bash "$VPS_INSTALLER" vps update --github-https --commit "${TARGET_COMMIT:?请先指定目标版本}" --allow-panel-migrations
 ```
 
 版本默认选择最近的稳定 `vX.Y.Z`，可用 `--tag`、`--commit`（完整 SHA）或显式 `--main`。已有独立面板继续使用自身的 Compose 和数据库维护流程。升级单独既有节点到源码管理时，从审阅过的 checkout 运行 `install.sh vps update --mode node`。安装器拒绝接管路径和实际启动命令不符的服务。普通 `vasmax` 菜单和旧安装命令仍可用于原有运维，源码管理的程序及核心统一通过 `install.sh vps update` 升级，避免版本指针与已安装程序不一致。
@@ -141,6 +141,8 @@ Redis 数据卷与备份目录位于同一文件系统时，合计检查 `SAVE` 
 
 ### 恢复暂存与版本回滚
 
+首次安装在面板配置发布后中断时，先解决终端报告的问题，再从原安装目录执行 `sudo bash ./install.sh vps recover --resume-initialization`。已创建管理员时输入原账号和密码。节点写入程序或 systemd 单元途中中断时，续装只认事务中已封存的安装前状态和同一提交的已核验工件，程序或单元不符时保留现场。已有 WAL 仍按下述规则核对。配置尚未发布时，使用普通 `vps recover` 结束事务，再按原参数安装。
+
 先按[更新及日常操作](#更新及日常操作)设置固定入口。`MANIFEST_SHA256` 须取自封存时另行保管的 64 位小写十六进制摘要。下列命令各自独立，暂存后无需执行回滚或事务恢复。
 
 ```sh
@@ -164,7 +166,7 @@ sudo bash "$VPS_INSTALLER" vps recover
 
 ## 常见失败
 
-- **私有仓库访问失败**：检查 Deploy Key 所属仓库、SSH Agent、已校验的主机公钥。已部署的源码不会被直接覆盖。
+- **GitHub 拉取失败**：检查 VPS 到 GitHub 的 HTTPS 连通性和目标提交。仍使用 SSH 时，检查 Deploy Key 所属仓库、SSH Agent 和已校验的主机公钥。已部署的源码不会被直接覆盖。
 - **端口或服务冲突**：先确认资源归属。面板端口 7001 或同名 Compose、卷、网桥属于其他项目时会停止。节点仅接管可验证归属的标准路径。
 - **面板启动后无法登录**：使用域名和有效 HTTPS。检查实际转发来源是否在精确的网桥信任列表内，Nginx 是否覆盖而非附加外部转发头。
 - **订阅暂无可用节点**：检查签名回执、租约、账号和设备状态、核心类型、授权节点与 HTTPS。systemd 已启动只表示本机进程状态。

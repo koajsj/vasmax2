@@ -9,6 +9,7 @@ use App\Services\Plugin\HookManager;
 use App\Services\SubscriptionCatalog;
 use App\Services\UserService;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 
 class ClientController extends Controller
 {
@@ -76,6 +77,9 @@ class ClientController extends Controller
                 $matchesClient ? $client['version'] : null
             );
             $instance->restrictExportableServers($matches);
+            if ($device !== null && $instance->getExportableServers() === []) {
+                return $this->emptyDeviceFeed();
+            }
             if (in_array($format, ['surge', 'surfboard'], true)) {
                 $url = $deviceUrl ?? $catalog->baseUrl($user);
                 abort_if($url === null, 503, 'Subscription URL is not configured safely');
@@ -119,8 +123,18 @@ class ClientController extends Controller
 
         // Apply the same exportability rules as explicitly selected formats.
         $protocolInstance->restrictExportableServers(static fn (array $server): bool => true);
+        if ($request->attributes->has('subscription.device') && $protocolInstance->getExportableServers() === []) {
+            return $this->emptyDeviceFeed();
+        }
 
         return $protocolInstance->handle();
+    }
+
+    private function emptyDeviceFeed(): Response
+    {
+        return response('当前客户端或筛选条件没有可用的设备节点，请从订阅中心选择兼容格式。', 503, [
+            'Content-Type' => 'text/plain; charset=UTF-8',
+        ]);
     }
 
     /**

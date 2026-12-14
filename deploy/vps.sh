@@ -15,7 +15,6 @@ pending="$deploy_state/transaction"
 github_https=https://github.com/koajsj/vasmax2.git
 github_token="$deploy_config/github-read-token"
 remote=git@github.com:koajsj/vasmax2.git
-remote_explicit=0
 operation="${1:-help}"
 wizard=0
 if (($# == 0)) && [[ -t 0 && -t 1 ]]; then
@@ -39,7 +38,7 @@ has_node=0 has_panel=0
 
 usage() {
     cat <<'HELP'
-install.sh vps  # 首次交互式安装向导
+install.sh vps  # 首次交互式安装，默认通过 HTTPS 获取已检出的版本
 install.sh vps preflight --mode {node|panel|all}
 install.sh vps {install|update} [--mode {node|panel|all}]
     [--tag vX.Y.Z | --commit SHA | --main] [--github-https] [--install-deps] [--install-docker]
@@ -174,7 +173,7 @@ parse_options() {
                 ref=main
                 shift
                 ;;
-            --github-https) remote="$github_https"; remote_explicit=1; shift ;;
+            --github-https) remote="$github_https"; shift ;;
             --confirm-asset-prune)
                 [[ "$operation" == assets-prune ]] || die '只能确认当前静态资源清理。'
                 confirm_asset_prune=1; shift ;;
@@ -348,6 +347,9 @@ repo_git() {
             VASMAX_GITHUB_HELPER="$script_root/deploy/github-credential.sh" \
             git -c http.sslVerify=true -c http.followRedirects=false -c credential.useHttpPath=true \
                 -c credential.helper= -c 'credential.helper=!bash "$VASMAX_GITHUB_HELPER"' "$@"
+    elif ((wizard)) && [[ "$remote" == "$github_https" ]]; then
+        GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=0 GIT_ASKPASS= \
+            git -c http.sslVerify=true -c http.followRedirects=false -c credential.helper= "$@"
     else
         git -c http.followRedirects=false "$@"
     fi
@@ -386,20 +388,23 @@ sanitize_git() {
 
 select_remote() {
     local wanted="$ref" remote_ref advertised fetched
-    if [[ "$wanted" == stable ]]; then
+    if ((wizard)); then
+        local checkout
+        checkout="$(git -c safe.directory="$script_root" -C "$script_root" rev-parse --show-toplevel 2>/dev/null)" || checkout=
+        if [[ "$checkout" == "$script_root" ]]; then
+            wanted="$(git -c safe.directory="$script_root" -C "$script_root" rev-parse --verify 'HEAD^{commit}')" || return 1
+        else
+            printf '请输入下载源码时所选提交的完整 40 位 SHA：' >&2
+            IFS= read -r wanted || return 1
+        fi
+        [[ "$wanted" =~ ^[0-9a-f]{40}$ ]] || die '需要完整的小写 commit SHA。'
+        message "本次从 GitHub 安装固定提交 $wanted。"
+    elif [[ "$wanted" == stable ]]; then
         wanted="$(repo_git -C "$stage" ls-remote --tags --refs "$remote" 2>"$stage/git.log" |
             awk '{sub(/^refs\/tags\//,"",$2); if ($2 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) print $2}' |
             sort -V | tail -n 1)" || die '读取稳定标签失败，请检查只读 Deploy Key、SSH Agent 或 HTTPS 凭据助手。'
         if [[ -z "$wanted" ]]; then
-            if ((!wizard)); then
-                die '没有稳定标签，请用 --commit 指定已审阅的提交或显式选择 --main。'
-                return 1
-            fi
-            wanted="$(git -C "$script_root" rev-parse --verify 'HEAD^{commit}' 2>/dev/null)" ||
-                { die '没有稳定标签，也无法读取当前检出的提交。请指定 --commit。'; return 1; }
-            local answer
-            printf '没有稳定标签。使用当前检出的已审阅提交 %s？[y/N]：' "$wanted" >&2
-            IFS= read -r answer && [[ "$answer" == [yY] ]] || return 1
+            die '没有稳定标签，请用 --commit 指定已审阅的提交或显式选择 --main。'
         fi
     fi
     case "$wanted" in
@@ -419,7 +424,7 @@ select_remote() {
     git init -q "$stage/git"
     repo_git -C "$stage/git" -c fetch.fsckObjects=true \
         fetch --no-tags --depth=1 "$remote" "$remote_ref" 2>"$stage/git.log" ||
-        die 'Git 拉取失败，请检查只读仓库凭证和目标版本。'
+        die 'Git 拉取失败，请检查 GitHub 连通性、目标版本和仓库访问权限。'
     fetched="$(git -C "$stage/git" rev-parse FETCH_HEAD)"
     [[ "$advertised" == "$fetched" ]] || die '远端引用在准备期间变更，请重新审阅后再执行。'
     revision="$(git -C "$stage/git" rev-parse 'FETCH_HEAD^{commit}')"
@@ -443,14 +448,8 @@ prepare_source() {
     if [[ -e "$github_token" || -L "$github_token" ]]; then
         secret_file "$github_token" || die 'GitHub 凭据文件权限不安全。'
         remote="$github_https"
-    elif ((wizard && !remote_explicit)); then
-        local choice
-        printf '为此服务器保存 GitHub 只读凭据？已有 SSH 访问请直接回车 [y/N]：' >&2
-        IFS= read -r choice || return 1
-        if [[ "$choice" == [yY] ]]; then
-            github_auth || return 1
-            remote="$github_https"
-        fi
+    elif ((wizard)); then
+        remote="$github_https"
     fi
     sanitize_git
     [[ "$(repo_git -C "$stage" ls-remote --get-url "$remote")" == "$remote" ]] ||
@@ -1318,7 +1317,8 @@ main_vps() {
             return ;;
         recover|restore) ;;
         *)
-            [[ ! -e "$pending" ]] || die '上一次更新未完成。先执行 recover 处理事务记录。'
+            [[ ! -e "$pending" && ! -L "$pending" ]] ||
+                die '有未完成的部署事务。请保留原安装目录，按运维文档用 vps recover 处理首次安装或升级中断。'
             read_current
             ;;
     esac
@@ -1352,6 +1352,10 @@ main_vps() {
             panel_asset_retention "$confirm_asset_prune"
             ;;
         install|update|rollback)
+            if ((wizard)) && [[ -n "$previous" ]]; then
+                message '已有部署，配置继续保留。请使用 vps status 查看状态；升级请使用 vps update。'
+                return
+            fi
             if [[ "$operation" == update && -z "$previous" && -z "$mode" ]]; then
                 die '首次接管已有节点请显式指定 --mode node。已有独立面板继续使用原环境与升级入口。'
             fi
@@ -1394,6 +1398,7 @@ main_vps() {
             if [[ -n "$resource_profile" && -n "$previous" ]]; then
                 die '资源档位参数只用于首次配置。'
             fi
+            if ((wizard && has_panel)); then install_docker=1; fi
             if ((install_docker)) && { ((!has_panel)) || [[ -n "$previous" ]]; }; then
                 die '自动安装 Docker 仅用于首次面板或同机安装。'
             fi
@@ -1544,9 +1549,7 @@ main_vps() {
                 secret_file "$deploy_state/panel/.owner" || die '找不到托管面板配置。'
                 panel_check_admin_input
                 if ((has_node)); then
-                    node_preflight
-                    node_check_lease_target "$candidate"
-                    node_artifacts_verify "$candidate/node-artifacts"
+                    node_prepare_initial_resume
                 fi
                 # A failed resume must stop writers using the same checkpoints as
                 # an interrupted first install.
