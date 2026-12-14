@@ -21,13 +21,21 @@ sudo bash ./install.sh vps preflight --mode all
 
 第一次安装可按 [README 的一键安装命令](../README.md#一键安装)拉取公开仓库源码并启动向导。从已检出的目录运行 `sudo bash ./install.sh vps` 时，向导使用当前完整提交号。从源码压缩包启动时，按提示输入对应的提交号。已有部署通过 `update` 显式选择目标并保留配置。
 
+可在首次配置前，从仓库目录运行交互命令 `sudo bash ./install.sh vps prepare`。选择部署模式后，安装器准备对应的程序或镜像，按提交保存在本机，并保留原有依赖安装确认。该阶段不创建数据库或管理员，也不启动面板、节点和网站。保留同一源码目录和提交，随后运行 `sudo bash ./install.sh vps` 并选择相同模式，从已准备的版本继续；面板模式会询问网站与管理员设置。中断时可重跑准备命令。进入激活阶段后如果出现未完成事务，按本页续装流程处理。
+
+首次面板向导可选择在网站设置正式密码。终端仅向交互会话显示随机临时密码，数据库存储其哈希。用临时凭据走 HTTPS 用户中心的既有改密流程，完成后才能使用后台权限。续装时输入已创建管理员的当前凭据，原安装没有创建管理员时可走终端创建流程。
+
 ```sh
+# 固定为当前已审阅的源码提交，在仓库目录内执行。
+SOURCE_COMMIT="$(git rev-parse --verify 'HEAD^{commit}')"
+
 # 单独安装节点。管理节点用 root 私有的现有配置文件。
-sudo bash ./install.sh vps install --github-https --mode node --node-config /root/vasmax-node.yaml
+sudo bash ./install.sh vps install --github-https --commit "${SOURCE_COMMIT:?请先核对源码提交}" \
+  --mode node --node-config /root/vasmax-node.yaml
 
 # 面板与节点同机。首次输入管理员用户名和高强度密码。
-sudo bash ./install.sh vps install --github-https --mode all --panel-domain panel.example.com \
-  --allow-panel-migrations
+sudo bash ./install.sh vps install --github-https --commit "${SOURCE_COMMIT:?请先核对源码提交}" \
+  --mode all --panel-domain panel.example.com --allow-panel-migrations
 
 # 面板单独部署时使用 --mode panel。
 # 无终端安装时追加 --admin-account 与 --admin-password-file。
@@ -174,6 +182,7 @@ sudo bash "$VPS_INSTALLER" vps recover
 
 ## 常见失败
 
+- **下载节点或 `.sha256` 返回 404**：旧版 `install.sh install` 或安装菜单依赖 GitHub Release。完整源码目录使用 `sudo bash ./install.sh vps`，向导从当前提交准备工件。显式 `vps install` 可按上文传入 `--commit`，以免依赖稳定标签。仍要用旧入口时，请选择确实发布了当前架构的二进制和摘要的 Release，或提供本地已核验工件。
 - **GitHub 拉取失败**：检查 VPS 到 GitHub 的 HTTPS 连通性和目标提交。仍使用 SSH 时，检查 Deploy Key 所属仓库、SSH Agent 和已校验的主机公钥。已部署的源码不会被直接覆盖。
 - **端口或服务冲突**：先确认资源归属。面板端口 7001 或同名 Compose、卷、网桥属于其他项目时会停止。节点仅接管可验证归属的标准路径。
 - **面板启动后无法登录**：使用域名和有效 HTTPS。检查实际转发来源是否在精确的网桥信任列表内，Nginx 是否覆盖而非附加外部转发头。

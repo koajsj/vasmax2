@@ -10,6 +10,7 @@ script_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 deploy_state=/var/lib/vasmax2
 deploy_config=/etc/vasmax2
 releases="$deploy_state/releases"
+prepared="$deploy_state/prepared"
 backup_root="$deploy_state/backups"
 pending="$deploy_state/transaction"
 github_https=https://github.com/koajsj/vasmax2.git
@@ -21,6 +22,8 @@ if (($# == 0)) && [[ -t 0 && -t 1 ]]; then
     operation=install
     wizard=1
     set -- install
+elif [[ "$operation" == prepare && $# == 1 && -t 0 && -t 1 ]]; then
+    wizard=1
 fi
 mode= ref=stable ref_explicit=0 selected_tag= candidate= revision= stage= previous= old_revision=
 node_bootstrap_protocol= node_bootstrap_port= node_bootstrap_name= skip_node_bootstrap=0
@@ -39,6 +42,7 @@ has_node=0 has_panel=0
 usage() {
     cat <<'HELP'
 install.sh vps  # 首次交互式安装，默认通过 HTTPS 获取已检出的版本
+install.sh vps prepare  # 先准备首装工件。稍后用 install.sh vps 配置并启用。
 install.sh vps preflight --mode {node|panel|all}
 install.sh vps {install|update} [--mode {node|panel|all}]
     [--tag vX.Y.Z | --commit SHA | --main] [--github-https] [--install-deps] [--install-docker]
@@ -478,6 +482,11 @@ prepare_source() {
         candidate="$releases/$revision"
         verify_release "$candidate" "$revision"
         [[ "$(cat "$candidate/deploy-mode")" == "$mode" ]] || die '本机已有该提交的其他部署模式。'
+    elif [[ -e "$prepared/$revision" || -L "$prepared/$revision" ]]; then
+        private_directory "$prepared" || die '准备目录权限不安全。'
+        candidate="$prepared/$revision"
+        verify_release "$candidate" "$revision"
+        [[ "$(<"$candidate/deploy-mode")" == "$mode" ]] || die '请使用该提交准备时选择的部署模式。'
     fi
 }
 
@@ -503,11 +512,12 @@ release_has_bound_lease() {
 }
 
 publish_candidate() {
+    local destination="${1:-$releases}" source_parent="${candidate%/*}"
     verify_release "$candidate" "$revision"
-    if [[ "$candidate" != "$releases/$revision" ]]; then
-        mv -T -- "$candidate" "$releases/$revision"
-        candidate="$releases/$revision"
-        sync "$releases"
+    if [[ "$candidate" != "$destination/$revision" ]]; then
+        mv -T -- "$candidate" "$destination/$revision"
+        candidate="$destination/$revision"
+        sync "$destination" "$source_parent"
     fi
 }
 
@@ -1280,6 +1290,9 @@ umask 077
 
 main_vps() {
     shift
+    if [[ "$operation" == prepare ]] && ((!wizard)); then
+        die '请在 VPS 终端运行 sudo bash ./install.sh vps prepare，无需额外参数。'
+    fi
     parse_options "$@"
     [[ "$EUID" == 0 ]] || die 'VPS 运维命令需要 root。'
     [[ "$(uname -s)" == Linux && -d /run/systemd/system ]] || die '需要带 systemd 的 Linux。'
@@ -1370,7 +1383,10 @@ main_vps() {
             fi
             panel_asset_retention "$confirm_asset_prune"
             ;;
-        install|update|rollback)
+        install|update|rollback|prepare)
+            if [[ "$operation" == prepare && -n "$previous" ]]; then
+                die '本机已有部署。请用 vps update 管理升级。'
+            fi
             if ((wizard)) && [[ -n "$previous" ]]; then
                 message '已有部署，配置继续保留。请使用 vps status 查看状态；升级请使用 vps update。'
                 return
@@ -1421,6 +1437,24 @@ main_vps() {
             if ((install_docker)) && { ((!has_panel)) || [[ -n "$previous" ]]; }; then
                 die '自动安装 Docker 仅用于首次面板或同机安装。'
             fi
+            if [[ "$operation" == prepare ]]; then
+                set_step staging '准备程序和镜像。域名、管理员与网站稍后配置。'
+                if ((has_panel)); then
+                    panel_install_docker_if_requested
+                    panel_check_build_environment
+                    panel_check_owned
+                fi
+                if ((has_node)); then node_prepare; fi
+                if ((has_panel)); then panel_prepare; fi
+                if [[ "$candidate" != "$releases/$revision" ]]; then
+                    private_directory "$prepared"
+                    publish_candidate "$prepared"
+                fi
+                message "已为 $mode 模式准备提交 $revision。请保留当前源码目录和提交。"
+                if ((has_panel)); then message '准备配置时，先把域名解析指向这台 VPS。'; fi
+                message '在同一源码目录运行 sudo bash ./install.sh vps，选择同一部署模式并完成设置。'
+                return
+            fi
             if ((has_panel)); then
                 panel_install_docker_if_requested
                 [[ -n "$previous" ]] || init_panel=1
@@ -1468,6 +1502,7 @@ main_vps() {
             if ((has_panel)); then
                 panel_switched=1
                 save_transaction
+                if ((wizard && init_panel)); then message '初始化面板并设置首个管理员。'; fi
                 panel_activate
             fi
             if ((has_panel && init_panel)); then

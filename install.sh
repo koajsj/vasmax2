@@ -71,6 +71,24 @@ install_deps() {
 }
 
 # --- 下载并校验，服务继续使用原有版本 ---
+download_node_release_file() {
+    local url="$1" destination="$2" timeout="$3" limit="$4" status
+    if status="$(curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 \
+        --max-time "$timeout" --max-filesize "$limit" -o "$destination" -w '%{http_code}' "$url")"; then
+        return 0
+    fi
+    if [[ "$status" == 404 ]]; then
+        red "GitHub Release 中找不到 ${url##*/}（HTTP 404）。" >&2
+        if [[ "$GITHUB_REPO" == koajsj/vasmax2 ]]; then
+            yellow '从 GitHub 拉取 VasmaX2 完整仓库后，在源码目录运行 sudo bash ./install.sh vps。仅节点请选择 node。' >&2
+        fi
+        yellow '如需继续使用 Release 安装，请选择包含同架构程序和 .sha256 文件的版本。' >&2
+    else
+        red "下载 ${url##*/} 失败（HTTP ${status:-未知}）。请核对网络和 Release 访问权限。" >&2
+    fi
+    return 1
+}
+
 stage_binary() {
     local version="${VASMAX_NODE_RELEASE_TAG:-latest}"
     local pinned_hash="${VASMAX_NODE_SHA256:-}"
@@ -94,7 +112,6 @@ stage_binary() {
         sha256_url="${download_url}.sha256"
     fi
 
-    echo "下载 ${BINARY_NAME}..."
     local checksum_file expected_hash actual_hash
     staged_binary="$(mktemp "$(dirname "${INSTALL_PATH}")/.vasmax-install.XXXXXXXX")" || return 1
     if ! checksum_file="$(mktemp)"; then
@@ -102,6 +119,7 @@ stage_binary() {
         return 1
     fi
     if [[ -n "${artifact_dir}" ]]; then
+        echo "读取本地节点工件 ${asset}..."
         if ! [[ -f "${artifact_dir}/${asset}" && -f "${artifact_dir}/${asset}.sha256" ]] ||
             ! cp -- "${artifact_dir}/${asset}" "${staged_binary}" ||
             ! head -c 8192 -- "${artifact_dir}/${asset}.sha256" > "${checksum_file}"; then
@@ -109,13 +127,13 @@ stage_binary() {
             red "本地节点工件及摘要不可读"
             return 1
         fi
-    elif ! curl -fsSL --proto "=https" --proto-redir "=https" --connect-timeout 10 --max-time 180 --max-filesize 268435456 \
-        -o "${staged_binary}" "${download_url}" ||
-        ! curl -fsSL --proto "=https" --proto-redir "=https" --connect-timeout 10 --max-time 30 --max-filesize 8192 \
-            -o "${checksum_file}" "${sha256_url}"; then
-        rm -f "${staged_binary}" "${checksum_file}"
-        red "节点工件或 SHA256 校验文件不可用，取消安装"
-        return 1
+    else
+        echo "从 GitHub Release 获取 ${asset} 和 SHA256..."
+        if ! download_node_release_file "$sha256_url" "$checksum_file" 30 8192 ||
+            ! download_node_release_file "$download_url" "$staged_binary" 180 268435456; then
+            rm -f -- "$staged_binary" "$checksum_file"
+            return 1
+        fi
     fi
     echo "校验 SHA256..."
     expected_hash="$(awk 'NR == 1 {print tolower($1)}' "${checksum_file}")"

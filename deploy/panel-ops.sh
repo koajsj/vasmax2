@@ -58,7 +58,7 @@ panel_check_owned() {
     fi
 }
 
-panel_preflight() {
+panel_check_build_environment() {
     local utility
     for utility in docker curl tar sha256sum awk; do
         command -v "$utility" >/dev/null 2>&1 || { panel_fail "缺少所需程序：$utility"; return 1; }
@@ -72,6 +72,10 @@ panel_preflight() {
     docker_root="$(panel_docker info --format '{{.DockerRootDir}}')" && [[ "$docker_root" == /* ]] ||
         { panel_fail '无法读取本机 Docker 数据目录。'; return 1; }
     check_free_space "$docker_root" 6291456 || return 1
+}
+
+panel_preflight() {
+    panel_check_build_environment || return 1
     [ -f "$candidate/panel/Dockerfile" ] && [ -f "$candidate/deploy/panel.compose.yaml" ] || { panel_fail '候选源码缺少面板文件。'; return 1; }
     [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { panel_fail '候选版本必须是完整提交哈希。'; return 1; }
     panel_check_owned || return 1
@@ -92,7 +96,8 @@ panel_preflight() {
         done
         command -v openssl >/dev/null 2>&1 || { panel_fail '需要 OpenSSL 生成随机凭证。'; return 1; }
         if [[ -z "$panel_domain" && -t 0 ]]; then
-            printf '面板主域名：' >&2; IFS= read -r panel_domain || return 1
+            printf '面板主域名（例如 vpn.example.com，只填域名）：' >&2
+            IFS= read -r panel_domain || return 1
         fi
         panel_web_mode="${panel_web_mode:-nginx}"
         panel_port="${panel_port:-7001}"
@@ -721,12 +726,24 @@ panel_backup() (
 )
 
 panel_install_admin() {
-    local login admin_password confirm_password result=0
+    local login admin_password confirm_password browser_setup=0 result=0 choice
     local LC_ALL=C
     login="$admin_account"
+    if ((wizard && !resume_initialization)) && [[ -t 1 ]]; then
+        printf '在网站里设置正式管理员密码？临时登录凭据只显示在此终端。[y/N]：' >&2
+        IFS= read -r choice || return 1
+        if [[ "$choice" == [yY] ]]; then browser_setup=1; fi
+    fi
     if [[ -n "$admin_password_file" ]]; then
         admin_password="$(cat -- "$admin_password_file")" || return 1
         confirm_password="$admin_password"
+    elif ((browser_setup)); then
+        login=setup-admin
+        admin_password="$(openssl rand -hex 24)" || return 1
+        admin_password="Aa1!$admin_password"
+        confirm_password="$admin_password"
+        printf '请私下保存首装登录凭据。若安装中断，续装需要这组凭据。\n用户名：%s\n临时密码：%s\n网站启用后，打开 https://%s/account 登录并设置正式密码，再访问管理后台。\n' \
+            "$login" "$admin_password" "${panel_user_domain:-$panel_domain}" > /dev/tty || return 1
     else
         printf '管理员用户名或邮箱：' >&2; IFS= read -r login || return 1
         printf '设置管理员密码：' >&2; IFS= read -rs admin_password || return 1; printf '\n' >&2
@@ -740,7 +757,8 @@ panel_install_admin() {
     fi
     unset confirm_password
     printf '%s' "$admin_password" | panel_compose run --rm -T --no-deps -e "ADMIN_ACCOUNT=$login" \
-        -e "RESUME_INITIALIZATION=$resume_initialization" --entrypoint php panel -d zend.exception_ignore_args=On -r '
+        -e "RESUME_INITIALIZATION=$resume_initialization" -e "ADMIN_BROWSER_SETUP=$browser_setup" \
+        --entrypoint php panel -d zend.exception_ignore_args=On -r '
         require "/www/vendor/autoload.php";
         $app = require "/www/bootstrap/app.php";
         $kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
@@ -756,7 +774,17 @@ panel_install_admin() {
                 || !App\Services\Auth\WebCredentials::verifies($password, $existing)) {
                 fwrite(STDERR, "已存在管理员，停止初始化。\n"); exit(1);
             }
-        } elseif (!App\Console\Commands\XboardInstall::registerAdmin($email, $password, $email === null ? $account : null)) { exit(1); }
+        } elseif (!Illuminate\Support\Facades\DB::transaction(static function () use ($email, $password, $account): bool {
+            if (!App\Console\Commands\XboardInstall::registerAdmin($email, $password, $email === null ? $account : null)) {
+                return false;
+            }
+            if (getenv("ADMIN_BROWSER_SETUP") === "1") {
+                $admin = App\Models\User::where("is_admin", 1)->where("username", $account)->firstOrFail();
+                $admin->must_change_password = true;
+                $admin->saveOrFail();
+            }
+            return true;
+        })) { exit(1); }
         unset($password);
         $command = Illuminate\Support\Facades\Artisan::all()["xboard:install"];
         App\Console\Commands\XboardInstall::restoreProtectedPlugins($command);
