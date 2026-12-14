@@ -110,7 +110,7 @@ IPv6 验证仅在发布 AAAA 后执行。托管安装会先经本机 HTTPS 检�
 2. 以同一模板为基础，在维护窗口更新 `server_name`、严格 Host 校验表达式和证书路径。IPv6 与回环端口应跟实际值一致。继续使用托管站点时，保留站点文件首行的管理标记及 root 所有权，禁止其他账号写入。托管备份要求站点中只声明一组与面板设置一致的证书和私钥路径。若使用 include、多组证书或外部代理，将 `VASMAX_WEB_MODE` 设为 `external`，并单独备份代理配置和全部证书依赖。如果改用自备证书，同步设置 `VASMAX_WEB_CERT_FILE` 和 `VASMAX_WEB_KEY_FILE`。新续期流程确认正常后，再停用旧站点的续期任务。 [Nginx 模板](../deploy/nginx/panel.conf.example)
 3. 同步修改 `APP_URL`、`APP_DOMAIN` 及使用的 `APP_ADMIN_DOMAIN`、`APP_USER_DOMAIN`、`VASMAX_WEB_IPV4`、`VASMAX_WEB_IPV6`。把 `APP_URL` 写成 `https://新主域名`，`APP_DOMAIN` 只填新主域名。设备订阅使用该 HTTPS 站点根地址，末尾的一个斜杠可省略。保留应用密钥、数据库和设备凭证。检查并重载 Nginx，再用下方命令仅重建面板容器，使 Laravel 读取更新后的环境文件。
 4. 在节点的 `/etc/vasmax/config.yaml` 中修改 `api_host`，保持节点身份、签名密钥和 WAL 配对。若同时更换 VPN 域名，还需同步节点公布的主机名、TLS SNI 和证书。使用固定新版运维入口执行 `vps restart`，使节点按启动时读取新配置，再核对签名回执。同步调整后台显式设置的账号订阅域名及邮件或 Telegram 回调。 [固定运维入口](../deploy/VPS.md#更新及日常操作)
-5. 用 `vps verify-https` 核对主域名配置、证书与两个页面。使用者在新域名登录，从设备订阅页重新复制与客户端匹配的格式链接，替换客户端原订阅并连接一次。若切换失败，恢复旧环境、站点、节点配置、证书引用和续期设置，检查并重载 Nginx，用下方 Compose 命令载入旧设置，并重启节点服务。按旧 DNS 缓存时间保留回退窗口。
+5. 用 `vps verify-https` 核对主域名配置、证书与两个页面。使用者在新域名登录，从设备订阅页复制与客户端匹配的链接。在客户端编辑原订阅的 URL，再刷新并连接一次。客户端无法编辑 URL 时，先导入新链接并确认可连接，再删除旧订阅。若切换失败，恢复旧环境、站点、节点配置、证书引用和续期设置，检查并重载 Nginx，用下方 Compose 命令载入旧设置，并重启节点服务。按旧 DNS 缓存时间保留回退窗口。
 
 使用托管 Compose 的部署，在目标 VPS 上只刷新 Web、队列和调度所在的面板容器。
 

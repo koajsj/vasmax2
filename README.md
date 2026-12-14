@@ -37,7 +37,7 @@ sudo bash /var/lib/vasmax2/current/install.sh vps setup-code
 
 - **修改安装后的设置。** 在后台的 **用户管理** 调整用户配额和设备上限，在 **节点管理** 编辑节点并核对同步状态。用户可在 **账户安全** 改密码，在 **设备管理** 停用丢失的设备。网站域名、证书和 VPS 资源档位按运维文档调整，升级会沿用现有配置。 [更换域名与证书](docs/WEB_ACCESS_SETUP.md#7-域名更换与代理回滚) · [调整资源档位](docs/LOW_RESOURCE_VPS.md)
 - 更新或回滚前先备份，按运维手册使用固定的新版安装器。异地恢复需要独立保存的清单摘要。 [更新、备份与恢复](deploy/VPS.md#更新及日常操作)
-- 首次安装中断时按终端提示处理。提示可续装时，回到原安装目录运行 `sudo bash ./install.sh vps recover --resume-initialization`，先前已创建管理员时使用同一个账号和密码。面板配置尚未发布时，先用原入口执行 `vps recover`，再按原参数安装。 [续装与回滚](deploy/VPS.md#恢复暂存与版本回滚) · [常见故障](deploy/VPS.md#常见失败)
+- 首次安装中断时按终端提示处理。提示可续装时，回到原安装目录运行 `sudo bash ./install.sh vps recover --resume-initialization`。已创建管理员时使用同一个账号和密码。切换尚未开始或面板配置尚未发布时，先执行 `vps recover`，再按原参数安装。 [续装与回滚](deploy/VPS.md#恢复暂存与版本回滚) · [常见故障](deploy/VPS.md#常见失败)
 - 仅节点、仅面板、低配 VPS 和自定义反代见进阶文档。 [部署目录](deploy/README.md) · [资源档位](docs/LOW_RESOURCE_VPS.md) · [网站配置](docs/WEB_ACCESS_SETUP.md)
 
 ## 项目结构

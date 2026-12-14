@@ -991,7 +991,12 @@ verify_backup_contents() (
                     panel_web_verify_archive "$root/panel-web.tar.gz" "${meta[panel_custom_certificate]}" || return 1
                 if [[ "${meta[panel_custom_certificate]}" == present ]]; then
                     panel_web_verify_archive "$root/panel-web-certificate.tar.gz" certificate || return 1
-                fi ;;
+                fi
+                case "${meta[panel_web_config_paired]-legacy}" in
+                    1) panel_web_verify_backup_site "$root" "${meta[panel_custom_certificate]}" || return 1 ;;
+                    legacy) message '历史备份未记录站点和面板环境的配对校验。暂存后须离线核对证书路径。' >&2 ;;
+                    *) return 1 ;;
+                esac ;;
             external_or_legacy)
                 check_optional absent panel-web.tar.gz && check_optional absent panel-web-certificate.tar.gz || return 1 ;;
             *) return 1 ;;
@@ -1233,7 +1238,9 @@ finish() {
             if recover_transaction; then
                 message '已恢复切换前的运行状态。数据库与流量 WAL 未从备份覆盖。'
             else
-                if [[ -z "$previous" && "$panel_switched" == 1 && -f "$deploy_config/panel/panel.env" ]]; then
+                if [[ -z "$previous" ]] &&
+                    { ((panel_switched)) && [[ -f "$deploy_config/panel/panel.env" ]] ||
+                      ((!has_panel && node_switched)); }; then
                     message '已保留首次安装的配置和备份。排除故障后，用原安装器执行 vps recover --resume-initialization。'
                 else
                     message '已保留事务记录和备份。按 VPS 运维文档核对当前状态，再用固定版本安装器执行 vps recover。'
@@ -1526,9 +1533,11 @@ main_vps() {
             fi
             detect_os
             if ((resume_initialization)); then
-                [[ -z "$previous" && "$panel_switched" == 1 ]] || die '仅可继续首次面板初始化。'
-                init_panel=1
-                if [[ ! -e "$deploy_config/panel/panel.env" && ! -L "$deploy_config/panel/panel.env" &&
+                [[ -z "$previous" ]] && ((panel_switched || (!has_panel && node_switched))) ||
+                    die '仅可继续已进入切换阶段的首次安装。切换前中断请先用普通 vps recover，再按原参数安装。'
+                init_panel="$has_panel"
+                if ((has_panel)) &&
+                    [[ ! -e "$deploy_config/panel/panel.env" && ! -L "$deploy_config/panel/panel.env" &&
                       ! -e "$deploy_state/panel/.owner" && ! -L "$deploy_state/panel/.owner" &&
                       ! -e "$pending/panel-schema-touched" && ! -e "$pending/node-may-have-written-wal" &&
                       "$node_switched" == 0 ]]; then
@@ -1539,15 +1548,17 @@ main_vps() {
                 if [[ "$node_config_intent" == bootstrap ]]; then
                     secret_file "$pending/node-bootstrap" || die '事务缺少本机节点登记材料。'
                 fi
-                panel_check_owned
-                if [[ ! -e "$deploy_state/panel/.owner" && -f "$deploy_config/panel/panel.env" ]]; then
-                    private_directory "$deploy_config/panel" && private_directory "$deploy_state/panel" &&
-                        owned_file "$deploy_config/panel/panel.env" && secret_file "$deploy_config/panel/mysql-root.env" &&
-                        owned_file "$deploy_config/panel/redis.conf" || die '首次初始化配置不完整，请保留待恢复目录。'
-                    panel_write_owner
+                if ((has_panel)); then
+                    panel_check_owned
+                    if [[ ! -e "$deploy_state/panel/.owner" && -f "$deploy_config/panel/panel.env" ]]; then
+                        private_directory "$deploy_config/panel" && private_directory "$deploy_state/panel" &&
+                            owned_file "$deploy_config/panel/panel.env" && secret_file "$deploy_config/panel/mysql-root.env" &&
+                            owned_file "$deploy_config/panel/redis.conf" || die '首次初始化配置不完整，请保留待恢复目录。'
+                        panel_write_owner
+                    fi
+                    secret_file "$deploy_state/panel/.owner" || die '找不到托管面板配置。'
+                    panel_check_admin_input
                 fi
-                secret_file "$deploy_state/panel/.owner" || die '找不到托管面板配置。'
-                panel_check_admin_input
                 if ((has_node)); then
                     node_prepare_initial_resume
                 fi
@@ -1558,11 +1569,13 @@ main_vps() {
                     node_stop
                     node_check_recovery_wals "$candidate" "$candidate"
                 fi
-                panel_service stop-writers
-                panel_activate
-                vpn_ufw_apply
-                panel_web_activate
-                node_provision_local
+                if ((has_panel)); then
+                    panel_service stop-writers
+                    panel_activate
+                    vpn_ufw_apply
+                    panel_web_activate
+                    node_provision_local
+                fi
                 if ((has_node)); then
                     node_switched=1
                     save_transaction
@@ -1573,8 +1586,10 @@ main_vps() {
                 if [[ -e "$pending/node-bootstrap" ]]; then show_setup=1; fi
                 stop_transaction
                 transaction=0
-                panel_ops_report || message '面板运维摘要暂未写入。'
-                panel_show_first_steps "$show_setup"
+                if ((has_panel)); then
+                    panel_ops_report || message '面板运维摘要暂未写入。'
+                    panel_show_first_steps "$show_setup"
+                fi
             else
                 recover_transaction || die '恢复有未完成步骤，保留事务记录。'
             fi

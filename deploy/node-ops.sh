@@ -150,7 +150,8 @@ node_verify_config_intent() {
                 { die '原有节点配置缺失或不应在恢复时重新指定。'; return 1; }
             ;;
         bootstrap)
-            [[ -z "$node_config" ]] || { die '不能替换事务中的本机节点登记意图。'; return 1; }
+            ((has_panel && init_panel)) && [[ -z "$node_config" ]] ||
+                { die '本机节点登记只适用于首次面板安装，且不能替换事务中的登记意图。'; return 1; }
             ;;
         *)
             die '事务缺少可信节点配置意图，请保留待恢复记录并人工核对。'

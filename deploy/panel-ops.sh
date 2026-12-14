@@ -675,8 +675,13 @@ panel_backup_size_kib() {
 
 panel_backup() (
     local candidate="$previous" db_container redis_container nontransactional temp watermarks
+    local env_file="$deploy_config/panel/panel.env"
     panel_check_backup_scope || return 1
+    owned_file "$env_file" && cp -pP -- "$env_file" "$backup_dir/panel.env" &&
+        owned_file "$backup_dir/panel.env" || return 1
     panel_web_backup || return 1
+    cmp -s -- "$env_file" "$backup_dir/panel.env" ||
+        { panel_fail '网站备份期间面板环境文件发生变化，请保留配置后重试。'; return 1; }
     panel_compose stop panel || { panel_fail '无法停止 Web、队列与调度写入。'; return 1; }
     panel_start_storage || return 1
     check_archive_mounts "$deploy_state/panel/storage" || return 1
@@ -684,7 +689,7 @@ panel_backup() (
     [[ "$db_container" =~ ^[0-9a-f]{12,64}$ && "$redis_container" =~ ^[0-9a-f]{12,64}$ ]] || return 1
     nontransactional="$(panel_mysql_read "$db_container" "SELECT COUNT(*) AS external_tables FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND engine <> 'InnoDB'" | sed -n '2p')" || return 1
     [[ "$nontransactional" == 0 ]] || { panel_fail '存在非 InnoDB 数据表，需在独立停写窗口备份。'; return 1; }
-    cp -p -- "$deploy_config/panel/"{panel.env,redis.conf,mysql-root.env} "$backup_dir/" || return 1
+    cp -p -- "$deploy_config/panel/"{redis.conf,mysql-root.env} "$backup_dir/" || return 1
     watermarks="$(mktemp -d "$backup_dir/.mysql-watermarks.XXXXXXXX")" || return 1
     trap 'rm -rf -- "$watermarks"' EXIT
     mkdir -- "$watermarks/before" "$watermarks/after" || return 1
@@ -707,6 +712,8 @@ panel_backup() (
     panel_docker cp "$redis_container:/data/dump.rdb" "$backup_dir/panel-redis.rdb" || return 1
     [[ -s "$backup_dir/panel-redis.rdb" ]] || return 1
     tar --one-file-system -C "$deploy_state/panel" -czf "$backup_dir/panel-storage.tar.gz" storage || return 1
+    cmp -s -- "$env_file" "$backup_dir/panel.env" ||
+        { panel_fail '备份期间面板环境文件发生变化，备份未封存。'; return 1; }
     temp="$backup_dir/panel-sha256.txt"
     (cd "$backup_dir" && sha256sum panel.env mysql-root.env redis.conf panel-mysql.sql panel-redis.rdb panel-storage.tar.gz > "$temp") || return 1
     chmod 0600 "$backup_dir"/panel* "$backup_dir/redis.conf" "$backup_dir/mysql-root.env" || return 1

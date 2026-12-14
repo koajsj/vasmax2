@@ -5,7 +5,7 @@ panel_web_site=/etc/nginx/conf.d/vasmax2-panel.conf
 panel_web_timer=vasmax2-panel-renew.timer
 
 panel_env() {
-    sed -n "s/^$1=//p" "$deploy_config/panel/panel.env"
+    sed -n "s/^$1=//p" "${2:-$deploy_config/panel/panel.env}"
 }
 
 panel_valid_domain() {
@@ -24,16 +24,17 @@ panel_web_primary_host() {
 }
 
 panel_web_load() {
-    panel_domain="$(panel_env APP_DOMAIN)" &&
-        panel_admin_domain="$(panel_env APP_ADMIN_DOMAIN)" &&
-        panel_user_domain="$(panel_env APP_USER_DOMAIN)" &&
-        panel_web_mode="$(panel_env VASMAX_WEB_MODE)" &&
-        panel_ipv4="$(panel_env VASMAX_WEB_IPV4)" &&
-        panel_ipv6="$(panel_env VASMAX_WEB_IPV6)" &&
-        panel_acme_email="$(panel_env VASMAX_WEB_ACME_EMAIL)" &&
-        panel_cert_file="$(panel_env VASMAX_WEB_CERT_FILE)" &&
-        panel_key_file="$(panel_env VASMAX_WEB_KEY_FILE)" &&
-        panel_port="$(panel_env PANEL_PORT)"
+    local settings="${1:-$deploy_config/panel/panel.env}"
+    panel_domain="$(panel_env APP_DOMAIN "$settings")" &&
+        panel_admin_domain="$(panel_env APP_ADMIN_DOMAIN "$settings")" &&
+        panel_user_domain="$(panel_env APP_USER_DOMAIN "$settings")" &&
+        panel_web_mode="$(panel_env VASMAX_WEB_MODE "$settings")" &&
+        panel_ipv4="$(panel_env VASMAX_WEB_IPV4 "$settings")" &&
+        panel_ipv6="$(panel_env VASMAX_WEB_IPV6 "$settings")" &&
+        panel_acme_email="$(panel_env VASMAX_WEB_ACME_EMAIL "$settings")" &&
+        panel_cert_file="$(panel_env VASMAX_WEB_CERT_FILE "$settings")" &&
+        panel_key_file="$(panel_env VASMAX_WEB_KEY_FILE "$settings")" &&
+        panel_port="$(panel_env PANEL_PORT "$settings")"
 }
 
 panel_web_check_paths() {
@@ -405,9 +406,26 @@ panel_web_check_backup_site() {
             else unsupported=1
         }
         END { exit(unsupported || certs != 1 || keys != 1) }
-    ' "$panel_web_site" ||
+    ' ||
         { panel_fail '站点引用了未纳入托管备份的证书或 include。请核对证书配置，或按外部反代流程备份。'; return 1; }
 }
+
+panel_web_verify_backup_site() (
+    local root="$1" kind="$2" certificate key
+    panel_web_load "$root/panel.env" || return 1
+    [[ "$panel_web_mode" == nginx ]] ||
+        { panel_fail '备份的站点模式与环境文件不一致。'; return 1; }
+    case "$kind" in
+        present) [[ -n "$panel_cert_file" && -n "$panel_key_file" ]] ;;
+        absent) [[ -z "$panel_cert_file$panel_key_file" ]] ;;
+        *) return 1 ;;
+    esac || { panel_fail '备份的证书类型与环境文件不一致。'; return 1; }
+    certificate="${panel_cert_file:-$panel_web_root/letsencrypt/live/vasmax2-panel/fullchain.pem}"
+    key="${panel_key_file:-$panel_web_root/letsencrypt/live/vasmax2-panel/privkey.pem}"
+    # Stream only the fixed site member to the validator, without writing its contents.
+    tar -xOzf "$root/panel-web.tar.gz" -- "${panel_web_site#/}" |
+        panel_web_check_backup_site "$certificate" "$key"
+)
 
 panel_web_check_backup_keypair() {
     local certificate="$1" key="$2" cert_public key_public
@@ -484,11 +502,12 @@ panel_web_verify_archive() {
 
 panel_web_backup() (
     local path before after certificate key header files=()
-    panel_web_load || return 1
-    if [[ "$panel_web_mode" != nginx ]]; then
-        printf '%s\n' 'panel_web=external_or_legacy' >>"$backup_dir/backup-info"
-        return
-    fi
+    panel_web_load "$backup_dir/panel.env" || return 1
+    case "$panel_web_mode" in
+        nginx) ;;
+        external|'') printf '%s\n' 'panel_web=external_or_legacy' >>"$backup_dir/backup-info"; return ;;
+        *) panel_fail '备份无法识别面板网站模式，请检查 VASMAX_WEB_MODE。'; return 1 ;;
+    esac
     # Administrators may edit a generated site. Only archive the fixed site,
     # and leave the exact content check in place for writes by the installer.
     if ! panel_web_site_owned; then
@@ -499,7 +518,6 @@ panel_web_backup() (
     fi
     certificate="${panel_cert_file:-$panel_web_root/letsencrypt/live/vasmax2-panel/fullchain.pem}"
     key="${panel_key_file:-$panel_web_root/letsencrypt/live/vasmax2-panel/privkey.pem}"
-    panel_web_check_backup_site "$certificate" "$key" || return 1
     files+=("${panel_web_site#/}")
     if [[ -n "$panel_cert_file$panel_key_file" ]]; then
         panel_web_check_paths || { panel_fail '无法备份自备证书，请先核对路径和权限。'; return 1; }
@@ -534,5 +552,6 @@ panel_web_backup() (
     fi
     local custom=absent
     if [[ -n "$panel_cert_file" ]]; then custom=present; fi
-    printf '%s\n' 'panel_web=managed_nginx' "panel_custom_certificate=$custom" >>"$backup_dir/backup-info"
+    panel_web_verify_backup_site "$backup_dir" "$custom" || return 1
+    printf '%s\n' 'panel_web=managed_nginx' "panel_custom_certificate=$custom" 'panel_web_config_paired=1' >>"$backup_dir/backup-info"
 )
