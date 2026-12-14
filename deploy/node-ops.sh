@@ -96,17 +96,21 @@ node_preflight() {
     fi
 }
 
+node_reload_initial_manager_unit() {
+    if node_resume_artifact 0 >/dev/null && [[ -e "$SERVICE_FILE" || -L "$SERVICE_FILE" ]]; then
+        # The unit can have been published just before daemon-reload.
+        owned_file "$SERVICE_FILE" && cmp -s -- "$SERVICE_FILE" <(node_service_content) ||
+            { die '发现与首次安装不符的 VasmaX 服务文件，保留现有配置。'; return 1; }
+        systemctl daemon-reload
+    fi
+}
+
 node_prepare_initial_resume() {
     local artifact_dir="$candidate/node-artifacts"
     node_artifacts_verify "$artifact_dir" || return 1
     if ((node_switched)); then
         node_resume_artifacts="$artifact_dir"
-        if node_resume_artifact 0 >/dev/null && [[ -e "$SERVICE_FILE" || -L "$SERVICE_FILE" ]]; then
-            # The unit can have been published just before daemon-reload.
-            owned_file "$SERVICE_FILE" && cmp -s -- "$SERVICE_FILE" <(node_service_content) ||
-                { die '续装发现不同的 VasmaX 服务文件，保留现有配置。'; return 1; }
-            systemctl daemon-reload || return 1
-        fi
+        node_reload_initial_manager_unit || return 1
     fi
     node_preflight && node_check_lease_target "$candidate"
 }

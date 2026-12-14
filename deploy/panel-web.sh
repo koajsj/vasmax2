@@ -14,7 +14,7 @@ panel_valid_domain() {
 
 panel_web_primary_host() {
     local site domain host
-    site="$(panel_env APP_URL)" && domain="$(panel_env APP_DOMAIN)" || return 1
+    site="$(panel_env APP_URL "${1:-}")" && domain="$(panel_env APP_DOMAIN "${1:-}")" || return 1
     site="${site%/}"
     host="${site#https://}"
     [[ "$site" == "https://$host" ]] && panel_valid_domain "$host" &&
@@ -390,28 +390,53 @@ panel_web_summary() {
 }
 
 panel_web_check_backup_site() {
-    local certificate="$1" key="$2"
-    # The managed site has one literal TLS pair. Other file dependencies
-    # belong to an externally managed site and its own backup.
-    awk -v certificate="$certificate" -v key="$key" '
+    local certificate="$1" key="$2" check_origin="$3"
+    # Validate the literal directives in the managed site template. External
+    # reverse proxies need their own backup and validation.
+    awk -v certificate="$certificate" -v key="$key" -v check_origin="$check_origin" \
+        -v hosts="$panel_domain $panel_admin_domain $panel_user_domain" \
+        -v upstream="http://127.0.0.1:$panel_port" '
+        BEGIN {
+            n = split(hosts, names, / +/)
+            for (i = 1; i <= n; i++) if (names[i] != "") expected[names[i]] = 1
+        }
+        function argument(line) {
+            sub(/^[[:space:]]*[^[:space:]]+[[:space:]]+/, "", line)
+            if (!sub(/[[:space:]]*;[[:space:]]*(#.*)?$/, "", line)) return ""
+            if (line ~ /^"[^"]*"$/ || line ~ /^\047[^\047]*\047$/) return substr(line, 2, length(line) - 2)
+            return line
+        }
         /^[[:space:]]*#/ { next }
         /(^|[[:space:]{};])include([[:space:];]|$)/ { unsupported=1 }
+        check_origin == 1 && /(^|[[:space:]{};])(ssl_(client_certificate|trusted_certificate|crl|dhparam|session_ticket_key)|proxy_ssl_(certificate(_key)?|trusted_certificate|crl)|auth_basic_user_file)([[:space:];]|$)/ { unsupported=1 }
+        check_origin == 1 && /(^|[[:space:]{};])(server_name|proxy_pass)([[:space:];]|$)/ {
+            value = argument($0)
+            if ($1 == "server_name") {
+                for (host in seen) delete seen[host]
+                n = split(value, names, /[[:space:]]+/)
+                for (i = 1; i <= n; i++) {
+                    host = names[i]
+                    if (!(host in expected) || host in seen) unsupported=1
+                    seen[host] = 1
+                }
+                for (host in expected) if (!(host in seen)) unsupported=1
+                ++servers
+            } else if ($1 == "proxy_pass" && value == upstream) ++proxies
+            else unsupported=1
+        }
         /(^|[[:space:]{};])ssl_certificate(_key)?([[:space:];]|$)/ {
-            value = $0
-            sub(/^[[:space:]]*[^[:space:]]+[[:space:]]+/, "", value)
-            if (!sub(/[[:space:]]*;[[:space:]]*(#.*)?$/, "", value)) unsupported=1
-            if (value ~ /^"[^"]*"$/ || value ~ /^\047[^\047]*\047$/) value = substr(value, 2, length(value) - 2)
+            value = argument($0)
             if ($1 == "ssl_certificate" && value == certificate) ++certs
             else if ($1 == "ssl_certificate_key" && value == key) ++keys
             else unsupported=1
         }
-        END { exit(unsupported || certs != 1 || keys != 1) }
+        END { exit(unsupported || certs != 1 || keys != 1 || (check_origin == 1 && (!servers || !proxies))) }
     ' ||
-        { panel_fail '站点引用了未纳入托管备份的证书或 include。请核对证书配置，或按外部反代流程备份。'; return 1; }
+        { panel_fail '网站归档与面板设置不配对，或站点依赖未纳入托管备份。请核对站点域名、回环端口和 TLS 配置。'; return 1; }
 }
 
 panel_web_verify_backup_site() (
-    local root="$1" kind="$2" certificate key
+    local root="$1" kind="$2" check_origin="$3" certificate key host
     panel_web_load "$root/panel.env" || return 1
     [[ "$panel_web_mode" == nginx ]] ||
         { panel_fail '备份的站点模式与环境文件不一致。'; return 1; }
@@ -420,11 +445,19 @@ panel_web_verify_backup_site() (
         absent) [[ -z "$panel_cert_file$panel_key_file" ]] ;;
         *) return 1 ;;
     esac || { panel_fail '备份的证书类型与环境文件不一致。'; return 1; }
+    if ((check_origin)); then
+        host="$(panel_web_primary_host "$root/panel.env")" && [[ "$panel_domain" == "$host" ]] &&
+            [[ "$panel_port" =~ ^[1-9][0-9]{3,4}$ ]] && ((panel_port >= 1024 && panel_port <= 65535)) ||
+            { panel_fail '备份的面板域名或回环端口无效。'; return 1; }
+        for host in "$panel_admin_domain" "$panel_user_domain"; do
+            [[ -z "$host" ]] || panel_valid_domain "$host" || return 1
+        done
+    fi
     certificate="${panel_cert_file:-$panel_web_root/letsencrypt/live/vasmax2-panel/fullchain.pem}"
     key="${panel_key_file:-$panel_web_root/letsencrypt/live/vasmax2-panel/privkey.pem}"
     # Stream only the fixed site member to the validator, without writing its contents.
     tar -xOzf "$root/panel-web.tar.gz" -- "${panel_web_site#/}" |
-        panel_web_check_backup_site "$certificate" "$key"
+        panel_web_check_backup_site "$certificate" "$key" "$check_origin"
 )
 
 panel_web_check_backup_keypair() {
@@ -552,6 +585,7 @@ panel_web_backup() (
     fi
     local custom=absent
     if [[ -n "$panel_cert_file" ]]; then custom=present; fi
-    panel_web_verify_backup_site "$backup_dir" "$custom" || return 1
-    printf '%s\n' 'panel_web=managed_nginx' "panel_custom_certificate=$custom" 'panel_web_config_paired=1' >>"$backup_dir/backup-info"
+    panel_web_verify_backup_site "$backup_dir" "$custom" 1 || return 1
+    printf '%s\n' 'panel_web=managed_nginx' "panel_custom_certificate=$custom" \
+        'panel_web_config_paired=1' 'panel_web_origin_paired=1' >>"$backup_dir/backup-info"
 )

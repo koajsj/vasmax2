@@ -992,9 +992,12 @@ verify_backup_contents() (
                 if [[ "${meta[panel_custom_certificate]}" == present ]]; then
                     panel_web_verify_archive "$root/panel-web-certificate.tar.gz" certificate || return 1
                 fi
-                case "${meta[panel_web_config_paired]-legacy}" in
-                    1) panel_web_verify_backup_site "$root" "${meta[panel_custom_certificate]}" || return 1 ;;
-                    legacy) message '历史备份未记录站点和面板环境的配对校验。暂存后须离线核对证书路径。' >&2 ;;
+                case "${meta[panel_web_config_paired]-legacy}:${meta[panel_web_origin_paired]-legacy}" in
+                    1:1) panel_web_verify_backup_site "$root" "${meta[panel_custom_certificate]}" 1 || return 1 ;;
+                    1:legacy)
+                        panel_web_verify_backup_site "$root" "${meta[panel_custom_certificate]}" 0 || return 1
+                        message '历史备份只记录了证书路径配对。暂存后须离线核对站点域名和回环端口。' >&2 ;;
+                    legacy:legacy) message '历史备份未记录站点与面板环境的配对。暂存后须离线核对。' >&2 ;;
                     *) return 1 ;;
                 esac ;;
             external_or_legacy)
@@ -1130,12 +1133,21 @@ uninstall_deployment() {
 
 recover_transaction() {
     local rc=0
-    local blocked=0 stop_node=$((node_switched || (panel_switched && node_quiesced)))
+    local blocked=0 backup_verified=0 stop_node=$((node_switched || (panel_switched && node_quiesced)))
     if [[ "$operation" != recover || "$compatible_recovery" == 0 ]] &&
         [[ -e "$pending/panel-schema-touched" || -e "$pending/node-may-have-written-wal" ]]; then
         blocked=1
     fi
     if ((stop_node)); then
+        if ((!has_panel && node_switched)) && [[ -z "$previous" && -f "$SERVICE_FILE" &&
+            ! -e "$pending/node-may-have-written-wal" && ! -L "$pending/node-may-have-written-wal" ]] &&
+            ! node_unit_owned 0; then
+            # The first manager has not started. Authenticate the sealed pre-install
+            # state before reloading a unit published just before interruption.
+            verify_transaction_backup || return 1
+            (node_resume_artifacts="$candidate/node-artifacts"; node_reload_initial_manager_unit) || return 1
+            backup_verified=1
+        fi
         node_stop || rc=1
     fi
     if ((panel_switched)) && [[ -f "$deploy_state/panel/.owner" ]]; then
@@ -1147,7 +1159,7 @@ recover_transaction() {
     fi
     ((rc == 0)) || return 1
     if ((node_switched || panel_switched)) || [[ -n "$manifest_sha256" ]]; then
-        verify_transaction_backup || return 1
+        ((backup_verified)) || verify_transaction_backup || return 1
     elif ((node_quiesced || panel_quiesced)); then
         # An interrupted backup needs only the pre-stop service records.
         # Older transactions can fall back to an independently pinned manifest.
