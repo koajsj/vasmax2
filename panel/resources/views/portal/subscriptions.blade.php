@@ -45,7 +45,10 @@
                     <h2 id="subscription-general-title" class="portal-step-title"><span>02</span>{{ $selectedDevice ? '设备订阅' : '通用订阅' }}</h2>
                     <p class="portal-muted mt-1 text-sm">{{ $catalog['node_count'] }} 个可用节点</p>
                 </header>
-                <x-portal.link-actions :title="$selectedDevice ? '设备订阅' : '通用订阅'" :device="$selectedDevice" />
+                <div class="grid gap-2">
+                    <p class="portal-muted text-sm">自动识别链接适用于能报告客户端类型的应用。手动导入时，优先复制下方对应客户端格式的链接。</p>
+                    <x-portal.link-actions title="自动识别订阅" :device="$selectedDevice" />
+                </div>
                 <ul class="portal-list">
                     @foreach ($catalog['formats'] as $format)
                         <li class="grid gap-2 py-3 lg:flex lg:items-center lg:justify-between">
@@ -113,7 +116,7 @@
 
     <section class="portal-card portal-step grid gap-3" aria-labelledby="subscription-tips">
         <h2 id="subscription-tips" class="portal-step-title"><span>03</span>导入与安全</h2>
-        <p class="portal-muted text-sm">打开客户端的订阅管理，选择对应格式并添加链接。支持扫码的客户端也可以直接扫描二维码。请妥善保管链接和二维码。</p>
+        <p class="portal-muted text-sm">在客户端的订阅或远程配置管理中粘贴链接。客户端支持扫描订阅 URL 时，可扫对应格式行的二维码。单节点分享请在客户端的节点导入入口使用。请妥善保管链接和二维码。</p>
         @unless ($selectedDevice)
             <details>
                 <summary class="cursor-pointer font-medium">轮换通用订阅令牌</summary>

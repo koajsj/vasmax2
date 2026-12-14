@@ -107,9 +107,10 @@ IPv6 验证仅在发布 AAAA 后执行。托管安装会先经本机 HTTPS 检�
 ## 7. 域名更换与代理回滚
 
 1. 保存 root 私有的 `panel.env`、当前站点配置和证书状态。先让新域名解析到 VPS，准备覆盖所有新入口的可信证书。在新域名首次启用前保留旧站点和证书。
-2. 修改已有站点时，以 [同一 Nginx 模板](../deploy/nginx/panel.conf.example) 为基础，在维护窗口更新 `server_name`、严格 Host 校验表达式和证书路径。IPv6 与回环端口应跟实际值一致。如使用新证书续期流程，先配置新证书的 webroot 或 DNS 验证和 Nginx 重载，再退出旧站点的自动续期。由现有代理接管后，将 `VASMAX_WEB_MODE` 设为 `external`。重复运行安装器不会接管已有站点配置。
-3. 同步修改 `APP_URL`、`APP_DOMAIN` 及可选域名。密钥、数据库卷、Redis、密码和设备凭证应沿用原配置。检查 Nginx 配置，然后重载 Nginx。仅重新创建 Compose 面板容器，使 Laravel 读取更新后的环境文件，命令见下方。同步调整任何显式订阅 URL、邮件或 Telegram 回调地址、配置了旧地址的节点和已导入的客户端订阅。
-4. 验证两套入口、资产、登录和设备订阅。若切换失败，恢复备份的环境、站点、证书引用及对应续期设置，检查并重载 Nginx，再用同一 Compose 命令重新载入旧设置。按旧 DNS 缓存时间保留回退窗口。
+2. 以同一模板为基础，在维护窗口更新 `server_name`、严格 Host 校验表达式和证书路径。IPv6 与回环端口应跟实际值一致。继续使用托管站点时，保留站点文件首行的管理标记及 root 所有权，禁止其他账号写入。备份会收录管理员修改后的文件，安装器按原摘要检查后才可自动改写站点。如果改用自备证书，同步设置 `VASMAX_WEB_CERT_FILE` 和 `VASMAX_WEB_KEY_FILE`，启用新证书续期后停用旧站点的续期任务。由外部代理接管时，将 `VASMAX_WEB_MODE` 设为 `external`，并单独备份代理配置和证书。 [Nginx 模板](../deploy/nginx/panel.conf.example)
+3. 同步修改 `APP_URL`、`APP_DOMAIN` 及使用的 `APP_ADMIN_DOMAIN`、`APP_USER_DOMAIN`、`VASMAX_WEB_IPV4`、`VASMAX_WEB_IPV6`。设备订阅链接使用 `APP_URL`，其主机名必须与 `APP_DOMAIN` 一致。保留应用密钥、数据库和设备凭证。检查并重载 Nginx，再用下方命令仅重建面板容器，使 Laravel 读取更新后的环境文件。
+4. 将节点配置里的 `api_host` 改为新的面板地址，并保持签名密钥和 WAL 配对。若还要更改实际 VPN 域名，需同时核对节点对客户端公布的主机名、TLS SNI 与节点证书配置。同步调整任何显式订阅 URL、邮件或 Telegram 回调。使用者在新域名登录，从设备订阅页重新复制客户端匹配的链接并更新原订阅。
+5. 验证两套入口、资产、登录和设备订阅。若切换失败，恢复备份的环境、站点、节点配置、证书引用及对应续期设置，检查并重载 Nginx，再用同一 Compose 命令重新载入旧设置。按旧 DNS 缓存时间保留回退窗口。
 
 使用托管 Compose 的部署，在目标 VPS 上只刷新 Web、队列和调度所在的面板容器。
 

@@ -378,13 +378,20 @@ panel_web_summary() {
 }
 
 panel_web_backup() (
-    local path before after certificate files=()
+    local path before after certificate header files=()
     panel_web_load || return 1
     if [[ "$panel_web_mode" != nginx ]]; then
         printf '%s\n' 'panel_web=external_or_legacy' >>"$backup_dir/backup-info"
         return
     fi
-    panel_web_site_owned || { panel_fail '无法备份网站：托管 Nginx 配置归属无法确认。'; return 1; }
+    # Administrators may edit a generated site. Only archive the fixed site,
+    # and leave the exact content check in place for writes by the installer.
+    if ! panel_web_site_owned; then
+        owned_file "$panel_web_site" && IFS= read -r header <"$panel_web_site" &&
+            [[ "$header" =~ ^'# VasmaX2 managed: '[0-9a-f]{64}$ ]] ||
+            { panel_fail '无法备份网站：托管 Nginx 配置归属无法确认。'; return 1; }
+        panel_log '备份中保留了管理员修改后的托管 Nginx 配置。'
+    fi
     files+=("${panel_web_site#/}")
     if [[ -n "$panel_cert_file" ]]; then
         panel_web_check_paths || { panel_fail '无法备份自备证书，请先核对路径和权限。'; return 1; }

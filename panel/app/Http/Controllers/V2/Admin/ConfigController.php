@@ -104,7 +104,7 @@ class ConfigController extends Controller
                 'stop_register' => 1,
                 'app_name' => admin_setting('app_name', 'XBoard'),
                 'app_description' => admin_setting('app_description', 'XBoard is best!'),
-                'app_url' => admin_setting('app_url'),
+                'app_url' => config('app.web_domain') ? config('app.url') : admin_setting('app_url'),
                 'domain_configured' => (bool) config('app.web_domain'),
                 'subscribe_url' => admin_setting('subscribe_url'),
                 'tos_url' => admin_setting('tos_url'),

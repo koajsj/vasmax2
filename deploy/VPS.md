@@ -6,7 +6,7 @@ VasmaX2 从指定的 Git 提交准备 VasmaX 节点、两个受控核心和 Lara
 
 - 使用带 systemd 的 Debian、Ubuntu、CentOS、RHEL、Fedora、Rocky Linux 或 AlmaLinux。节点支持 amd64 和 arm64。
 - 准备新节点工件需要 Go 1.21 或更新的正式版引导工具链。面板需要本机 Docker Engine 28.3.3 或更新的受维护正式版，以及支持 `up --wait-timeout` 的 Docker Compose 插件。`--install-deps` 可从系统软件源安装缺失的 Go、Git、curl、OpenSSL、CA 包及所选网站工具。交互式向导在安装前询问。发行版的 Go 若低于最低版本，安装会在准备工件前停止。Docker 与 Compose 由部署者维护。源码准备下载精确锁定、经 Go 校验和数据库验证的工具链以及项目依赖。 [Go 工具链](https://go.dev/doc/toolchain) · [Docker Engine 网络修复](https://docs.docker.com/engine/release-notes/28/)
-- 首次向导通过 HTTPS 获取公开仓库源码。以前为私有仓库保存过令牌时，安装器仍会使用 root 私有的 `/etc/vasmax2/github-read-token`。不再需要该令牌时，用 `sudo bash ./install.sh vps github-auth-remove` 移除服务器副本，并在 GitHub 撤销。私有访问仍可通过 `github-auth` 隐藏输入单仓库只读令牌，或用已有 SSH Deploy Key 从显式 `install`、`update` 命令拉取。SSH 访问前需从独立可信来源核对主机公钥。
+- 首次向导通过 HTTPS 匿名获取公开仓库源码，旧版安装保存的令牌不影响这个入口。显式 `install`、`update` 和 `versions` 仍支持使用 root 私有的 `/etc/vasmax2/github-read-token`。私有仓库可先用 `github-auth` 录入单仓库只读令牌，再使用显式安装命令。也可用已有 SSH Deploy Key，访问前从独立可信来源核对主机公钥。令牌停用后，可用 `sudo bash ./install.sh vps github-auth-remove` 移除服务器副本，并在 GitHub 撤销。
 - 从只读仓库取一份审阅过的启动脚本所在源码。首次执行可在该目录使用以下命令。部署版本目录属于 root，取源码的 SSH 或 Git 凭据留在宿主机。
 
 ```sh
@@ -90,6 +90,8 @@ sudo bash "$VPS_INSTALLER" vps update --github-https --commit "${TARGET_COMMIT:?
 托管面板的哈希资源按每次发布修订记录。升级复用同名资源前，安装器检查该文件由 root 持有、组和其他用户不可写、内容与候选镜像一致。先在 VPS 运行 `install.sh vps assets-status` 查看占用和计划。确需清理时，使用 `install.sh vps assets-prune --confirm-asset-prune`。首次确认开始新观察到的退役版本的 30 天等待期，已满期的其他文件仍可被回收。活动、可回滚、在途更新和清单不完整的版本优先保护，未登记的旧文件不会自动删除。旧的可回滚版本缺少清单时，清理入口只报告占用。不要通过手填清单或删除版本目录强行解锁。
 
 GeoData 手工更新与 cron 共用安装锁。一次 Loyalsoldier Release 查询固定两份资产的 Release ID、资产 ID 和 SHA-256。两份文件全部通过校验后发布同一代次，并保存 `upstream-release.json`。上游未标记为不可变时，标签仍由发布者控制，下载内容必须匹配本次查询取得的两个摘要。发布中断时核对 `current.env`、`previous.env`、`applied.env` 和 Xray 状态。已确认的上一代保留在 `/usr/local/xray-core/geodata`。后续更新会持锁清理本项目留下的私有下载暂存目录，不清理已发布代次。此入口由 systemd 管理的 Xray 消费。sing-box 使用独立规则集，旧 GeoData 文件不再复制；独立 OpenRC 部署由维护者管理规则与核心生命周期。 [Release 资产摘要](https://docs.github.com/en/rest/releases/assets)
+
+主机没有 `/etc/cron.d` 时，安装会提示跳过 GeoData 定时任务。仍可在 `vasmax` 的核心管理中手动更新 GeoData。主机已有 cron 目录时，安装继续核对目录与任务文件的归属和权限。
 
 传统核心菜单从上游 GitHub Release 选择与架构匹配的归档，以官方 HTTPS 元数据的 SHA256 校验下载内容。元数据缺失、限流或摘要不匹配时停止替换。受控版本继续使用固定提交与补丁的工件流程。 [Release 元数据](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
 

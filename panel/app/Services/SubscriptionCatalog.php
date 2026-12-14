@@ -349,7 +349,13 @@ class SubscriptionCatalog
 
     private function applicationBase(): ?string
     {
-        $configured = [(string) admin_setting('app_url'), (string) config('app.url')];
+        $base = (string) config('app.url');
+        if ($domain = config('app.web_domain')) {
+            return $this->validFeedUrl($base, baseOnly: true)
+                && strcasecmp((string) parse_url($base, PHP_URL_HOST), $domain) === 0 ? $base : null;
+        }
+
+        $configured = [(string) admin_setting('app_url'), $base];
         if (!app()->environment('production')) {
             $configured[] = url('/');
         }

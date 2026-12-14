@@ -276,23 +276,33 @@ setup_service() {
     local unit_tmp
     unit_tmp="$(mktemp "$(dirname "$SERVICE_FILE")/.vasmax-unit.XXXXXXXX")" || return 1
     node_service_content > "$unit_tmp" || { rm -f -- "$unit_tmp"; return 1; }
-    if ! chmod 0644 "$unit_tmp" || ! mv -fT -- "$unit_tmp" "$SERVICE_FILE"; then
+    if ! chmod 0644 "$unit_tmp" || ! sync -- "$unit_tmp" || ! mv -fT -- "$unit_tmp" "$SERVICE_FILE"; then
         rm -f -- "$unit_tmp"
         return 1
     fi
     created_service=1
+    sync -- "${SERVICE_FILE%/*}" || return 1
     systemctl daemon-reload || return 1
     if [[ "${VASMAX_DEFER_NODE_START:-0}" != 1 ]]; then systemctl enable VasmaX.service || return 1; fi
 }
 
 install_menu_alias() {
-    if [[ ! -f "$MENU_PATH" ]]; then
-        cat > "$MENU_PATH" << 'ALIAS' || return 1
+    [[ ! -f "$MENU_PATH" ]] || return 0
+    local menu_tmp
+    menu_tmp="$(mktemp "${MENU_PATH%/*}/.vasmax-menu.XXXXXXXX")" || return 1
+    if ! cat > "$menu_tmp" << 'ALIAS'
 #!/usr/bin/env bash
 /usr/local/bin/VasmaX --menu "$@"
 ALIAS
-        chmod 755 "$MENU_PATH"
+    then
+        rm -f -- "$menu_tmp"
+        return 1
     fi
+    if ! chmod 0755 "$menu_tmp" || ! sync -- "$menu_tmp" || ! mv -fT -- "$menu_tmp" "$MENU_PATH"; then
+        rm -f -- "$menu_tmp"
+        return 1
+    fi
+    sync -- "${MENU_PATH%/*}"
 }
 
 geodata_cron_content() {
@@ -310,6 +320,10 @@ install_geodata_cron() {
     fi
     if [[ ! -x "${INSTALL_PATH}" ]]; then
         yellow "未找到 ${INSTALL_PATH}，跳过 GeoData 自动更新 cron"
+        return 0
+    fi
+    if [[ ! -e /etc/cron.d && ! -L /etc/cron.d ]]; then
+        yellow "此主机没有 /etc/cron.d，未安装 GeoData 自动更新。可在 vasmax 的核心管理中手动更新。"
         return 0
     fi
     local log_path="$LOG_DIR/geodata-update.log" log_mode dir mode

@@ -340,16 +340,16 @@ read_current() {
 }
 
 repo_git() {
-    if [[ "$remote" == "$github_https" && -e "$github_token" ]]; then
+    if ((wizard)); then
+        GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=0 GIT_ASKPASS= \
+            git -c http.sslVerify=true -c http.followRedirects=false -c credential.helper= "$@"
+    elif [[ "$remote" == "$github_https" && -e "$github_token" ]]; then
         secret_file "$github_token" || { die 'GitHub 凭据文件权限不安全。'; return 1; }
         GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=0 \
             GIT_ASKPASS= VASMAX_GITHUB_TOKEN_FILE="$github_token" \
             VASMAX_GITHUB_HELPER="$script_root/deploy/github-credential.sh" \
             git -c http.sslVerify=true -c http.followRedirects=false -c credential.useHttpPath=true \
                 -c credential.helper= -c 'credential.helper=!bash "$VASMAX_GITHUB_HELPER"' "$@"
-    elif ((wizard)) && [[ "$remote" == "$github_https" ]]; then
-        GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=0 GIT_ASKPASS= \
-            git -c http.sslVerify=true -c http.followRedirects=false -c credential.helper= "$@"
     else
         git -c http.followRedirects=false "$@"
     fi
@@ -445,10 +445,10 @@ manifest_inputs=(
 )
 prepare_source() {
     stage="$(mktemp -d "$deploy_state/.staging.XXXXXXXX")"
-    if [[ -e "$github_token" || -L "$github_token" ]]; then
-        secret_file "$github_token" || die 'GitHub 凭据文件权限不安全。'
+    if ((wizard)); then
         remote="$github_https"
-    elif ((wizard)); then
+    elif [[ -e "$github_token" || -L "$github_token" ]]; then
+        secret_file "$github_token" || die 'GitHub 凭据文件权限不安全。'
         remote="$github_https"
     fi
     sanitize_git
