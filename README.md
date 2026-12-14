@@ -1,32 +1,24 @@
 # VasmaX2
 
-VasmaX2 是供少量成员自托管的非商业个人 VPN。VasmaX Linux 节点和 Xboard-Plus 面板位于同一个仓库。Laravel 管理账号、设备、订阅和节点策略。Go 节点同步凭证并转交策略。受控代理核心执行精确断连、限速、配额和连接级计量。
+给自己和家人朋友用的自托管 VPN。一台 VPS 可以同时运行网站后台和 VPN 节点。管理员建号，使用者登录后登记设备，把订阅导入客户端就能连接。
 
 ## 一台 VPS 安装面板和节点
 
-下面以全新 VPS、单域名和 Hysteria2 为例，安装一个已审阅的固定源码提交。下面示例使用 `3033486c735c39a0d490786052bedac0289c955a`，它不是已完成生产验收的版本；改用其他提交时，下载地址和安装命令必须一起替换。示例域名 `vpn.example.com` 换成你自己的。
+### 1. 准备 VPS、域名和客户端
 
-### 1. 准备 VPS 和域名
+- 准备一台带 systemd 的 Linux VPS。面板和节点同机安装至少预留 12 GiB 磁盘，并检查 Docker 数据盘的空间。提前装好并启动 Docker Engine 28.3.3 或更高的受维护版本，安装 Compose 插件。节点源码构建需要 Go 1.21 或以上作为引导工具链。 [部署要求与 Docker 安装选项](deploy/VPS.md#初次准备)
+- 在域名控制台将域名的 **A 记录** 指向 VPS 公网 IPv4。有可用的公网 IPv6 再加 **AAAA**。如果用 Cloudflare，先设为 **仅 DNS**。
+- 在 VPS 防火墙和云安全组放行 **TCP 80、443**（网站和证书）与 **UDP 8443**（默认 Hysteria2）。准备支持 Hysteria2 的客户端。 [DNS 与 HTTPS 配置](docs/WEB_ACCESS_SETUP.md)
 
-- 准备带 systemd 的 Linux VPS，预装 Docker Engine 28.3.3 或更新的受维护正式版及 Docker Compose 插件，并启动 Docker。同机安装要求至少 12 GiB 可用磁盘空间，另行检查 Docker 数据盘。Go 需要 1.21 或更新版本，系统软件源版本满足要求时可由安装器补装。 [安装 Docker](https://docs.docker.com/engine/install/) · [VPS 基础要求](deploy/VPS.md#初次准备)
-- 在域名控制台添加 **A 记录**，把 `vpn.example.com` 指向 VPS 公网 IPv4。只有公网 IPv6 可用时才加 **AAAA**。如使用 Cloudflare，设置为 **仅 DNS**。等解析生效后开始安装。
-- 在云安全组和已启用的 VPS 防火墙放行 **TCP 80、443** 和 **UDP 8443**。80 用于签发和续期，443 用于网站，8443 用于 VPN。面板内部端口、MySQL 和 Redis 留在私网或回环。 [HTTPS 验证方式](https://letsencrypt.org/docs/challenge-types/#http-01-challenge)
+### 2. 准备源码和 GitHub 凭据
 
-### 2. 创建 GitHub 只读令牌
+在电脑上登录 GitHub，下载 [固定提交的源码包](https://github.com/koajsj/vasmax2/archive/bdf671e112e90f3c8fbfd1aeb2d4219dadd2e85f.tar.gz)。改名为 `vasmax2.tar.gz`，用 SFTP 上传到 VPS 登录用户的主目录。换版本时把下载地址和下面命令里的提交号一起换成你核对过的同一版本。
 
-在 GitHub 打开 **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**。资源所有者选 `koajsj`，仓库范围选 **Only select repositories** 并只勾选 `vasmax2`，权限设为 **Contents → Read-only**，设置有效期后生成令牌。只在下方隐藏输入提示中粘贴令牌。 [GitHub 操作说明](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token)
+在 GitHub 创建 **Fine-grained personal access token**，范围只选 `koajsj/vasmax2`，权限选 **Contents → Read-only**。安装器用它从私有仓库重新获取指定版本。 [GitHub 凭据设置步骤](docs/PERSONAL_VPN_SETUP.md#2-给-vps-开通私有仓库的只读访问)
 
-### 3. 下载启动源码并上传
+### 3. 在 VPS 上运行安装
 
-在电脑浏览器登录有权限的 GitHub 账号，下载 [固定提交的源码压缩包](https://github.com/koajsj/vasmax2/archive/3033486c735c39a0d490786052bedac0289c955a.tar.gz)。将下载的文件改名为 `vasmax2.tar.gz`，通过 SFTP 上传到 VPS 登录用户的主目录。用电脑终端上传也可以，先替换 `VPS_USER` 和 `VPS_IP`。
-
-```bash
-scp ~/Downloads/vasmax2.tar.gz VPS_USER@VPS_IP:vasmax2.tar.gz
-```
-
-### 4. 在 VPS 上安装固定版本
-
-在 VPS 终端解压到新目录，并登记 GitHub 令牌。输入令牌时屏幕不会显示字符，验证通过后会保存为仅 root 可读的文件。
+SSH 登录 VPS，复制下面第一段。安装器提示时粘贴令牌，终端会隐藏输入。
 
 ```bash
 chmod 600 "$HOME/vasmax2.tar.gz" &&
@@ -36,75 +28,50 @@ chmod 600 "$HOME/vasmax2.tar.gz" &&
   sudo bash ./install.sh vps github-auth --install-deps
 ```
 
-留在解压目录，替换命令里的域名，再运行安装。系统工具可由安装器补装，面板数据库会在首次安装时初始化。
+在同一个终端，把 `vpn.example.com` 换成自己的域名，再运行下面的命令。它会从系统软件源补装所需工具、初始化面板数据库、申请 HTTPS 证书并登记本机节点。按提示创建管理员用户名和强密码，用户名无需邮箱。遇到公网 IP 提示时，填云控制台显示的地址。
 
 ```bash
 sudo bash ./install.sh vps install --mode all \
-  --commit 3033486c735c39a0d490786052bedac0289c955a \
+  --commit bdf671e112e90f3c8fbfd1aeb2d4219dadd2e85f \
   --panel-domain vpn.example.com --vpn-protocol hysteria2 \
   --install-deps --allow-panel-migrations
 ```
 
-按终端提示为首位管理员设置用户名和强密码，用户名无需邮箱。如果安装器无法从网卡识别公网地址，按提示填写云控制台显示的 IP。安装器会配置 Nginx、申请 HTTPS 证书、设置自动续期并登记本机 VPN 节点。 [安装条件与常见问题](deploy/VPS.md)
-
-### 5. 检查 HTTPS 并创建普通用户
-
-安装完成后，在 VPS 终端检查 HTTPS。
+安装结束后，从自己的电脑或手机打开 `https://你的域名/` 和 `https://你的域名/admin/`。网站打不开时，可在 VPS 上执行下面的命令，核对证书和两个入口。
 
 ```bash
 sudo bash /var/lib/vasmax2/current/install.sh vps verify-https
 ```
 
-在自己的浏览器打开 `https://vpn.example.com/admin/`，用刚设置的管理员账号登录。在左侧打开 **首次设置**，输入安装终端显示的一次性代码。代码过期或未显示时，在 VPS 终端运行 `sudo bash /var/lib/vasmax2/current/install.sh vps setup-code` 领取新代码。
+## 登录并连接 VPN
 
-等页面显示 **节点已确认**，点击 **创建第一个用户**。填写用户名，设置或生成初始密码，分配 **个人 VPN** 访问策略，并把初始密码私下交给使用者。以后可以在 **用户管理 → 添加用户** 建号。
+1. **管理员建号。** 打开 `https://你的域名/admin/`，用安装时创建的管理员登录。打开 **首次设置**，输入安装终端显示的一次性代码。点击 **重新检查**，直到显示 **节点已确认**，再点 **创建第一个用户**。选择「个人 VPN」访问策略，把初始密码私下交给使用者。
+2. **使用者登记设备。** 打开 `https://你的域名/` 登录。按提示修改初始密码，再用新密码登录。在 **设备管理** 点击 **登记设备**，给手机或电脑起个容易识别的名字。
+3. **导入订阅并连接。** 等设备显示 **节点已应用**，点击 **查看设备订阅**。选客户端支持的格式，复制订阅链接或扫描二维码导入。在客户端选择节点并连接，确认能正常访问。每台设备用自己的订阅链接，链接和二维码都要私下保管。
+4. **完成首次设置。** 回到管理后台，点击 **重新检查 → 完成设置**。以后在 **用户管理** 直接添加成员，或签发一次性邀请码。持码的人可在用户登录页点击 **有邀请码？注册账号**，自行设置用户名和密码。邀请码 24 小时内有效。
 
-### 6. 登记设备并导入订阅
+**代码没显示、用过或过期？** 在 VPS 重新领取，回后台输入。
 
-用普通用户打开 `https://vpn.example.com/`，按提示修改初始密码，再用新密码登录。进入 **设备管理 → 登记设备**，填写设备名称、选择类型后保存。等节点同步显示 **节点已应用**，点击 **查看设备订阅**，选择客户端支持的 Hysteria2 订阅格式，复制链接或扫描二维码导入。订阅链接和二维码按设备私下保管。
+```bash
+sudo bash /var/lib/vasmax2/current/install.sh vps setup-code
+```
 
-回到管理后台的 **首次设置**，点击 **重新检查**，再点 **完成设置**。若设备仍在等待，先检查管理后台的节点状态和配置回执。 [设备订阅说明](panel/docs/vasmax/subscription-center.md)
+**订阅一直等待？** 在后台检查节点是否在线、账号是否分配了「个人 VPN」策略，以及设备凭证是否有节点回执。网页可访问、订阅能导入、VPN 能转发是三个需要分别确认的环节。 [设备订阅说明](panel/docs/vasmax/subscription-center.md)
+
+## 日常使用与维护
+
+- 用户在 **账户安全** 修改 Web 密码，在 **设备管理** 停用或删除丢失的设备。管理员可在后台查看节点同步状态和流量。 [功能与计量范围](docs/CAPABILITIES.md)
+- 更新或回滚前先备份，按运维手册使用固定的新版安装器。异地恢复需要独立保存的清单摘要。 [更新、备份与恢复](deploy/VPS.md#更新及日常操作)
+- 安装中断时先看终端输出，仍有未完成事务时按手册选择恢复或续装。 [常见故障](deploy/VPS.md#常见失败) · [隔离环境验收](docs/VPS_ACCEPTANCE.md)
+- 仅节点、仅面板、低配 VPS 和自定义反代见进阶文档。 [部署目录](deploy/README.md) · [资源档位](docs/LOW_RESOURCE_VPS.md) · [网站配置](docs/WEB_ACCESS_SETUP.md)
 
 ## 项目结构
 
 | 路径 | 内容 |
 | --- | --- |
-| `cmd/`、`internal/`、`pkg/` | VasmaX Go 节点、协议、同步与 systemd 安装 |
-| `panel/` | Laravel 后端、React/TypeScript/Shadcn/Tailwind CSS 管理中心、Blade/Alpine.js/Tailwind CSS 个人中心 |
-| `flowcore/`、`cores/` | 代理流控制、预写日志、核心版本锁和补丁 |
-| `deploy/`、`scripts/`、`.github/workflows/` | 部署说明、核心制品脚本及手动构建工作流 |
-| `docs/`、`panel/docs/` | 迁移来源、节点说明、原面板文档及前两轮交付记录 |
+| `cmd/`、`internal/`、`pkg/` | Go 节点和同步管理 |
+| `panel/` | Laravel API、React 管理后台和 Blade 用户中心 |
+| `flowcore/`、`cores/` | 代理流控制、WAL 和核心补丁 |
+| `deploy/`、`docs/` | VPS 部署脚本和使用文档 |
 
-## Web 管理中心和个人中心
-
-管理员从网站的 `/admin/` 创建账号、设置或生成初始密码、重置用户密码、管理设备及其凭证、分配协议和节点、设置配额和速率，以及查询在线连接、域名统计和节点回执。单连接、设备和账号断连分别验证归属和范围。需要禁止重连时，封禁或停用账号，或撤销设备凭证。离线、部分执行、过期和无回执都有独立状态。
-
-React 管理中心提供访问策略、账号与设备管理、插件、管理员角色和系统配置。原管理路径进入 React，首页进入 Blade 账户中心。 [前端架构](docs/FRONTEND_ARCHITECTURE.md) [非商业化架构](docs/NON_COMMERCIAL_ARCHITECTURE.md) · [统一能力矩阵](docs/CAPABILITIES.md)
-
-用户从网站首页登录、修改 Web 密码、管理设备、查看流量，以及复制或扫描订阅链接。新普通账号可仅使用用户名，原有邮箱账号继续兼容。只有持有有效一次性邀请码的用户可在网页注册；旧注册 API 仍关闭。Web 登录密码、代理凭证与订阅令牌分别管理。
-
-管理员可在「用户管理 → 注册邀请码」签发一次性邀请码，可选预分配访问策略。邀请码有效期为 24 小时，使用前可撤销。生成后请在当前页面复制并私下交付。清除显示或离开页面后，管理端无法再次读取原码。关联策略已归档时，请撤销旧码并按现行策略签发新码。使用者在 HTTPS 登录页点击「有邀请码？注册账号」，填写邀请码、用户名和自设密码，无需邮箱。注册成功后用用户名和密码登录。未分配访问策略时，请管理员先开通代理权限，再获取设备订阅。
-
-账号与设备的订阅链接只用于下载。普通重置会撤回旧链接，但不踢掉已导入配置的设备。「封锁并撤权」会吊销 Web 会话，轮换账号订阅与代理凭据、停用设备凭据；解封后旧配置不会恢复。离线与旧节点存在传播延迟，以节点回执和连接状态为准。用户限速以 Mbps 设置，流量配额以十进制 GB 编辑（后台按字节保存）；配额耗尽只停代理，不停用网页登录。
-
-## 数据来源
-
-本地审计修订的源码范围、修复和待验收项见 [静态审计报告](AUDIT.md)。更新既有严格托管部署时，先升级面板并应用所需迁移，再同步升级节点管理器和补丁核心，等待节点重新确认租约，再核对订阅和节点状态。
-
-托管 Xray 的 VLESS、VMess、Trojan 和托管 sing-box 的 Hysteria2、TUIC、AnyTLS、SOCKS、Naive 走受控代理路径。支持设备身份证明的协议由面板单独标记。注册设备、已观测在线设备与连接、未覆盖节点分开显示。托管流量按各核心适配器的写入结果计量。Xray 已确认的端点写入按方向单列，其他路径仍使用管道口径。可确认归属目标的域名计入相应域名，其余归入 UNKNOWN。域名审计不读取 HTTPS 内容。 [流量控制协议](flowcore/README.md) · [面板流量台账](panel/docs/vasmax-flow-journal.md)
-
-## 安装和维护
-
-首次安装可按上方的 [同机部署步骤](#一台-vps-安装面板和节点) 固定源码提交。也可从已审阅的源码运行 `sudo bash ./install.sh vps` 进入安装向导，选择同机、仅节点或仅面板。 [个人 VPN 安装](docs/PERSONAL_VPN_SETUP.md) · [网站地址与 HTTPS](docs/WEB_ACCESS_SETUP.md)
-
-私有仓库可用仅限此仓库的 GitHub 只读令牌或 Deploy Key。管理端显示最近核验的运维状态，系统更新、备份、回滚和恢复在服务器终端使用[固定新版安装器](deploy/VPS.md#更新及日常操作)。回滚后 `current` 指向旧版。恢复前从独立可信渠道取回封存时保存的清单摘要。 [VPS 安装与维护](deploy/VPS.md) · [低配 VPS 配置](docs/LOW_RESOURCE_VPS.md) · [候选发布说明](docs/RELEASE_CANDIDATE.md)
-
-逐文件盘点和静态检查见 [审查覆盖报告](docs/AUDIT_COVERAGE.md)，部署打包范围和体积见 [仓库体积报告](docs/REPOSITORY_SIZE_REPORT.md)。独立节点升级后要重新生成已有运行配置和 Nginx 片段，再核对回环监听与订阅读取权限。严格托管节点使用签名账本。
-
-节点工件与项目提交、上游版本、工具链、FlowCore 协议及补丁摘要绑定。恢复点记录 MySQL 版本、已应用迁移和可用的 WAL 水位。正式使用前在隔离环境按 [VPS 运行验收手册](docs/VPS_ACCEPTANCE.md) 完成安装、升级和数据恢复演练。
-
-使用 [部署说明](deploy/README.md) 安装面板及 Linux 节点。面板从本地 `panel/` 上下文打包，PHP 与前端依赖分别锁定在 `composer.lock` 和 `package-lock.json`。Web 容器使用非 root 用户，数据库与 Redis 通过私网连接。节点继续由 systemd 管理。受控模式每个逻辑节点使用一个已锁定的核心。已有站点先升级面板再升级节点。启用严格模式前完成旧凭证和流量台账交接。生产账户、管理和订阅入口要求 HTTPS，并由面板信任明确配置的反代地址。
-
-[VERSION](VERSION) 标识产品版本，现有节点 `--version` 接口保持可用，面板另记录源码修订，Web 资源由同一修订的 Vite manifest 标识。推送到 `main` 或提交拉取请求会触发静态检查，包括 TypeScript 无输出类型检查和 Composer 锁一致性检查。候选二进制和镜像构建由维护者手动触发，Release 仍需独立验收和发布。
-
-[组件许可证](LICENSES.md) · [上游与依赖记录](docs/UPSTREAMS.md) · [原面板文档](panel/README.md) · [前两轮交付记录](panel/docs/vasmax/delivery.md)
+[组件许可证](LICENSES.md) · [上游和依赖](docs/UPSTREAMS.md) · [源码审计](AUDIT.md) · [候选版验收状态](docs/RELEASE_CANDIDATE.md)

@@ -249,15 +249,21 @@ inventory() {
     df -PT /var/lib
     inventory_firewall
     local dependency
-    for dependency in git go docker php composer node npm mysql mysqldump redis-cli nginx openssl ss; do
+    local -a host_tools=(git curl openssl)
+    if ((has_node)); then host_tools+=(go); fi
+    if ((has_panel)); then
+        host_tools+=(docker)
+        message 'PHP、Node.js、MySQL 和 Redis 由面板构建及运行容器提供。'
+    fi
+    for dependency in "${host_tools[@]}"; do
         if command -v "$dependency" >/dev/null; then
             printf '  %-12s 已安装\n' "$dependency"
         else
             printf '  %-12s 未安装\n' "$dependency"
         fi
     done
-    if command -v docker >/dev/null; then
-        docker compose version --short || true
+    if ((has_panel)) && command -v docker >/dev/null; then
+        docker compose version --short || message '未检测到可用的 Docker Compose 插件。'
     fi
     local unit path
     for unit in VasmaX.service xray.service sing-box.service nginx.service mysql.service mariadb.service redis.service; do
@@ -1228,7 +1234,11 @@ finish() {
             if recover_transaction; then
                 message '已恢复切换前的运行状态。数据库与流量 WAL 未从备份覆盖。'
             else
-                message '已保留事务记录和备份。继续首次初始化用 vps recover --resume-initialization。已有部署请先核对数据库及 WAL 兼容性，再用 vps recover。'
+                if [[ -z "$previous" && "$panel_switched" == 1 && -f "$deploy_config/panel/panel.env" ]]; then
+                    message '已保留首次安装的配置和备份。排除故障后，用原安装器执行 vps recover --resume-initialization。'
+                else
+                    message '已保留事务记录和备份。按 VPS 运维文档核对当前状态，再用固定版本安装器执行 vps recover。'
+                fi
             fi
         fi
     fi

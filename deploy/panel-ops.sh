@@ -818,10 +818,11 @@ panel_setup_code() {
 }
 
 panel_show_first_steps() {
-    panel_web_summary || panel_log '可在服务器终端用 install.sh vps admin-url 查看管理入口。'
+    panel_web_summary || panel_log '在 VPS 执行 sudo bash /var/lib/vasmax2/current/install.sh vps admin-url 查看管理入口。'
     if [[ "$1" == 1 && -f "$candidate/panel/app/Console/Commands/IssueInitialSetupCode.php" ]]; then
+        panel_log '用安装时创建的管理员登录。在首次设置中确认节点并创建使用者账号。'
         if [[ ! -t 1 ]] || ! panel_setup_code; then
-            panel_log '登录管理后台后，运行 install.sh vps setup-code 获取首次设置代码。'
+            panel_log '在 VPS 执行 sudo bash /var/lib/vasmax2/current/install.sh vps setup-code 获取一次性代码。'
         fi
     fi
 }

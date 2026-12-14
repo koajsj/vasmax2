@@ -75,13 +75,23 @@ class SubscriptionCatalog
 
     public function forDeviceServers(User $user, VasmaXDevice $device, array $servers): array
     {
+        if ($servers === []) {
+            return [];
+        }
         $applied = DB::table('v2_vasmax_node_device_apply')->where('device_id', $device->id)
+            ->whereIntegerInRaw('server_id', array_column($servers, 'id'))
             ->where('desired_enabled', true)->where('credential_version', $device->credential_version)
-            ->where('status', 'applied')->pluck('server_id')->map(fn ($id) => (int) $id)->all();
+            ->where('status', 'applied')->pluck('server_id')->all();
+        if ($applied === []) {
+            return [];
+        }
         $now = time();
         $managed = VasmaXNodeCredential::query()->whereIntegerInRaw('server_id', $applied)
             ->whereNull('revoked_at')->whereBetween('last_seen_at', [$now - 180, $now])
             ->pluck('flow_journal_from', 'server_id');
+        if ($managed->isEmpty()) {
+            return [];
+        }
         $strict = FlowPolicy::requiresManagedFlow($user);
         $leased = FlowPolicy::subscriptionCores($user, $now, $device->id);
         $managed = $managed->filter(fn ($cutover, $id) => (!$strict && $cutover === null) || $leased->has($id))
