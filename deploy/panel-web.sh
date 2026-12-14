@@ -12,6 +12,17 @@ panel_valid_domain() {
     [[ "${#1}" -le 253 && "$1" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ]]
 }
 
+panel_web_primary_host() {
+    local site domain host
+    site="$(panel_env APP_URL)" && domain="$(panel_env APP_DOMAIN)" || return 1
+    site="${site%/}"
+    host="${site#https://}"
+    [[ "$site" == "https://$host" ]] && panel_valid_domain "$host" &&
+        [[ -z "$domain" || "$domain" == "$host" ]] ||
+        { panel_fail '请将 APP_URL 设为 HTTPS 主站地址，例如 https://panel.example.com，并与 APP_DOMAIN 一致。'; return 1; }
+    printf '%s\n' "$host"
+}
+
 panel_web_load() {
     panel_domain="$(panel_env APP_DOMAIN)" &&
         panel_admin_domain="$(panel_env APP_ADMIN_DOMAIN)" &&
@@ -371,14 +382,108 @@ panel_web_activate() (
 )
 
 panel_web_summary() {
-    local site user_host admin_url
-    site="$(panel_env APP_URL)" && user_host="$(panel_env APP_USER_DOMAIN)" && admin_url="$(panel_admin_url)" || return 1
-    panel_log "用户中心：${user_host:+https://$user_host}${user_host:-$site}/"
+    local host user_host admin_url
+    host="$(panel_web_primary_host)" && user_host="$(panel_env APP_USER_DOMAIN)" && admin_url="$(panel_admin_url)" || return 1
+    panel_log "用户中心：https://${user_host:-$host}/"
     panel_log "管理员后台：$admin_url"
 }
 
+panel_web_check_backup_site() {
+    local certificate="$1" key="$2"
+    # The managed site has one literal TLS pair. Other file dependencies
+    # belong to an externally managed site and its own backup.
+    awk -v certificate="$certificate" -v key="$key" '
+        /^[[:space:]]*#/ { next }
+        /(^|[[:space:]{};])include([[:space:];]|$)/ { unsupported=1 }
+        /(^|[[:space:]{};])ssl_certificate(_key)?([[:space:];]|$)/ {
+            value = $0
+            sub(/^[[:space:]]*[^[:space:]]+[[:space:]]+/, "", value)
+            if (!sub(/[[:space:]]*;[[:space:]]*(#.*)?$/, "", value)) unsupported=1
+            if (value ~ /^"[^"]*"$/ || value ~ /^\047[^\047]*\047$/) value = substr(value, 2, length(value) - 2)
+            if ($1 == "ssl_certificate" && value == certificate) ++certs
+            else if ($1 == "ssl_certificate_key" && value == key) ++keys
+            else unsupported=1
+        }
+        END { exit(unsupported || certs != 1 || keys != 1) }
+    ' "$panel_web_site" ||
+        { panel_fail '站点引用了未纳入托管备份的证书或 include。请核对证书配置，或按外部反代流程备份。'; return 1; }
+}
+
+panel_web_check_backup_keypair() {
+    local certificate="$1" key="$2" cert_public key_public
+    cert_public="$(openssl x509 -in "$certificate" -noout -pubkey)" &&
+        key_public="$(openssl pkey -in "$key" -passin pass: -pubout)" &&
+        [[ -n "$cert_public" && "$cert_public" == "$key_public" ]] ||
+        { panel_fail '网站备份中的证书与私钥无法配对。'; return 1; }
+}
+
+panel_web_verify_archive() {
+    local archive="$1" kind="$2"
+    # Inspect members without extracting configuration, links or private keys.
+    tar --absolute-names --numeric-owner --full-time --quoting-style=escape -tvzf "$archive" |
+        awk -v kind="$kind" -v site="${panel_web_site#/}" -v tls="${panel_web_root#/}/letsencrypt/" \
+            -v timer="etc/systemd/system/$panel_web_timer" '
+            {
+                type = substr($1, 1, 1)
+                name = $6
+                if (type == "d") sub(/\/$/, "", name)
+                if (name !~ /^[A-Za-z0-9_.+-][A-Za-z0-9_.+\/-]*$/ ||
+                    name ~ /(^|\/)\.\.?($|\/)|\/\/|\/$/ || (name in types)) exit 1
+                types[name] = type
+                if (type == "l") {
+                    if (NF != 8 || $7 != "->") exit 1
+                    links[name] = $8
+                } else if (NF != 6 || (type != "-" && type != "d")) exit 1
+                if (type == "-" && $3 + 0 > 0) regular[name] = 1
+
+                if (kind == "certificate") {
+                    if (name != "fullchain.pem" && name != "privkey.pem") exit 1
+                } else if (name != site && (kind == "present" ||
+                    (name != timer && name != "etc/systemd/system/vasmax2-panel-renew.service" &&
+                     name != "etc/vasmax2/panel/renew-certificate.sh" &&
+                     name != substr(tls, 1, length(tls) - 1) && index(name, tls) != 1))) exit 1
+            }
+            function acme_file(stem,    name, dest, prefix, member, version) {
+                name = tls "live/vasmax2-panel/" stem ".pem"
+                live[name] = 1
+                prefix = "../../archive/vasmax2-panel/"
+                dest = links[name]
+                version = substr(dest, length(prefix) + 1)
+                if (index(dest, prefix) != 1 || version !~ ("^" stem "[0-9]+[.]pem$")) return 0
+                sub("^" stem, "", version)
+                if (generation != "" && version != generation) return 0
+                generation = version
+                member = tls substr(dest, 7)
+                return regular[member] || (stem == "privkey" && (member in links))
+            }
+            END {
+                if (kind == "certificate") {
+                    if (!regular["fullchain.pem"] || !regular["privkey.pem"]) exit 1
+                } else if (!regular[site] || (kind == "absent" &&
+                    (!regular[timer] || !regular["etc/systemd/system/vasmax2-panel-renew.service"] ||
+                     !regular["etc/vasmax2/panel/renew-certificate.sh"] ||
+                     !regular[tls "renewal/vasmax2-panel.conf"] ||
+                     !acme_file("cert") || !acme_file("chain") ||
+                     !acme_file("fullchain") || !acme_file("privkey")))) exit 1
+                for (name in types) {
+                    parent = name
+                    while (sub(/\/[^\/]+$/, "", parent)) {
+                        if ((parent in types) && types[parent] != "d") exit 1
+                    }
+                }
+                key_dir = tls "archive/vasmax2-panel/"
+                for (name in links) {
+                    if (name in live) continue
+                    # Certbot can link a renewed private key to an earlier version.
+                    if (index(name, key_dir) != 1 || substr(name, length(key_dir) + 1) !~ /^privkey[0-9]+[.]pem$/ ||
+                        links[name] !~ /^privkey[0-9]+[.]pem$/ || !regular[key_dir links[name]]) exit 1
+                }
+            }
+        ' || { panel_fail "网站备份归档缺项、成员类型不符或证书链接不完整：${archive##*/}。"; return 1; }
+}
+
 panel_web_backup() (
-    local path before after certificate header files=()
+    local path before after certificate key header files=()
     panel_web_load || return 1
     if [[ "$panel_web_mode" != nginx ]]; then
         printf '%s\n' 'panel_web=external_or_legacy' >>"$backup_dir/backup-info"
@@ -392,8 +497,11 @@ panel_web_backup() (
             { panel_fail '无法备份网站：托管 Nginx 配置归属无法确认。'; return 1; }
         panel_log '备份中保留了管理员修改后的托管 Nginx 配置。'
     fi
+    certificate="${panel_cert_file:-$panel_web_root/letsencrypt/live/vasmax2-panel/fullchain.pem}"
+    key="${panel_key_file:-$panel_web_root/letsencrypt/live/vasmax2-panel/privkey.pem}"
+    panel_web_check_backup_site "$certificate" "$key" || return 1
     files+=("${panel_web_site#/}")
-    if [[ -n "$panel_cert_file" ]]; then
+    if [[ -n "$panel_cert_file$panel_key_file" ]]; then
         panel_web_check_paths || { panel_fail '无法备份自备证书，请先核对路径和权限。'; return 1; }
         local snapshots="$backup_dir/panel-web-certificate.tar.gz"
         # Copy resolved files into the private backup, without following archive links.
@@ -402,6 +510,7 @@ panel_web_backup() (
         trap 'rm -f -- "$work/fullchain.pem" "$work/privkey.pem"; rmdir -- "$work"' EXIT
         install -m 0600 -- "$(readlink -f -- "$panel_cert_file")" "$work/fullchain.pem" &&
             install -m 0600 -- "$(readlink -f -- "$panel_key_file")" "$work/privkey.pem" &&
+            panel_web_check_backup_keypair "$work/fullchain.pem" "$work/privkey.pem" &&
             tar -C "$work" -czf "$snapshots" fullchain.pem privkey.pem &&
             rm -f -- "$work/fullchain.pem" "$work/privkey.pem" && rmdir -- "$work" || return 1
         trap - EXIT
@@ -413,13 +522,13 @@ panel_web_backup() (
             owned_file "$path" || { panel_fail "无法核对网站续期文件：$path"; return 1; }
             files+=("${path#/}")
         done
-        certificate="$panel_web_root/letsencrypt/live/vasmax2-panel/fullchain.pem"
-        before="$(sha256sum <"$certificate")" || return 1
+        before="$(sha256sum -- "$certificate" "$key")" &&
+            panel_web_check_backup_keypair "$certificate" "$key" || return 1
         files+=("${panel_web_root#/}/letsencrypt")
     fi
     tar --one-file-system -C / -czf "$backup_dir/panel-web.tar.gz" "${files[@]}" || return 1
-    if [[ -n "${certificate:-}" ]]; then
-        after="$(sha256sum <"$certificate")" || return 1
+    if [[ -n "${before:-}" ]]; then
+        after="$(sha256sum -- "$certificate" "$key")" || return 1
         [[ "$before" == "$after" ]] ||
             { panel_fail '备份时网站证书发生更新。请稍后重试。'; return 1; }
     fi

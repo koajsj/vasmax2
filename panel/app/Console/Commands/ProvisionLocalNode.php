@@ -30,9 +30,10 @@ final class ProvisionLocalNode extends Command
         $name = $this->argument('name');
         $url = config('app.url');
         $host = config('app.web_domain');
+        $origin = "https://{$host}";
         if (!Str::isUuid($keyId) || !preg_match('/\A[0-9a-f]{64}\z/', $secret)
             || !in_array($protocol, ['hysteria2', 'anytls'], true) || $port === false
-            || $name === '' || mb_strlen($name) > 64 || !$host || $url !== "https://{$host}") {
+            || $name === '' || mb_strlen($name) > 64 || !$host || !in_array($url, [$origin, $origin . '/'], true)) {
             $this->error('本机节点初始化参数无效。');
             return self::FAILURE;
         }
@@ -104,7 +105,7 @@ final class ProvisionLocalNode extends Command
         // JSON is also valid YAML for the Go configuration reader.
         fwrite(STDOUT, json_encode([
             'standalone' => false,
-            'api_host' => $url,
+            'api_host' => $origin,
             'api_token' => $token,
             'node_id' => (int) $nodeId,
             'node_type' => $nodeType,

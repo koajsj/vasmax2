@@ -129,12 +129,21 @@ node_verify_config_intent() {
                     "$(node_import_digest "$node_config")" == "$node_config_digest" ]] ||
                     { die '指定的配置与首次安装事务不一致。'; return 1; }
             fi
-            if [[ -e "$CONFIG_FILE" || -L "$CONFIG_FILE" ]]; then
+            local started="$pending/node-may-have-written-wal"
+            node_config_input="$saved"
+            if [[ "$node_config_intent" == explicit && ( -e "$started" || -L "$started" ) ]] &&
+                ((resume_initialization && node_switched)); then
+                # A started manager may save panel-provided listener settings.
+                # Keep that config and the original import snapshot separately.
+                secret_file "$started" && cmp -s -- "$started" "$backup_dir/mode" &&
+                    node_import_digest "$CONFIG_FILE" >/dev/null ||
+                    { die '节点可能已启动，但其检查点或当前配置无法核对，保留现场。'; return 1; }
+                node_config_input="$CONFIG_FILE"
+            elif [[ -e "$CONFIG_FILE" || -L "$CONFIG_FILE" ]]; then
                 secret_file "$CONFIG_FILE" && cmp -s -- "$saved" "$CONFIG_FILE" ||
                     { die '已安装节点配置与事务不同，保留现场。'; return 1; }
             fi
             node_config=
-            node_config_input="$saved"
             ;;
         existing)
             [[ -z "$node_config" ]] && secret_file "$CONFIG_FILE" ||
@@ -235,10 +244,20 @@ node_provision_local() {
         atomic_file "$pending/node-secret" "$secret" 0600 || return 1
     fi
 
-    # When a previous attempt started the node, its normal config writer may
-    # already have changed serialization. Preserve that installed configuration.
-    if [[ -e "$pending/node-bootstrap-configured" ]]; then
-        secret_file "$CONFIG_FILE" || return 1
+    local configured="$pending/node-bootstrap-configured" started="$pending/node-may-have-written-wal"
+    if [[ -e "$configured" || -L "$configured" ]]; then
+        secret_file "$configured" && cmp -s -- "$configured" "$backup_dir/mode" &&
+            secret_file "$CONFIG_FILE" ||
+            { die '本机节点登记检查点缺失或与当前安装事务不符，保留现场。'; return 1; }
+        if [[ -e "$started" || -L "$started" ]]; then
+            ((resume_initialization && node_switched)) &&
+                secret_file "$started" && cmp -s -- "$started" "$backup_dir/mode" &&
+                "$candidate/node-artifacts/VasmaX_linux_$ARCH" --validate-config -c "$CONFIG_FILE" >/dev/null 2>&1 ||
+                { die '无法核对已启动本机节点的检查点或配置，保留现场。'; return 1; }
+        else
+            cmp -s -- "$config" "$CONFIG_FILE" ||
+                { die '本机节点尚未启动，现有配置与事务生成的配置不一致，保留现场。'; return 1; }
+        fi
     else
         if [[ -e "$CONFIG_FILE" || -L "$CONFIG_FILE" ]]; then
             secret_file "$CONFIG_FILE" && cmp -s -- "$config" "$CONFIG_FILE" ||
@@ -246,7 +265,7 @@ node_provision_local() {
         else
             atomic_file "$config" "$CONFIG_FILE" 0600 || return 1
         fi
-        atomic_file "$backup_dir/mode" "$pending/node-bootstrap-configured" 0600 || return 1
+        atomic_file "$backup_dir/mode" "$configured" 0600 || return 1
     fi
     message "已登记本机 ${settings[1]} 节点，签名确认和订阅可用性以面板实际回执为准。"
 }
@@ -631,7 +650,11 @@ node_activate() {
     manager="$(node_resume_artifact 0 || :)"
     check_install_paths "$manager" || return 1
     ((node_service == 0)) || action=update
-    if [[ -n "$node_config_input" ]]; then
+    if [[ "$node_config_input" == "$CONFIG_FILE" ]]; then
+        node_import_digest "$CONFIG_FILE" >/dev/null &&
+            "$dir/VasmaX_linux_$ARCH" --validate-config -c "$CONFIG_FILE" >/dev/null 2>&1 ||
+            { die '已启动过的节点配置未通过候选节点校验，保留现场。'; return 1; }
+    elif [[ -n "$node_config_input" ]]; then
         [[ "$(node_import_digest "$node_config_input")" == "$node_config_digest" ]] ||
             { die '节点配置快照在安装前缺失或变化。'; return 1; }
         "$dir/VasmaX_linux_$ARCH" --validate-config -c "$node_config_input" >/dev/null 2>&1 ||

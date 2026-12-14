@@ -735,10 +735,6 @@ verify_backup_archive() {
     case "${path##*/}" in
         node-data.tar.gz) members='^(etc/vasmax|var/log/vasmax|usr/local/xray-core/geodata)(/|$)' ;;
         panel-storage.tar.gz) members='^storage(/|$)' ;;
-        panel-web.tar.gz)
-            members='^(etc/nginx/conf[.]d/vasmax2-panel[.]conf|etc/vasmax2/panel/renew-certificate[.]sh|etc/systemd/system/vasmax2-panel-renew[.](timer|service))$|^var/lib/vasmax2-web/letsencrypt(/|$)'
-            ;;
-        panel-web-certificate.tar.gz) members='^(fullchain|privkey)[.]pem$' ;;
         *) return 1 ;;
     esac
     tar --absolute-names --quoting-style=escape -tzf "$path" |
@@ -749,7 +745,7 @@ verify_backup_archive() {
             path == "etc/vasmax/flow-xray/journal.wal" { ++xray }
             path == "etc/vasmax/flow-singbox/journal.wal" { ++sbox }
             END {
-                if (NR == 0 || (archive == "panel-web-certificate.tar.gz" && NR != 2)) exit 1
+                if (NR == 0) exit 1
                 if (archive == "node-data.tar.gz" && (xray + 0 != (xray_wal == "present") ||
                     sbox + 0 != (sbox_wal == "present"))) exit 1
             }
@@ -991,14 +987,18 @@ verify_backup_contents() (
         case "${meta[panel_web]:-}" in
             managed_nginx)
                 check_optional present panel-web.tar.gz &&
-                    check_optional "${meta[panel_custom_certificate]:-}" panel-web-certificate.tar.gz || return 1 ;;
+                    check_optional "${meta[panel_custom_certificate]:-}" panel-web-certificate.tar.gz &&
+                    panel_web_verify_archive "$root/panel-web.tar.gz" "${meta[panel_custom_certificate]}" || return 1
+                if [[ "${meta[panel_custom_certificate]}" == present ]]; then
+                    panel_web_verify_archive "$root/panel-web-certificate.tar.gz" certificate || return 1
+                fi ;;
             external_or_legacy)
                 check_optional absent panel-web.tar.gz && check_optional absent panel-web-certificate.tar.gz || return 1 ;;
             *) return 1 ;;
         esac
         panel_verify_backup_manifest "$root" "$manifest" || return 1
     fi
-    for file in node-data.tar.gz panel-storage.tar.gz panel-web.tar.gz panel-web-certificate.tar.gz; do
+    for file in node-data.tar.gz panel-storage.tar.gz; do
         if [[ -n "${present[$file]+yes}" ]]; then
             verify_backup_archive "$root/$file" "${meta[xray_wal]:-}" "${meta[sbox_wal]:-}" || return 1
         fi

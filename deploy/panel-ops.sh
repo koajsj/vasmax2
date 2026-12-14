@@ -761,9 +761,7 @@ panel_install_admin() {
 
 panel_wait_ready() {
     local attempt host port status
-    host="$(panel_env APP_URL)" && port="$(panel_env PANEL_PORT)" || return 1
-    host="${host#https://}"
-    panel_valid_domain "$host" || { panel_fail 'APP_URL 必须是面板 HTTPS 域名。'; return 1; }
+    host="$(panel_web_primary_host)" && port="$(panel_env PANEL_PORT)" || return 1
     for ((attempt=0; attempt < 40; attempt++)); do
         if status="$(curl --fail --silent --max-time 3 --noproxy '*' -H "Host: $host" \
                 -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Port: 443' \
@@ -781,9 +779,8 @@ panel_wait_ready() {
 
 panel_verify_https() {
     local family="${1:-$address_family}" address="${2:-}" site host admin_host user_host path status
-    site="$(panel_env APP_URL)" && admin_host="$(panel_env APP_ADMIN_DOMAIN)" && user_host="$(panel_env APP_USER_DOMAIN)" || return 1
-    host="${site#https://}"
-    [[ "$site" == "https://$host" ]] && panel_valid_domain "$host" || return 1
+    host="$(panel_web_primary_host)" &&
+        admin_host="$(panel_env APP_ADMIN_DOMAIN)" && user_host="$(panel_env APP_USER_DOMAIN)" || return 1
     local -a entries=("$host/" "$host/admin/") resolve=()
     [[ -z "$admin_host" ]] || entries+=("$admin_host/admin/")
     [[ -z "$user_host" ]] || entries+=("$user_host/")
@@ -805,9 +802,9 @@ panel_verify_https() {
 }
 
 panel_admin_url() {
-    local host site
-    host="$(panel_env APP_ADMIN_DOMAIN)" && site="$(panel_env APP_URL)" || return 1
-    host="${host:-${site#https://}}"
+    local host
+    host="$(panel_env APP_ADMIN_DOMAIN)" || return 1
+    if [[ -z "$host" ]]; then host="$(panel_web_primary_host)" || return 1; fi
     panel_valid_domain "$host" || return 1
     printf 'https://%s/admin/\n' "$host"
 }
