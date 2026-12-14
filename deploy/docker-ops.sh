@@ -37,9 +37,11 @@ panel_install_docker_if_requested() (
         [[ "$path" == "$source" ]] && continue
         if grep -Fq 'download.docker.com' "$path"; then die '检测到已有 Docker 软件源；请手动处理。'; return 1; fi
     done
-    [[ -t 0 ]] || { die 'Docker 软件源和服务变更需要交互确认。'; return 1; }
-    printf '将添加 Docker 官方签名软件源并安装 Docker CE、containerd 和 Compose。软件包可能启用并启动服务，Docker 会管理容器网络规则。输入 INSTALL DOCKER 确认：' >&2
-    IFS= read -r answer && [[ "$answer" == 'INSTALL DOCKER' ]] || return 1
+    if ((!quick_install)); then
+        [[ -t 0 ]] || { die 'Docker 软件源和服务变更需要交互确认。'; return 1; }
+        printf '将添加 Docker 官方签名软件源并安装 Docker CE、containerd 和 Compose。软件包可能启用并启动服务，Docker 会管理容器网络规则。输入 INSTALL DOCKER 确认：' >&2
+        IFS= read -r answer && [[ "$answer" == 'INSTALL DOCKER' ]] || return 1
+    fi
 
     export NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1
     local work

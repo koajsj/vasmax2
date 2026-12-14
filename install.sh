@@ -80,7 +80,7 @@ download_node_release_file() {
     if [[ "$status" == 404 ]]; then
         red "GitHub Release 中找不到 ${url##*/}（HTTP 404）。" >&2
         if [[ "$GITHUB_REPO" == koajsj/vasmax2 ]]; then
-            yellow '从 GitHub 拉取 VasmaX2 完整仓库后，在源码目录运行 sudo bash ./install.sh vps。仅节点请选择 node。' >&2
+            yellow '从 GitHub 拉取 VasmaX2 仓库，按 README 使用 vps quick 入口。同机安装适用于受支持的 systemd Linux VPS。仅节点使用 vps 向导并选择 node。' >&2
         fi
         yellow '如需继续使用 Release 安装，请选择包含同架构程序和 .sha256 文件的版本。' >&2
     else

@@ -4,34 +4,19 @@
 
 ## 一键安装
 
-- 准备一台带 systemd 和 Git 的 Linux VPS，同机安装至少预留 12 GiB 磁盘。Docker 和 Go 的要求见 [VPS 部署要求](deploy/VPS.md#初次准备)。
-- 把域名的 **A 记录** 指向 VPS 的公网 IPv4。有可用公网 IPv6 再加 **AAAA**。使用 Cloudflare 时设为 **仅 DNS**。
-- 在 VPS 防火墙和云安全组放行 **TCP 80、443** 和 **UDP 8443**。8443 是默认 Hysteria2 端口。 [DNS 与 HTTPS 配置](docs/WEB_ACCESS_SETUP.md)
+建议使用带 Git 的 Debian 13 VPS，至少预留 12 GiB 磁盘。先把域名解析到 VPS，在云安全组及 VPS 防火墙放行 **TCP 80、443** 和 **UDP 8443**。使用 Cloudflare 时设为 **仅 DNS**。 [环境要求](deploy/VPS.md#初次准备)
 
-SSH 登录 VPS，复制这一行。公开仓库无需 GitHub 账号或令牌。
+SSH 登录 VPS，把 `vpn.example.com` 替换成自己的域名，然后执行这一行。`--confirm-install` 确认安装所需软件、设置 HTTPS、初始化数据库并安装同机节点。缺少 Docker 的受支持主机可能添加 Docker 官方签名源，并启动 Docker 和 containerd。
 
 ```bash
-git clone --depth 1 --branch main https://github.com/koajsj/vasmax2.git "$HOME/vasmax2" && sudo bash "$HOME/vasmax2/install.sh" vps
+git clone --depth 1 --branch main https://github.com/koajsj/vasmax2.git "$HOME/vasmax2" && sudo bash "$HOME/vasmax2/install.sh" vps quick vpn.example.com --confirm-install
 ```
 
-同机安装时，部署模式和 VPN 协议按回车使用默认值。按提示确认初始化数据库并输入域名。你可以在终端设置管理员账号和密码，也可以选择到网站设置正式密码。向导会配置 HTTPS、登记本机节点，并在需要安装系统依赖或 Docker 时询问。 [安装向导详解](docs/PERSONAL_VPN_SETUP.md#3-完成安装向导)
+安装完成后，用终端显示的临时凭据打开 `https://你的域名/account` 设置正式密码，再登录 `https://你的域名/admin/`。
 
-向导固定使用本次拉取的提交。如果源码已拉取且还未开始切换，重试用 `sudo bash "$HOME/vasmax2/install.sh" vps`。提示有未完成的事务时，按[续装说明](deploy/VPS.md#恢复暂存与版本回滚)处理。
+已经拉取仓库时，直接运行上面 `sudo bash` 开头的部分。旧入口下载 404 时也用这条命令。若终端提示存在未完成的安装事务，按续装说明处理。 [续装与回滚](deploy/VPS.md#恢复暂存与版本回滚)
 
-**下载 VasmaX 时遇到 404？** `install.sh install` 和旧安装菜单需要已上传的 GitHub Release 工件。在 VPS 上用上面带 `vps` 的命令从源码安装，无需等待 Release。已经拉取仓库时直接运行重试命令。只装节点就选择 `node`。
-
-### 先准备程序，稍后设置域名和密码
-
-如果域名还没准备好，先在 VPS 拉取仓库，再进入源码目录运行下列第一条命令。两次都选相同模式，同机安装直接回车选择 `all`。
-
-```bash
-sudo bash ./install.sh vps prepare  # 先准备程序和镜像
-sudo bash ./install.sh vps          # 域名就绪后，回到同一源码目录运行
-```
-
-第一步完成后可以退出 SSH。保留源码目录和当前提交。等域名的 DNS 指向 VPS 后，再运行第二条命令，按提示确认初始化、输入域名并选择 VPN 协议。 [分步安装说明](docs/PERSONAL_VPN_SETUP.md#2-拉取源码并启动向导)
-
-**想在浏览器设置密码？** 在终端看到「在网站里设置正式管理员密码？」时输入 `y`。私下保存终端显示的临时用户名和密码。HTTPS 启用后，打开 `https://你的域名/account` 用临时凭据登录。页面会要求你修改密码。改完后去 `https://你的域名/admin/`，用同一个用户名和新密码登录，继续后台的 **首次设置**。
+仅安装节点、使用 NAT 或需要自定义设置时，运行 `sudo bash "$HOME/vasmax2/install.sh" vps` 进入交互向导。 [交互安装说明](docs/PERSONAL_VPN_SETUP.md#3-完成安装向导)
 
 ## 登录并连接 VPN
 

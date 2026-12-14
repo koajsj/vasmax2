@@ -19,11 +19,13 @@ sudo bash ./install.sh vps preflight --mode all
 
 ## 安装和 HTTPS
 
-第一次安装可按 [README 的一键安装命令](../README.md#一键安装)拉取公开仓库源码并启动向导。从已检出的目录运行 `sudo bash ./install.sh vps` 时，向导使用当前完整提交号。从源码压缩包启动时，按提示输入对应的提交号。已有部署通过 `update` 显式选择目标并保留配置。
+全新 VPS 可按 [README 的一键安装命令](../README.md#一键安装)运行 `sudo bash ./install.sh vps quick vpn.example.com --confirm-install`。此入口选择同机部署、托管 HTTPS 和 Hysteria2 UDP 8443，使用当前检出的完整提交，通过私有终端交付临时管理员凭据。`--confirm-install` 确认补装依赖、初始化托管数据库、签发 HTTPS 证书和启动服务。受支持的全新 Debian 或 Ubuntu 主机缺少 Docker 时，也会添加官方签名源，Docker 和 containerd 软件包可能启动服务。请提前放行 TCP 80/443 和 UDP 8443；此入口不会添加 UFW 入站规则。
 
-可在首次配置前，从仓库目录运行交互命令 `sudo bash ./install.sh vps prepare`。选择部署模式后，安装器准备对应的程序或镜像，按提交保存在本机，并保留原有依赖安装确认。该阶段不创建数据库或管理员，也不启动面板、节点和网站。保留同一源码目录和提交，随后运行 `sudo bash ./install.sh vps` 并选择相同模式，从已准备的版本继续；面板模式会询问网站与管理员设置。中断时可重跑准备命令。进入激活阶段后如果出现未完成事务，按本页续装流程处理。
+需要手工指定 NAT 公网地址、仅安装节点、仅安装面板或选配非默认协议时，改用 `sudo bash ./install.sh vps`。从已检出的目录启动时，使用当前完整提交号。从源码压缩包启动时，按提示输入对应提交号。已有部署通过 `update` 显式选择目标并保留配置。
 
-首次面板向导可选择在网站设置正式密码。终端仅向交互会话显示随机临时密码，数据库存储其哈希。用临时凭据走 HTTPS 用户中心的既有改密流程，完成后才能使用后台权限。续装时输入已创建管理员的当前凭据，原安装没有创建管理员时可走终端创建流程。
+可在首次配置前，从仓库目录运行交互命令 `sudo bash ./install.sh vps prepare`。选择部署模式后，安装器准备对应的程序或镜像，按提交保存在本机，并保留原有依赖安装确认。该阶段不创建数据库或管理员，也不启动面板、节点和网站。记下提交号。随后在同一源码目录、同一提交运行 `sudo bash ./install.sh vps` 并选择相同模式。向导优先核验本机对应的源码和工件缓存，无需重新从 GitHub 拉取该提交。若同机准备在构建面板镜像时中断，重跑准备命令会保留已核验的节点工件。缺少的依赖、镜像及 HTTPS 证书仍按正常流程取得。进入激活阶段后如果出现未完成事务，按本页续装流程处理。
+
+首次面板向导可选择在网站设置正式密码。终端仅向交互会话显示随机临时密码，数据库存储其哈希。用临时凭据走 HTTPS 用户中心的既有改密流程，完成后才能使用后台权限。新事务会记录是否选择了网页改密。续装时输入已创建管理员的当前凭据。若管理员尚未创建，按终端提示设置账号和密码，已记录的首次网页改密要求仍然有效。
 
 ```sh
 # 固定为当前已审阅的源码提交，在仓库目录内执行。
@@ -62,7 +64,7 @@ sudo bash /var/lib/vasmax2/current/install.sh vps setup-code
 
 ### Docker 可选安装与访问验收
 
-建议复用能通过预检的 Docker Engine 28.3.3 或更新正式版和 Compose。全新面板或同机向导会检查 Docker 是否已安装；显式 `install` 命令可额外传入 `--install-docker`。自动安装适用 Debian 12/13、Ubuntu 22.04/24.04/26.04 LTS 的 amd64 和 arm64。工具会核对发行版、已有服务和数据目录，再等待终端输入 `INSTALL DOCKER`。确认后仅使用 Docker 的签名 apt 软件源及架构匹配的候选包。软件包可能启用并启动 Docker 和 containerd，Docker 会管理自身网络规则。选装路径遇到旧软件包、数据目录或其他 Docker 软件源会停下。仅节点安装无需 Docker。 [Debian 软件源](https://docs.docker.com/engine/install/debian/) · [Ubuntu 软件源](https://docs.docker.com/engine/install/ubuntu/)
+建议复用能通过预检的 Docker Engine 28.3.3 或更新正式版和 Compose。全新面板或同机向导会检查 Docker 是否已安装，显式 `install` 命令可额外传入 `--install-docker`。自动安装适用 Debian 12/13、Ubuntu 22.04/24.04/26.04 LTS 的 amd64 和 arm64。所有入口都会核对发行版、已有服务和数据目录，再使用 Docker 的签名 apt 软件源及架构匹配的候选包。一键入口用 `--confirm-install` 确认，交互向导单独询问 `INSTALL DOCKER`。软件包可能启用并启动 Docker 和 containerd，Docker 会管理自身网络规则。检测到旧软件包、数据目录或其他 Docker 软件源时会停下。仅节点安装无需 Docker。 [Debian 软件源](https://docs.docker.com/engine/install/debian/) · [Ubuntu 软件源](https://docs.docker.com/engine/install/ubuntu/)
 
 安装日志中的回环 HTTPS 检查仅验证本机反代和证书。随后从另一网络打开公网域名和 `/admin/`，验证外部 DNS、路径及证书。再用普通账号登记设备，在目标客户端导入该设备订阅，最后建立连接并核对实际转发和计量。HTTPS、导入和转发分别记录结果。
 

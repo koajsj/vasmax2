@@ -17,7 +17,7 @@ github_https=https://github.com/koajsj/vasmax2.git
 github_token="$deploy_config/github-read-token"
 remote=git@github.com:koajsj/vasmax2.git
 operation="${1:-help}"
-wizard=0
+wizard=0 quick_install=0
 if (($# == 0)) && [[ -t 0 && -t 1 ]]; then
     operation=install
     wizard=1
@@ -41,6 +41,7 @@ has_node=0 has_panel=0
 
 usage() {
     cat <<'HELP'
+install.sh vps quick DOMAIN --confirm-install  # 确认安装依赖、初始化面板并启用 HTTPS 和同机节点
 install.sh vps  # 首次交互式安装，默认通过 HTTPS 获取已检出的版本
 install.sh vps prepare  # 先准备首装工件。稍后用 install.sh vps 配置并启用。
 install.sh vps preflight --mode {node|panel|all}
@@ -390,20 +391,23 @@ sanitize_git() {
     export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes'
 }
 
+select_wizard_commit() {
+    local checkout
+    checkout="$(git -c safe.directory="$script_root" -C "$script_root" rev-parse --show-toplevel 2>/dev/null)" || checkout=
+    if [[ "$checkout" == "$script_root" ]]; then
+        ref="$(git -c safe.directory="$script_root" -C "$script_root" rev-parse --verify 'HEAD^{commit}')" || return 1
+    else
+        ((!quick_install)) || { die '一键安装需要从 GitHub 拉取的完整仓库目录。'; return 1; }
+        printf '请输入下载源码时所选提交的完整 40 位 SHA：' >&2
+        IFS= read -r ref || return 1
+    fi
+    [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { die '需要完整的小写 commit SHA。'; return 1; }
+    message "本次选择固定提交 $ref。"
+}
+
 select_remote() {
     local wanted="$ref" remote_ref advertised fetched
-    if ((wizard)); then
-        local checkout
-        checkout="$(git -c safe.directory="$script_root" -C "$script_root" rev-parse --show-toplevel 2>/dev/null)" || checkout=
-        if [[ "$checkout" == "$script_root" ]]; then
-            wanted="$(git -c safe.directory="$script_root" -C "$script_root" rev-parse --verify 'HEAD^{commit}')" || return 1
-        else
-            printf '请输入下载源码时所选提交的完整 40 位 SHA：' >&2
-            IFS= read -r wanted || return 1
-        fi
-        [[ "$wanted" =~ ^[0-9a-f]{40}$ ]] || die '需要完整的小写 commit SHA。'
-        message "本次从 GitHub 安装固定提交 $wanted。"
-    elif [[ "$wanted" == stable ]]; then
+    if [[ "$wanted" == stable ]]; then
         wanted="$(repo_git -C "$stage" ls-remote --tags --refs "$remote" 2>"$stage/git.log" |
             awk '{sub(/^refs\/tags\//,"",$2); if ($2 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) print $2}' |
             sort -V | tail -n 1)" || die '读取稳定标签失败，请检查只读 Deploy Key、SSH Agent 或 HTTPS 凭据助手。'
@@ -447,30 +451,67 @@ manifest_inputs=(
     deploy/vpn-firewall.sh deploy/panel.compose.yaml
     panel/Dockerfile panel/composer.json panel/composer.lock panel/package.json panel/package-lock.json
 )
+
+select_local_source() {
+    candidate=
+    local parent="$releases"
+    if [[ ! -e "$releases/$revision" && ! -L "$releases/$revision" ]]; then
+        [[ -e "$prepared/$revision" || -L "$prepared/$revision" ]] || return 0
+        parent="$prepared"
+    fi
+    candidate="$parent/$revision"
+    private_directory "$parent" && private_directory "$candidate" && verify_release "$candidate" "$revision" ||
+        { die '无法校验本机保存的版本，请保留现场并检查源码清单与目录权限。'; return 1; }
+    [[ "$(<"$candidate/deploy-mode")" == "$mode" ]] ||
+        { die '请使用该提交准备时选择的部署模式。'; return 1; }
+}
+
+check_source_inputs() {
+    local version file
+    version="$(<"$candidate/VERSION")" || return 1
+    [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] ||
+        { die '源码版本清单无效。'; return 1; }
+    if [[ -n "$selected_tag" && "$version" != "$selected_tag" ]]; then
+        die 'Git 标签与源码 VERSION 不一致。'
+        return 1
+    fi
+    for file in "${manifest_inputs[@]}"; do
+        [[ -s "$candidate/$file" && ! -L "$candidate/$file" ]] ||
+            { die "版本缺少必须文件：$file"; return 1; }
+    done
+}
+
 prepare_source() {
     stage="$(mktemp -d "$deploy_state/.staging.XXXXXXXX")"
+    sanitize_git
     if ((wizard)); then
+        select_wizard_commit
+        revision="$ref"
+        select_local_source
+        if [[ -n "$candidate" ]]; then
+            check_source_inputs
+            message "复用本机已校验的源码 $revision。"
+            return 0
+        fi
         remote="$github_https"
     elif [[ -e "$github_token" || -L "$github_token" ]]; then
         secret_file "$github_token" || die 'GitHub 凭据文件权限不安全。'
         remote="$github_https"
     fi
-    sanitize_git
     [[ "$(repo_git -C "$stage" ls-remote --get-url "$remote")" == "$remote" ]] ||
         die 'Git 配置重写了目标地址。请检查系统和 root 的 Git URL 配置。'
     select_remote
-    candidate="$stage/release"
+    local fetched_source="$stage/release"
+    candidate="$fetched_source"
     mkdir -- "$candidate"
     git -C "$stage/git" archive "$revision" | tar -x -C "$candidate"
-    local version file
-    version="$(cat -- "$candidate/VERSION")"
-    [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || die '源码版本清单无效。'
-    if [[ -n "$selected_tag" && "$version" != "$selected_tag" ]]; then
-        die 'Git 标签与源码 VERSION 不一致。'
+    check_source_inputs
+    select_local_source
+    if [[ -n "$candidate" ]]; then
+        check_source_inputs
+        return 0
     fi
-    for file in "${manifest_inputs[@]}"; do
-        [[ -s "$candidate/$file" && ! -L "$candidate/$file" ]] || die "版本缺少必须文件：$file"
-    done
+    candidate="$fetched_source"
     printf '%s\n' "$mode" > "$candidate/deploy-mode"
     printf '%s\n' "$revision" > "$candidate/deploy-revision"
     (
@@ -478,16 +519,6 @@ prepare_source() {
         find . -type f ! -path './source.sha256' -print0 |
             sort -z | xargs -0r sha256sum -- > source.sha256
     )
-    if [[ -e "$releases/$revision" || -L "$releases/$revision" ]]; then
-        candidate="$releases/$revision"
-        verify_release "$candidate" "$revision"
-        [[ "$(cat "$candidate/deploy-mode")" == "$mode" ]] || die '本机已有该提交的其他部署模式。'
-    elif [[ -e "$prepared/$revision" || -L "$prepared/$revision" ]]; then
-        private_directory "$prepared" || die '准备目录权限不安全。'
-        candidate="$prepared/$revision"
-        verify_release "$candidate" "$revision"
-        [[ "$(<"$candidate/deploy-mode")" == "$mode" ]] || die '请使用该提交准备时选择的部署模式。'
-    fi
 }
 
 verify_release() {
@@ -515,7 +546,7 @@ publish_candidate() {
     local destination="${1:-$releases}" source_parent="${candidate%/*}"
     verify_release "$candidate" "$revision"
     if [[ "$candidate" != "$destination/$revision" ]]; then
-        mv -T -- "$candidate" "$destination/$revision"
+        sync -f "$candidate" && mv -T -- "$candidate" "$destination/$revision" || return 1
         candidate="$destination/$revision"
         sync "$destination" "$source_parent"
     fi
@@ -1293,7 +1324,18 @@ main_vps() {
     if [[ "$operation" == prepare ]] && ((!wizard)); then
         die '请在 VPS 终端运行 sudo bash ./install.sh vps prepare，无需额外参数。'
     fi
-    parse_options "$@"
+    if [[ "$operation" == quick ]]; then
+        [[ $# == 2 && "${2:-}" == --confirm-install ]] ||
+            die '用法：sudo bash ./install.sh vps quick vpn.example.com --confirm-install'
+        panel_valid_domain "$1" || die '只需输入域名，例如 vpn.example.com。'
+        [[ -t 0 && -t 1 ]] && (: >/dev/tty) || die '请在 VPS 的 SSH 终端运行，安装后会在终端显示私有登录凭据。'
+        panel_domain="$1"
+        operation=install
+        wizard=1 quick_install=1 mode=all dependencies=1 allow_migrations=1
+        node_bootstrap_protocol=hysteria2
+    else
+        parse_options "$@"
+    fi
     [[ "$EUID" == 0 ]] || die 'VPS 运维命令需要 root。'
     [[ "$(uname -s)" == Linux && -d /run/systemd/system ]] || die '需要带 systemd 的 Linux。'
     if [[ "$operation" == preflight ]]; then
@@ -1394,7 +1436,7 @@ main_vps() {
             if [[ "$operation" == update && -z "$previous" && -z "$mode" ]]; then
                 die '首次接管已有节点请显式指定 --mode node。已有独立面板继续使用原环境与升级入口。'
             fi
-            if ((wizard)) && [[ -z "$previous" ]]; then
+            if ((wizard && !quick_install)) && [[ -z "$previous" ]]; then
                 printf '部署模式 [all 同机个人使用 / node 仅节点 / panel 仅网站，默认 all]：' >&2
                 IFS= read -r mode || return 1
             fi
@@ -1415,6 +1457,17 @@ main_vps() {
             fi
             set_step environment '检查 VPS 环境。'
             inventory
+            if ((quick_install)); then
+                local path
+                for path in "$CONFIG_DIR" "$deploy_config/panel/panel.env" "$deploy_state/panel/.owner" "${node_runtime_paths[@]}"; do
+                    [[ ! -e "$path" && ! -L "$path" ]] ||
+                        die "检测到已有的面板或节点文件 $path。请改用原运维入口。"
+                done
+                message "将为 $panel_domain 安装面板和 Hysteria2（UDP 8443），签发 HTTPS 证书并初始化数据库。"
+                message '将安装缺少的依赖。受支持的全新 Debian 或 Ubuntu 主机缺少 Docker 时，将添加官方签名源，软件包可能启动 Docker 和 containerd。'
+                message '请先放行 TCP 80/443 和 UDP 8443。安装器不会添加 UFW 入站规则。'
+                export DEBIAN_FRONTEND=noninteractive
+            fi
             install_prerequisites git git curl curl openssl openssl
             local min_disk=6291456
             if ((has_node)); then min_disk=8388608; fi
@@ -1445,11 +1498,12 @@ main_vps() {
                     panel_check_owned
                 fi
                 if ((has_node)); then node_prepare; fi
-                if ((has_panel)); then panel_prepare; fi
+                # Keep verified node artifacts even if preparing the panel is interrupted.
                 if [[ "$candidate" != "$releases/$revision" ]]; then
                     private_directory "$prepared"
                     publish_candidate "$prepared"
                 fi
+                if ((has_panel)); then panel_prepare; fi
                 message "已为 $mode 模式准备提交 $revision。请保留当前源码目录和提交。"
                 if ((has_panel)); then message '准备配置时，先把域名解析指向这台 VPS。'; fi
                 message '在同一源码目录运行 sudo bash ./install.sh vps，选择同一部署模式并完成设置。'
@@ -1467,7 +1521,7 @@ main_vps() {
                 panel_preflight
             fi
             node_bootstrap_preflight
-            vpn_ufw_confirm
+            if ((!quick_install)); then vpn_ufw_confirm; fi
             if [[ -n "$node_bootstrap_protocol" && ! -f "$candidate/panel/app/Console/Commands/ProvisionLocalNode.php" ]]; then
                 die '所选版本没有本机自动登记功能。请用支持此功能的版本，或选择 --no-init-node。'
             fi

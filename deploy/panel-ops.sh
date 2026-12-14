@@ -113,6 +113,7 @@ panel_preflight() {
         if [[ "$panel_web_mode" == nginx && -z "$panel_ipv4$panel_ipv6" ]]; then
             panel_valid_domain "$panel_domain" || { panel_fail '请先输入有效的面板域名。'; return 1; }
             if ! panel_web_detect_ips; then
+                ((!quick_install)) || { panel_fail '请核对 DNS。使用 NAT 的 VPS 可改用 sudo bash ./install.sh vps 并填写云控制台显示的公网 IP。'; return 1; }
                 [[ -t 0 ]] || return 1
                 printf '请输入云控制台显示的公网 IPv4（仅 IPv6 时留空）：' >&2; IFS= read -r panel_ipv4 || return 1
                 printf '公网 IPv6（没有时留空）：' >&2; IFS= read -r panel_ipv6 || return 1
@@ -727,9 +728,16 @@ panel_backup() (
 
 panel_install_admin() {
     local login admin_password confirm_password browser_setup=0 result=0 choice
+    local setup_intent="$pending/admin-browser-setup"
     local LC_ALL=C
     login="$admin_account"
-    if ((wizard && !resume_initialization)) && [[ -t 1 ]]; then
+    if ((resume_initialization)) && [[ -e "$setup_intent" || -L "$setup_intent" ]]; then
+        secret_file "$setup_intent" && cmp -s -- "$backup_dir/mode" "$setup_intent" ||
+            { panel_fail '首装网页改密记录无法核对。请保留待恢复目录。'; return 1; }
+        browser_setup=1
+    elif ((quick_install)); then
+        browser_setup=1
+    elif ((wizard)) && [[ -t 1 ]]; then
         printf '在网站里设置正式管理员密码？临时登录凭据只显示在此终端。[y/N]：' >&2
         IFS= read -r choice || return 1
         if [[ "$choice" == [yY] ]]; then browser_setup=1; fi
@@ -737,11 +745,13 @@ panel_install_admin() {
     if [[ -n "$admin_password_file" ]]; then
         admin_password="$(cat -- "$admin_password_file")" || return 1
         confirm_password="$admin_password"
-    elif ((browser_setup)); then
+    elif ((browser_setup && !resume_initialization)); then
         login=setup-admin
         admin_password="$(openssl rand -hex 24)" || return 1
         admin_password="Aa1!$admin_password"
         confirm_password="$admin_password"
+        # Persist the choice before the password is displayed or the admin is created.
+        atomic_file "$backup_dir/mode" "$setup_intent" 0600 || return 1
         printf '请私下保存首装登录凭据。若安装中断，续装需要这组凭据。\n用户名：%s\n临时密码：%s\n网站启用后，打开 https://%s/account 登录并设置正式密码，再访问管理后台。\n' \
             "$login" "$admin_password" "${panel_user_domain:-$panel_domain}" > /dev/tty || return 1
     else
