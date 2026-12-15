@@ -21,7 +21,9 @@ final class SessionController
         $identifier = trim($request->validate(['identifier' => ['required', 'string', 'max:64']])['identifier']);
         $request->merge(str_contains($identifier, '@') ? ['email' => $identifier, 'username' => null] : ['username' => $identifier, 'email' => null]);
         $form = $this->validatedRequest($request, AuthLogin::class);
-        return $this->acceptAuthentication($request, $controller->login($form));
+        return $this->acceptAuthentication(
+            $request, $controller->login($form), adminLogin: $request->query('login') === 'admin'
+        );
     }
 
     public function exchange(Request $request, AuthController $controller): RedirectResponse
@@ -51,13 +53,20 @@ final class SessionController
         }
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+        if ($request->user()->is_admin) {
+            return redirect()->route('portal.account', ['login' => 'admin'])
+                ->with('status', '密码已修改，请用新密码登录管理后台。');
+        }
         return redirect()->route('portal.account')->with('status', '密码已修改，请重新登录。');
     }
 
-    private function acceptAuthentication(Request $request, JsonResponse $response, ?string $section = null): RedirectResponse
-    {
+    private function acceptAuthentication(
+        Request $request, JsonResponse $response, ?string $section = null, bool $adminLogin = false
+    ): RedirectResponse {
         if (!$response->isSuccessful()) {
-            return $this->failure($response);
+            $data = $response->getData(true);
+            return redirect()->route('portal.account', $adminLogin ? ['login' => 'admin'] : [])
+                ->withErrors(['portal' => $data['message'] ?? '操作失败，请重试。']);
         }
         $data = $response->getData(true);
         $authorization = $data['data']['auth_data'] ?? null;
@@ -74,12 +83,6 @@ final class SessionController
         if (is_string($authorization) && str_starts_with($authorization, 'Bearer ')) {
             PersonalAccessToken::findToken(substr($authorization, 7))?->delete();
         }
-    }
-
-    private function failure(JsonResponse $response): RedirectResponse
-    {
-        $data = $response->getData(true);
-        return redirect()->route('portal.account')->withErrors(['portal' => $data['message'] ?? '操作失败，请重试。']);
     }
 
     private function validatedRequest(Request $request, string $class): FormRequest

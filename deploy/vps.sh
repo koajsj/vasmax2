@@ -18,6 +18,7 @@ github_token="$deploy_config/github-read-token"
 remote=git@github.com:koajsj/vasmax2.git
 operation="${1:-help}"
 wizard=0 quick_install=0
+apt_install_options=()
 if (($# == 0)) && [[ -t 0 && -t 1 ]]; then
     operation=install
     wizard=1
@@ -307,7 +308,8 @@ install_prerequisites() {
         return 1
     fi
     case "$OS_TYPE" in
-        debian|ubuntu) apt-get update && apt-get install -y --no-install-recommends "${needed[@]}" ca-certificates ;;
+        debian|ubuntu) apt-get update &&
+            apt-get "${apt_install_options[@]}" install -y --no-install-recommends "${needed[@]}" ca-certificates ;;
         *) local manager=yum; if command -v dnf >/dev/null; then manager=dnf; fi
            "$manager" install -y "${needed[@]}" ca-certificates ;;
     esac
@@ -549,6 +551,12 @@ publish_candidate() {
         sync -f "$candidate" && mv -T -- "$candidate" "$destination/$revision" || return 1
         candidate="$destination/$revision"
         sync "$destination" "$source_parent"
+    fi
+}
+
+cache_prepared_candidate() {
+    if [[ "$candidate" != "$releases/$revision" ]]; then
+        private_directory "$prepared" && publish_candidate "$prepared"
     fi
 }
 
@@ -1466,7 +1474,9 @@ main_vps() {
                 message "将为 $panel_domain 安装面板和 Hysteria2（UDP 8443），签发 HTTPS 证书并初始化数据库。"
                 message '将安装缺少的依赖。受支持的全新 Debian 或 Ubuntu 主机缺少 Docker 时，将添加官方签名源，软件包可能启动 Docker 和 containerd。'
                 message '请先放行 TCP 80/443 和 UDP 8443。安装器不会添加 UFW 入站规则。'
-                export DEBIAN_FRONTEND=noninteractive
+                export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 UCF_FORCE_CONFFOLD=1
+                apt_install_options=(-o Dpkg::Options::=--force-confold)
+                exec </dev/null
             fi
             install_prerequisites git git curl curl openssl openssl
             local min_disk=6291456
@@ -1483,6 +1493,10 @@ main_vps() {
                 fi
             fi
             if ((has_node)); then node_check_lease_target "$candidate"; fi
+            if ((quick_install)) && [[ ! -e "$candidate/node-artifacts" && ! -L "$candidate/node-artifacts" ]]; then
+                node_install_go
+                node_go_bootstrap >/dev/null
+            fi
             if [[ -n "$resource_profile" && -n "$previous" ]]; then
                 die '资源档位参数只用于首次配置。'
             fi
@@ -1499,10 +1513,7 @@ main_vps() {
                 fi
                 if ((has_node)); then node_prepare; fi
                 # Keep verified node artifacts even if preparing the panel is interrupted.
-                if [[ "$candidate" != "$releases/$revision" ]]; then
-                    private_directory "$prepared"
-                    publish_candidate "$prepared"
-                fi
+                cache_prepared_candidate
                 if ((has_panel)); then panel_prepare; fi
                 message "已为 $mode 模式准备提交 $revision。请保留当前源码目录和提交。"
                 if ((has_panel)); then message '准备配置时，先把域名解析指向这台 VPS。'; fi
@@ -1527,6 +1538,7 @@ main_vps() {
             fi
             set_step staging '准备候选版本与组件工件。'
             if ((has_node)); then node_prepare; fi
+            if ((quick_install)); then cache_prepared_candidate; fi
             if ((has_panel)); then panel_prepare; panel_publish_assets; fi
             publish_candidate
             set_step backup '记录运行状态并封存更新前的数据。'

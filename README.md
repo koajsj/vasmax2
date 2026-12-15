@@ -12,7 +12,7 @@ SSH 登录 VPS，把 `vpn.example.com` 替换成自己的域名，然后执行�
 git clone --depth 1 --branch main https://github.com/koajsj/vasmax2.git "$HOME/vasmax2" && sudo bash "$HOME/vasmax2/install.sh" vps quick vpn.example.com --confirm-install
 ```
 
-安装完成后，用终端显示的临时凭据打开 `https://你的域名/account` 设置正式密码，再登录 `https://你的域名/admin/`。
+安装完成后，用终端显示的临时凭据打开 `https://你的域名/account?login=admin` 设置正式密码，再用新密码登录 `https://你的域名/admin/`。
 
 已经拉取仓库时，直接运行上面 `sudo bash` 开头的部分。旧入口下载 404 时也用这条命令。若终端提示存在未完成的安装事务，按续装说明处理。 [续装与回滚](deploy/VPS.md#恢复暂存与版本回滚)
 
@@ -37,7 +37,7 @@ sudo bash /var/lib/vasmax2/current/install.sh vps setup-code
 
 - **修改安装后的设置。** 在后台的 **用户管理** 调整用户配额和设备上限，在 **节点管理** 编辑节点并核对同步状态。用户可在 **账户安全** 改密码，在 **设备管理** 停用丢失的设备。网站域名、证书和 VPS 资源档位按运维文档调整，升级会沿用现有配置。 [更换域名与证书](docs/WEB_ACCESS_SETUP.md#7-域名更换与代理回滚) · [调整资源档位](docs/LOW_RESOURCE_VPS.md)
 - 更新或回滚前先备份，按运维手册使用固定的新版安装器。异地恢复需要独立保存的清单摘要。 [更新、备份与恢复](deploy/VPS.md#更新及日常操作)
-- 首次安装中断后回到原安装目录。还在检查环境、拉取或准备安装文件时中断，可以重跑原命令。若终端提示有未完成事务，按提示执行 `sudo bash ./install.sh vps recover` 或 `sudo bash ./install.sh vps recover --resume-initialization`。已创建管理员时使用同一个账号和密码。 [续装与回滚](deploy/VPS.md#恢复暂存与版本回滚) · [常见故障](deploy/VPS.md#常见失败)
+- 首次安装中断后回到原安装目录。还在检查环境、拉取或准备安装文件时中断，可以重跑原命令。若终端提示有未完成事务，按提示执行 `sudo bash ./install.sh vps recover` 或 `sudo bash ./install.sh vps recover --resume-initialization`。已创建管理员时使用同一账号及当前密码。 [续装与回滚](deploy/VPS.md#恢复暂存与版本回滚) · [常见故障](deploy/VPS.md#常见失败)
 - 仅节点、仅面板、低配 VPS 和自定义反代见进阶文档。 [部署目录](deploy/README.md) · [资源档位](docs/LOW_RESOURCE_VPS.md) · [网站配置](docs/WEB_ACCESS_SETUP.md)
 
 ## 项目结构

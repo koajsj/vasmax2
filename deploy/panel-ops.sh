@@ -164,7 +164,7 @@ panel_check_admin_input() {
             [[ "$(stat -c %s "$admin_password_file")" -le 512 ]] ||
             { panel_fail '非交互式初始化需要有效管理员用户名或邮箱及 root 私有的密码文件。'; return 1; }
     else
-        [[ -t 0 ]] || { panel_fail '无终端时请提供 --admin-account 和 --admin-password-file。'; return 1; }
+        ((quick_install)) || [[ -t 0 ]] || { panel_fail '无终端时请提供 --admin-account 和 --admin-password-file。'; return 1; }
     fi
 }
 
@@ -742,6 +742,10 @@ panel_install_admin() {
         IFS= read -r choice || return 1
         if [[ "$choice" == [yY] ]]; then browser_setup=1; fi
     fi
+    if ((browser_setup && !resume_initialization)); then
+        # Persist the choice before reading or displaying credentials.
+        atomic_file "$backup_dir/mode" "$setup_intent" 0600 || return 1
+    fi
     if [[ -n "$admin_password_file" ]]; then
         admin_password="$(cat -- "$admin_password_file")" || return 1
         confirm_password="$admin_password"
@@ -750,20 +754,25 @@ panel_install_admin() {
         admin_password="$(openssl rand -hex 24)" || return 1
         admin_password="Aa1!$admin_password"
         confirm_password="$admin_password"
-        # Persist the choice before the password is displayed or the admin is created.
-        atomic_file "$backup_dir/mode" "$setup_intent" 0600 || return 1
-        printf '请私下保存首装登录凭据。若安装中断，续装需要这组凭据。\n用户名：%s\n临时密码：%s\n网站启用后，打开 https://%s/account 登录并设置正式密码，再访问管理后台。\n' \
-            "$login" "$admin_password" "${panel_user_domain:-$panel_domain}" > /dev/tty || return 1
+        printf '请私下保存首装登录凭据。若安装中断，续装需要这组凭据。\n用户名：%s\n临时密码：%s\n网站启用后，打开 https://%s/account?login=admin 登录并设置正式密码，再访问管理后台。\n' \
+            "$login" "$admin_password" "${panel_admin_domain:-$panel_domain}" > /dev/tty || return 1
     else
         printf '管理员用户名或邮箱：' >&2; IFS= read -r login || return 1
-        printf '设置管理员密码：' >&2; IFS= read -rs admin_password || return 1; printf '\n' >&2
+        if ((resume_initialization)); then
+            printf '管理员当前密码（尚未创建账号时输入要设置的新密码）：' >&2
+        else
+            printf '设置管理员密码：' >&2
+        fi
+        IFS= read -rs admin_password || return 1; printf '\n' >&2
         printf '再次输入管理员密码：' >&2; IFS= read -rs confirm_password || return 1; printf '\n' >&2
     fi
     login="${login,,}"
     panel_valid_admin_account "$login" || { panel_fail '管理员用户名或邮箱无效。'; return 1; }
-    if [[ "$admin_password" != "$confirm_password" || "$admin_password" == *$'\n'* || "$admin_password" == *$'\r'* ||
-        "${#admin_password}" -lt 12 || "${#admin_password}" -gt 128 ]] || ! [[ "$admin_password" =~ [a-z] && "$admin_password" =~ [A-Z] && "$admin_password" =~ [0-9] && "$admin_password" =~ [^a-zA-Z0-9[:space:]] ]]; then
-        unset admin_password confirm_password; panel_fail '密码需一致且包含大小写字母、数字及标点，长度 12–128。'; return 1
+    if [[ -z "$admin_password" || "$admin_password" != "$confirm_password" ||
+        "$admin_password" == *$'\n'* || "$admin_password" == *$'\r'* || "${#admin_password}" -gt 512 ]]; then
+        unset admin_password confirm_password
+        panel_fail '请提供一致的非空单行密码，最多 512 字节。'
+        return 1
     fi
     unset confirm_password
     printf '%s' "$admin_password" | panel_compose run --rm -T --no-deps -e "ADMIN_ACCOUNT=$login" \
@@ -784,23 +793,32 @@ panel_install_admin() {
                 || !App\Services\Auth\WebCredentials::verifies($password, $existing)) {
                 fwrite(STDERR, "已存在管理员，停止初始化。\n"); exit(1);
             }
-        } elseif (!Illuminate\Support\Facades\DB::transaction(static function () use ($email, $password, $account): bool {
-            if (!App\Console\Commands\XboardInstall::registerAdmin($email, $password, $email === null ? $account : null)) {
-                return false;
-            }
-            if (getenv("ADMIN_BROWSER_SETUP") === "1") {
-                $admin = App\Models\User::where("is_admin", 1)->where("username", $account)->firstOrFail();
-                $admin->must_change_password = true;
-                $admin->saveOrFail();
-            }
-            return true;
-        })) { exit(1); }
+        } else {
+            $validator = Illuminate\Support\Facades\Validator::make(
+                ["password" => $password, "password_confirmation" => $password],
+                ["password" => App\Services\Auth\WebCredentials::passwordRules()]
+            );
+            if ($validator->fails()) { exit(78); }
+            if (!Illuminate\Support\Facades\DB::transaction(static function () use ($email, $password, $account): bool {
+                if (!App\Console\Commands\XboardInstall::registerAdmin($email, $password, $email === null ? $account : null)) {
+                    return false;
+                }
+                if (getenv("ADMIN_BROWSER_SETUP") === "1") {
+                    $admin = App\Models\User::where("is_admin", 1)
+                        ->where($email === null ? "username" : "email", $account)->firstOrFail();
+                    $admin->must_change_password = true;
+                    $admin->saveOrFail();
+                }
+                return true;
+            })) { exit(1); }
+        }
         unset($password);
         $command = Illuminate\Support\Facades\Artisan::all()["xboard:install"];
         App\Console\Commands\XboardInstall::restoreProtectedPlugins($command);
         App\Services\Plugin\PluginManager::installDefaultPlugins();
     ' >/dev/null 2>&1 || result=$?
     unset admin_password
+    if ((result == 78)); then panel_fail '新密码须为 12–128 字符，包含大小写字母、数字和符号。'; fi
     return "$result"
 }
 

@@ -806,7 +806,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
                         {error}
                     </p>
                 )}
-                {passwordSetup && <a href="/account">前往个人中心修改密码</a>}
+                {passwordSetup && <a href="/account?login=admin">前往管理员改密</a>}
                 {captchaError && <p className="error" role="alert">{captchaError}</p>}
                 {captchaError && <Button type="button" variant="outline" disabled={busy || captchaLoading}
                     onClick={() => void refresh()}>重试加载验证码</Button>}

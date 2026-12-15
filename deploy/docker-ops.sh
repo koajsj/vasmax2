@@ -51,7 +51,7 @@ panel_install_docker_if_requested() (
         -o Acquire::Check-Valid-Until=true -o APT::Get::AllowUnauthenticated=false)
     if ! command -v gpg >/dev/null; then
         apt-get "${apt_policy[@]}" -o APT::Update::Error-Mode=any update &&
-            apt-get "${apt_policy[@]}" install -y --no-install-recommends --no-remove gnupg ca-certificates || return 1
+            apt-get "${apt_policy[@]}" "${apt_install_options[@]}" install -y --no-install-recommends --no-remove gnupg ca-certificates || return 1
     fi
     curl --disable -fsS --proto '=https' --connect-timeout 10 --max-time 60 --max-filesize 65536 \
         -o "$work/key.asc" "$base/gpg" || return 1
@@ -97,7 +97,7 @@ panel_install_docker_if_requested() (
         fi
         versions+=("$package=$version")
     done
-    apt-get "${apt_policy[@]}" install -y --no-install-recommends --no-remove "${versions[@]}" || return 1
+    apt-get "${apt_policy[@]}" "${apt_install_options[@]}" install -y --no-install-recommends --no-remove "${versions[@]}" || return 1
     panel_check_engine || return 1
     message 'Docker 版本已核对。后续由面板预检核对 Compose、服务和磁盘。'
 )

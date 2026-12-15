@@ -35,7 +35,10 @@ final class DashboardController extends Controller
 
         $user = $request->user();
         if (!$user) {
-            $captchaRequest = Request::create('/api/v2/captcha/bundle', 'GET', ['scene' => 'frontend']);
+            $adminLogin = $request->query('login') === 'admin';
+            $captchaRequest = Request::create('/api/v2/captcha/bundle', 'GET', [
+                'scene' => $adminLogin ? 'admin' : 'frontend',
+            ]);
             $key = 'portal-captcha:' . $request->ip();
             $captcha = RateLimiter::attempt($key, 30,
                 static fn () => app(LocalCaptchaController::class)->bundle($captchaRequest)->getData(true)['data']);
@@ -43,6 +46,7 @@ final class DashboardController extends Controller
                 throw new ThrottleRequestsException('验证码请求过多。', null, ['Retry-After' => RateLimiter::availableIn($key)]);
             }
             return response()->view('portal.login', [
+                'adminLogin' => $adminLogin,
                 'captcha' => $captcha,
                 'captchaSiteKeys' => [
                     'turnstile' => admin_setting('turnstile_site_key', ''),

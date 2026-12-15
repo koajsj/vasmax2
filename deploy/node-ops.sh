@@ -275,9 +275,14 @@ node_provision_local() {
     message "已登记本机 ${settings[1]} 节点，签名确认和订阅可用性以面板实际回执为准。"
 }
 
-node_go() {
-    local version="$1" bootstrap goroot bootstrap_version
-    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+node_install_go() {
+    local package=golang
+    if [[ "$OS_TYPE" == debian || "$OS_TYPE" == ubuntu ]]; then package=golang-go; fi
+    install_prerequisites go "$package"
+}
+
+node_go_bootstrap() {
+    local bootstrap bootstrap_version
     bootstrap="$(command -v go)" || { die '请预先安装支持 GOTOOLCHAIN 的 Go 引导工具链。'; return 1; }
     bootstrap_version="$(env -u GOROOT GOENV=off GOTOOLCHAIN=local "$bootstrap" env GOVERSION)" || return 1
     if [[ ! "$bootstrap_version" =~ ^go([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]] ||
@@ -285,6 +290,13 @@ node_go() {
         die "Go 引导工具链需要 1.21 以上的正式版，当前为 $bootstrap_version。请使用官方发行版或受信任的软件源。"
         return 1
     fi
+    printf '%s\n' "$bootstrap"
+}
+
+node_go() {
+    local version="$1" bootstrap goroot
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    bootstrap="$(node_go_bootstrap)" || return 1
     goroot="$(env -u GOROOT -u GOFLAGS -u GOWORK -u GOPRIVATE -u GONOSUMDB -u GONOPROXY \
         GOTOOLCHAIN="go$version" GOENV=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org "$bootstrap" env GOROOT)" || return 1
     [[ "$goroot" == /* && "$(env -u GOROOT GOENV=off GOTOOLCHAIN=local "$goroot/bin/go" env GOVERSION)" == "go$version" ]] || return 1
@@ -434,11 +446,10 @@ node_installed_verify() {
 }
 
 node_prepare() {
-    local dir="$candidate/node-artifacts" output tool toolchain type version build_jobs go_package=golang
+    local dir="$candidate/node-artifacts" output tool toolchain type version build_jobs
     if [[ ! -e "$dir" && ! -L "$dir" ]]; then
         [[ "$operation" != rollback ]] || die '历史提交缺少已安装的节点工件。'
-        if [[ "$OS_TYPE" == debian || "$OS_TYPE" == ubuntu ]]; then go_package=golang-go; fi
-        install_prerequisites go "$go_package"
+        node_install_go
         output="$(mktemp -d "$stage/.node-artifacts.XXXXXXXX")"
         toolchain="$(awk '$1=="go" {print $2}' "$candidate/go.mod")"
         tool="$(node_go "$toolchain")" || die "无法取得 Go $toolchain。"
