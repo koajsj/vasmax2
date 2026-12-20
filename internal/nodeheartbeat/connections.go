@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"sort"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -52,12 +53,11 @@ func (c *Client) RunConnections(ctx context.Context, logger *logrus.Logger, secr
 	var receipt *connectionReceipt
 	for ctx.Err() == nil {
 		connections, err := core.Snapshot(ctx)
-		rows := make([]singboxconn.Connection, 0, len(connections))
-		for _, conn := range connections {
-			rows = append(rows, conn)
+		ids := slices.Sorted(maps.Keys(connections))
+		rows := make([]singboxconn.Connection, min(len(ids), visibleConnections))
+		for i := range rows {
+			rows[i] = connections[ids[i]]
 		}
-		sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
-		rows = rows[:min(len(rows), visibleConnections)]
 		body, _ := json.Marshal(struct {
 			Available   bool                     `json:"available"`
 			Count       int                      `json:"count"`

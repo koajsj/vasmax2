@@ -3,9 +3,8 @@
 namespace App\Http\Controllers\Portal;
 
 use App\Http\Controllers\Controller;
-use App\Http\Controllers\V1\User\NoticeController;
-use App\Http\Controllers\V1\User\UserController;
-use App\Http\Controllers\V2\LocalCaptchaController;
+use App\Models\Notice;
+use App\Services\CaptchaService;
 use App\Http\Controllers\V2\VasmaXConnectionController;
 use App\Models\User;
 use App\Models\VasmaXDevice;
@@ -36,23 +35,15 @@ final class DashboardController extends Controller
         $user = $request->user();
         if (!$user) {
             $adminLogin = $request->query('login') === 'admin';
-            $captchaRequest = Request::create('/api/v2/captcha/bundle', 'GET', [
-                'scene' => $adminLogin ? 'admin' : 'frontend',
-            ]);
             $key = 'portal-captcha:' . $request->ip();
             $captcha = RateLimiter::attempt($key, 30,
-                static fn () => app(LocalCaptchaController::class)->bundle($captchaRequest)->getData(true)['data']);
+                static fn () => app(CaptchaService::class)->bundle($adminLogin ? 'admin' : 'frontend'));
             if ($captcha === false) {
                 throw new ThrottleRequestsException('验证码请求过多。', null, ['Retry-After' => RateLimiter::availableIn($key)]);
             }
             return response()->view('portal.login', [
                 'adminLogin' => $adminLogin,
                 'captcha' => $captcha,
-                'captchaSiteKeys' => [
-                    'turnstile' => admin_setting('turnstile_site_key', ''),
-                    'recaptcha-v3' => admin_setting('recaptcha_v3_site_key', ''),
-                    'recaptcha' => admin_setting('recaptcha_site_key', ''),
-                ],
             ])->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
         }
 
@@ -79,11 +70,11 @@ final class DashboardController extends Controller
                 'last_activity_at' => app(FlowConnectionHistory::class)->activity((int) $user->id)->max('last_observed_at'),
                 'period_traffic' => $periodTraffic,
             ];
-            $data['connectionSummary'] = app(VasmaXConnectionController::class)->ownSummary($request)->getData(true)['data'];
+            $data['connectionSummary'] = app(VasmaXConnectionController::class)->summaryFor($user);
         } elseif ($section === 'subscription') {
             $selectedDevice = $input['device'] ?? '';
             try {
-                $subscription = $catalog->forUser($user, $request);
+                $subscription = $catalog->preview($user, $request);
             } catch (ModelNotFoundException $error) {
                 if ($selectedDevice === '' || $error->getModel() !== VasmaXDevice::class) {
                     throw $error;
@@ -91,14 +82,6 @@ final class DashboardController extends Controller
                 $selectedDevice = '';
                 $subscription = ['status' => 'device_unavailable', 'formats' => [], 'groups' => []];
             }
-            unset($subscription['subscribe_url']);
-            foreach ($subscription['formats'] as &$format) unset($format['url']);
-            unset($format);
-            foreach ($subscription['groups'] as &$group) {
-                foreach ($group['formats'] as &$format) unset($format['url']);
-                unset($format);
-            }
-            unset($group);
             $data['catalog'] = $subscription;
             $data['devices'] = $this->devices($user, $page, includeTelemetry: false);
             $data['selectedDevice'] = $selectedDevice;
@@ -111,17 +94,17 @@ final class DashboardController extends Controller
             $data['registrationKey'] = (string) Str::uuid();
         } elseif ($section === 'security') {
             $data['history'] = $passwordOnly ? ['items' => [], 'has_more' => false]
-                : app(UserController::class)->loginHistory($request)->getData(true)['data'];
+                : $user->loginHistory($page);
             $data['historyPage'] = $page;
         } else {
-            $response = app(NoticeController::class)->fetch($request)->getData(true);
             $current = (int) ($input['current'] ?? 1);
-            if (!$response['data'] && $current > 1) {
-                $request->query->set('current', 1);
-                $response = app(NoticeController::class)->fetch($request)->getData(true);
+            $notices = Notice::publishedPage($current);
+            if ($notices->isEmpty() && $current > 1) {
                 $current = 1;
+                $notices = Notice::publishedPage($current);
             }
-            foreach ($response['data'] as &$notice) {
+            $items = $notices->getCollection()->toArray();
+            foreach ($items as &$notice) {
                 $parts = parse_url($notice['img_url'] ?? '');
                 $notice['image'] = is_array($parts) && !isset($parts['user']) && !isset($parts['pass'])
                     && isset($parts['host'], $parts['scheme'])
@@ -130,7 +113,7 @@ final class DashboardController extends Controller
                 unset($notice['img_url']);
             }
             unset($notice);
-            $data['notices'] = ['items' => $response['data'], 'page' => $current, 'has_more' => $current < $response['last_page']];
+            $data['notices'] = ['items' => $items, 'page' => $current, 'has_more' => $notices->hasMorePages()];
         }
 
         $view = $section === 'subscription' ? 'subscriptions' : $section;

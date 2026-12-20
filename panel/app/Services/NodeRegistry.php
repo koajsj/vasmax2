@@ -46,17 +46,8 @@ class NodeRegistry
             'timestamp' => time(),
         ]);
 
-        $conn->send($payload);
-        return true;
-    }
-
-    /**
-     * Get the connection for a node by ID, checking if it's still alive.
-     */
-    public static function isOnline(int $nodeId): bool
-    {
-        $conn = self::get($nodeId);
-        return $conn !== null && $conn->getStatus() === TcpConnection::STATUS_ESTABLISHED;
+        // Workerman returns null for buffered data, false for a failed send.
+        return $payload !== false && $conn->send($payload) !== false;
     }
 
     /**

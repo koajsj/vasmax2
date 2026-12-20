@@ -17,7 +17,6 @@ func (v *VMessWSTLS) Name() string          { return "vmess_ws_tls" }
 func (v *VMessWSTLS) CoreType() string      { return "xray" }
 func (v *VMessWSTLS) DefaultPort() int      { return 31301 }
 func (v *VMessWSTLS) TransportType() string { return "ws" }
-func (v *VMessWSTLS) IsCDNCompatible() bool { return true }
 
 func (v *VMessWSTLS) GenerateInbound(params *InboundParams) (json.RawMessage, error) {
 	// WS 协议走 Nginx 反代，Nginx 终结 TLS，后端不需要 TLS
@@ -42,15 +41,6 @@ func (v *VMessWSTLS) GenerateInbound(params *InboundParams) (json.RawMessage, er
 		},
 	}
 	return marshalXrayInbound(inbound, params)
-}
-
-func (v *VMessWSTLS) GenerateUserEntry(user *api.User) (json.RawMessage, error) {
-	entry := map[string]interface{}{
-		"id":       user.UUID,
-		"email":    user.AuthName(),
-		"security": "auto",
-	}
-	return json.Marshal(entry)
 }
 
 func (v *VMessWSTLS) GenerateURI(user *api.User, info *ServerInfo) string {
@@ -138,7 +128,6 @@ func (v *VMessHTTPUpgradeTLS) Name() string          { return "vmess_httpupgrade
 func (v *VMessHTTPUpgradeTLS) CoreType() string      { return "xray" }
 func (v *VMessHTTPUpgradeTLS) DefaultPort() int      { return 31302 }
 func (v *VMessHTTPUpgradeTLS) TransportType() string { return "httpupgrade" }
-func (v *VMessHTTPUpgradeTLS) IsCDNCompatible() bool { return true }
 
 func (v *VMessHTTPUpgradeTLS) GenerateInbound(params *InboundParams) (json.RawMessage, error) {
 	// HTTPUpgrade 协议走 Nginx 反代，Nginx 终结 TLS，后端不需要 TLS
@@ -164,15 +153,6 @@ func (v *VMessHTTPUpgradeTLS) GenerateInbound(params *InboundParams) (json.RawMe
 		},
 	}
 	return marshalXrayInbound(inbound, params)
-}
-
-func (v *VMessHTTPUpgradeTLS) GenerateUserEntry(user *api.User) (json.RawMessage, error) {
-	entry := map[string]interface{}{
-		"id":       user.UUID,
-		"email":    user.AuthName(),
-		"security": "auto",
-	}
-	return json.Marshal(entry)
 }
 
 func (v *VMessHTTPUpgradeTLS) GenerateURI(user *api.User, info *ServerInfo) string {

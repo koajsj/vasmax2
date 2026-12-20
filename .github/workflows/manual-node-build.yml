@@ -2,6 +2,11 @@ name: Build node for review
 
 on:
   workflow_dispatch:
+    inputs:
+      confirm_public_artifacts:
+        description: Allow candidate files, logs and SBOMs to be visible in a public repository
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,12 +18,17 @@ jobs:
         arch: [amd64, arm64]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Require explicit consent for public candidate builds
+        if: github.event.repository.private != true && inputs.confirm_public_artifacts != true
+        run: |
+          echo "::error::Use a private repository or explicitly confirm public artifact visibility."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check immutable candidate input
         run: bash scripts/candidate-provenance.sh check-source
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           check-latest: true
@@ -29,6 +39,7 @@ jobs:
           GOARCH: ${{ matrix.arch }}
           CGO_ENABLED: '0'
           GOTOOLCHAIN: local
+          GOWORK: "off"
         run: |
           set -euo pipefail
           CANDIDATE_VERSION="$(<VERSION)"
@@ -38,7 +49,7 @@ jobs:
           go build -mod=readonly -trimpath -buildvcs=true -ldflags "-X main.version=${CANDIDATE_VERSION}" -o "$RUNNER_TEMP/vasmax2-output/$asset" ./cmd/vasmax
           cd "$RUNNER_TEMP/vasmax2-output"
           sha256sum "$asset" > "$asset.sha256"
-      - name: Generate private SPDX SBOM
+      - name: Generate candidate SPDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
           file: ${{ runner.temp }}/vasmax2-output/VasmaX_linux_${{ matrix.arch }}
@@ -54,4 +65,5 @@ jobs:
         with:
           name: node-${{ matrix.arch }}
           path: ${{ runner.temp }}/vasmax2-output/
+          retention-days: 7
           if-no-files-found: error

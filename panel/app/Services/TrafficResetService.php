@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\User;
 use App\Models\Plan;
+use App\Models\Setting;
 use App\Models\TrafficResetLog;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +17,13 @@ use App\Services\Plugin\HookManager;
  */
 class TrafficResetService
 {
+  public static function systemResetMethod(): int
+  {
+    // Reset decisions must not use cached defaults during a cache outage.
+    return (int) (Setting::where('name', 'reset_traffic_method')->value('value')
+      ?? config('v2board.reset_traffic_method') ?? Plan::RESET_TRAFFIC_MONTHLY);
+  }
+
   /**
    * Check if a user's traffic should be reset and perform the reset.
    */
@@ -35,10 +43,11 @@ class TrafficResetService
   {
     try {
       $performed = DB::transaction(function () use ($user, $triggerSource, $metadata): bool {
-        $target = $user;
-        $user = User::lockForUpdate()->findOrFail($target->id);
-        if (in_array($triggerSource, [TrafficResetLog::SOURCE_AUTO, TrafficResetLog::SOURCE_CRON, TrafficResetLog::SOURCE_USER_ACCESS], true)
-          && !$user->shouldResetTraffic()) {
+        $user = User::lockForUpdate()->findOrFail($user->id);
+        $scheduled = in_array($triggerSource, [
+          TrafficResetLog::SOURCE_AUTO, TrafficResetLog::SOURCE_CRON, TrafficResetLog::SOURCE_USER_ACCESS,
+        ], true);
+        if ($scheduled && !$user->shouldResetTraffic()) {
           return false;
         }
         if ($triggerSource === TrafficResetLog::SOURCE_MANUAL && !$this->canReset($user)) {
@@ -51,7 +60,12 @@ class TrafficResetService
         $oldDownload = $user->d ?? 0;
         $oldTotal = $oldUpload + $oldDownload;
 
-        $nextResetTime = $this->calculateNextResetTime($user);
+        $method = $this->methodFor($user->plan);
+        $nextResetTime = $this->nextForMethod($user, $method);
+        if ($scheduled && $nextResetTime === null) {
+          $user->update(['next_reset_at' => null]);
+          return false;
+        }
 
         $user->update([
           'u' => 0,
@@ -62,7 +76,7 @@ class TrafficResetService
         ]);
 
         $this->recordResetLog($user, [
-          'reset_type' => $this->getResetTypeFromPlan($user->plan),
+          'reset_type' => $this->resetType($method),
           'trigger_source' => $triggerSource,
           'old_upload' => $oldUpload,
           'old_download' => $oldDownload,
@@ -83,7 +97,7 @@ class TrafficResetService
         });
         return true;
       });
-      if ($performed) {
+      if ($performed && $triggerSource !== TrafficResetLog::SOURCE_CRON) {
         $user->refresh();
       }
       return $performed;
@@ -106,22 +120,38 @@ class TrafficResetService
    */
   public function calculateNextResetTime(User $user): ?Carbon
   {
-    if (
-      !$user->plan
-      || $user->plan->reset_traffic_method === Plan::RESET_TRAFFIC_NEVER
-      || ($user->plan->reset_traffic_method === Plan::RESET_TRAFFIC_FOLLOW_SYSTEM
-        && (int) admin_setting('reset_traffic_method', Plan::RESET_TRAFFIC_MONTHLY) === Plan::RESET_TRAFFIC_NEVER)
-      || $user->expired_at === NULL
-    ) {
-      return null;
+    return $this->nextForMethod($user, $this->methodFor($user->plan));
+  }
+
+  private function methodFor(?Plan $plan): int
+  {
+    return $plan === null ? Plan::RESET_TRAFFIC_NEVER : ($plan->reset_traffic_method ?? self::systemResetMethod());
+  }
+
+  // The caller holds the plan lock in the policy write transaction.
+  public function reschedulePlan(Plan $plan, int $method): void
+  {
+    $users = User::where('plan_id', $plan->id)->lockForUpdate()->lazyById(100);
+    foreach ($users as $user) {
+      $this->rescheduleUser($user, $method);
     }
+  }
 
-    $resetMethod = $user->plan->reset_traffic_method;
-
-    if ($resetMethod === Plan::RESET_TRAFFIC_FOLLOW_SYSTEM) {
-      $resetMethod = (int) admin_setting('reset_traffic_method', Plan::RESET_TRAFFIC_MONTHLY);
+  public function rescheduleUser(User $user, ?int $method = null): void
+  {
+    $method ??= $this->methodFor($user->plan);
+    // A policy or expiry edit must not consume a due reset without recording it.
+    if ($method !== Plan::RESET_TRAFFIC_NEVER && $user->next_reset_at !== null && $user->next_reset_at <= time()) {
+      return;
     }
+    $user->next_reset_at = $this->nextForMethod($user, $method)?->timestamp;
+    if ($user->isDirty('next_reset_at')) {
+      $user->saveOrFail();
+    }
+  }
 
+  private function nextForMethod(User $user, int $resetMethod): ?Carbon
+  {
     $now = Carbon::now(config('app.timezone'));
 
     return match ($resetMethod) {
@@ -152,6 +182,9 @@ class TrafficResetService
    */
   private function getNextMonthlyReset(User $user, Carbon $from): Carbon
   {
+    if ($user->expired_at === null) {
+      return $this->getNextMonthFirstDay($from);
+    }
     $expiredAt = Carbon::createFromTimestamp($user->expired_at, config('app.timezone'));
     $resetDay = $expiredAt->day;
     $resetTime = [$expiredAt->hour, $expiredAt->minute, $expiredAt->second];
@@ -184,6 +217,9 @@ class TrafficResetService
    */
   private function getNextYearlyReset(User $user, Carbon $from): Carbon
   {
+    if ($user->expired_at === null) {
+      return $this->getNextYearFirstDay($from);
+    }
     $expiredAt = Carbon::createFromTimestamp($user->expired_at, config('app.timezone'));
     $resetMonth = $expiredAt->month;
     $resetDay = $expiredAt->day;
@@ -220,21 +256,8 @@ class TrafficResetService
     ]);
   }
 
-  /**
-   * Get the reset type from the user's plan.
-   */
-  private function getResetTypeFromPlan(?Plan $plan): string
+  private function resetType(int $resetMethod): string
   {
-    if (!$plan) {
-      return TrafficResetLog::TYPE_MANUAL;
-    }
-
-    $resetMethod = $plan->reset_traffic_method;
-
-    if ($resetMethod === Plan::RESET_TRAFFIC_FOLLOW_SYSTEM) {
-      $resetMethod = (int) admin_setting('reset_traffic_method', Plan::RESET_TRAFFIC_MONTHLY);
-    }
-
     return match ($resetMethod) {
       Plan::RESET_TRAFFIC_FIRST_DAY_MONTH => TrafficResetLog::TYPE_FIRST_DAY_MONTH,
       Plan::RESET_TRAFFIC_MONTHLY => TrafficResetLog::TYPE_MONTHLY,
@@ -258,133 +281,6 @@ class TrafficResetService
 
     foreach ($cacheKeys as $key) {
       Cache::forget($key);
-    }
-  }
-
-  /**
-   * Batch check and reset users. Processes all eligible users in batches.
-   */
-  public function batchCheckReset(int $batchSize = 100, ?callable $progressCallback = null): array
-  {
-    $startTime = microtime(true);
-    $totalResetCount = 0;
-    $totalProcessedCount = 0;
-    $batchNumber = 1;
-    $errors = [];
-    $lastProcessedId = 0;
-
-    try {
-      do {
-        $users = User::where('next_reset_at', '<=', time())
-          ->whereNotNull('next_reset_at')
-          ->where('id', '>', $lastProcessedId)
-          ->where(function ($query) {
-            $query->where('expired_at', '>', time())
-              ->orWhereNull('expired_at');
-          })
-          ->where('banned', 0)
-          ->whereNull('suspended_at')
-          ->whereNull('closed_at')
-          ->whereNotNull('plan_id')
-          ->orderBy('id')
-          ->limit($batchSize)
-          ->get();
-
-        if ($users->isEmpty()) {
-          break;
-        }
-
-        $batchResetCount = 0;
-
-        if ($progressCallback) {
-          $progressCallback([
-            'batch_number' => $batchNumber,
-            'batch_size' => $users->count(),
-            'total_processed' => $totalProcessedCount,
-          ]);
-        }
-
-        foreach ($users as $user) {
-          try {
-            if ($this->checkAndReset($user, TrafficResetLog::SOURCE_CRON)) {
-              $batchResetCount++;
-              $totalResetCount++;
-            }
-            $totalProcessedCount++;
-            $lastProcessedId = $user->id;
-          } catch (\Exception $e) {
-            $error = [
-              'user_id' => $user->id,
-              'exception' => $e::class,
-              'batch' => $batchNumber,
-              'timestamp' => now()->toDateTimeString(),
-            ];
-            $errors[] = $error;
-
-            $totalProcessedCount++;
-            $lastProcessedId = $user->id;
-          }
-        }
-
-        $batchNumber++;
-
-        if ($batchNumber % 10 === 0) {
-          gc_collect_cycles();
-        }
-
-        if ($batchNumber % 5 === 0) {
-          usleep(100000);
-        }
-
-      } while (true);
-
-    } catch (\Exception $e) {
-      Log::error('Batch traffic reset task failed with an exception', [
-        'exception' => $e::class,
-        'total_processed' => $totalProcessedCount,
-        'total_reset' => $totalResetCount,
-        'last_processed_id' => $lastProcessedId,
-      ]);
-
-      $errors[] = [
-        'type' => 'system_error',
-        'exception' => $e::class,
-        'batch' => $batchNumber,
-        'last_processed_id' => $lastProcessedId,
-        'timestamp' => now()->toDateTimeString(),
-      ];
-    }
-
-    $totalDuration = round(microtime(true) - $startTime, 2);
-
-    $result = [
-      'total_processed' => $totalProcessedCount,
-      'total_reset' => $totalResetCount,
-      'total_batches' => $batchNumber - 1,
-      'error_count' => count($errors),
-      'errors' => $errors,
-      'duration' => $totalDuration,
-      'batch_size' => $batchSize,
-      'last_processed_id' => $lastProcessedId,
-      'completed_at' => now()->toDateTimeString(),
-    ];
-
-    return $result;
-  }
-
-  /**
-   * Set the initial reset time for a new user.
-   */
-  public function setInitialResetTime(User $user): void
-  {
-    if ($user->next_reset_at !== null) {
-      return;
-    }
-
-    $nextResetTime = $this->calculateNextResetTime($user);
-
-    if ($nextResetTime) {
-      $user->update(['next_reset_at' => $nextResetTime->timestamp]);
     }
   }
 

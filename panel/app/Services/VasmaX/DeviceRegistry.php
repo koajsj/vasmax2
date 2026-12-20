@@ -19,7 +19,9 @@ final class DeviceRegistry
 
         return $this->devices($account)->whereNull('deleted_at')
             ->orderByDesc('created_at')->orderByDesc('id')
-            ->simplePaginate($perPage, ['*'], 'page', $page);
+            ->simplePaginate($perPage, [
+                'id', 'user_id', 'name', 'type', 'credential_version', 'created_at', 'revoked_at', 'deleted_at',
+            ], 'page', $page);
     }
 
     public function register(User $actor, ?int $targetId, string $name, string $type, string $idempotencyKey): VasmaXDevice

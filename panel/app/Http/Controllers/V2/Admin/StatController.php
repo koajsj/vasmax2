@@ -167,10 +167,7 @@ class StatController extends Controller
         $totalUsers = User::count();
 
         // Active users (users with valid subscription)
-        $activeUsers = User::query()->where('banned', false)
-            ->whereNull('suspended_at')->whereNull('closed_at')
-            ->where(fn ($query) => $query->where('expired_at', '>', time())->orWhereNull('expired_at'))
-            ->count();
+        $activeUsers = User::query()->proxyEligible()->count();
 
         // Previous month users for growth calculation
         $lastMonthNewUsers = User::where('created_at', '>=', $lastMonthStart)

@@ -4,7 +4,6 @@ namespace App\Services\VasmaX;
 
 use App\Models\Server;
 use App\Models\User;
-use App\Models\VasmaXDevice;
 use App\Models\VasmaXNodeCredential;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -90,6 +89,9 @@ final class FlowJournal
 
     private function recordConnections(int $serverId, int $journalRowId, array $events): void
     {
+        if ($events === []) {
+            return;
+        }
         $table = DB::table('v2_vasmax_flow_connections');
         $old = (clone $table)->where('journal_row_id', $journalRowId)
             ->whereIn('connection_id', array_unique(array_column($events, 'connection_id')))
@@ -103,7 +105,6 @@ final class FlowJournal
             $seen = $event['recorded_at'];
             if ($event['kind'] === 'opened') {
                 abort_if($current !== [] || isset($archived[$id]), 409, 'Connection is already recorded');
-                $this->authorizeOpening($serverId, $event);
                 $changes[$id] = [
                     'journal_row_id' => $journalRowId, 'connection_id' => $id,
                     'user_id' => $event['user_id'], 'device_id' => $event['device_id'], 'network' => $event['network'],
@@ -121,25 +122,37 @@ final class FlowJournal
             }
             $changes[$id] = $current;
         }
+        $this->authorizeOpenings($serverId, $openings);
         foreach (array_chunk($changes, 100) as $rows) {
             $table->upsert($rows, ['journal_row_id', 'connection_id'], ['status', 'last_observed_at', 'ended_at']);
         }
     }
 
-    private function authorizeOpening(int $serverId, array $event): void
+    // Load evidence once per bounded journal batch. Compare each opening at its own event time.
+    private function authorizeOpenings(int $serverId, array $openings): void
     {
-        $authorized = DB::table('v2_vasmax_node_authorized_users')
-            ->where('server_id', $serverId)->where('user_id', $event['user_id'])
-            ->where('first_offered_at', '<=', $event['recorded_at'] + 300)->exists();
-        abort_unless($authorized, 403, 'Flow account was not offered to this node');
+        if ($openings === []) {
+            return;
+        }
+        $offered = DB::table('v2_vasmax_node_authorized_users')->where('server_id', $serverId)
+            ->whereIntegerInRaw('user_id', array_unique(array_column($openings, 'user_id')))
+            ->pluck('first_offered_at', 'user_id');
+        $ids = array_unique(array_filter(array_column($openings, 'device_id')));
+        // Retain tombstones for delayed, already authorized traffic.
+        $devices = $ids === [] ? [] : DB::table('v2_vasmax_node_device_apply as assignment')
+            ->join('v2_vasmax_devices as device', 'device.id', '=', 'assignment.device_id')
+            ->where('assignment.server_id', $serverId)->whereIn('assignment.device_id', $ids)
+            ->get(['device.id', 'device.user_id', 'device.created_at'])->keyBy('id');
 
-        if ($event['device_id'] !== null) {
-            // Revoked and deleted registry tombstones keep their original owner.
-            $assigned = DB::table('v2_vasmax_node_device_apply')->where('server_id', $serverId)
-                ->where('device_id', $event['device_id'])->exists();
-            $owned = VasmaXDevice::query()->whereKey($event['device_id'])->where('user_id', $event['user_id'])
-                ->where('created_at', '<=', $event['recorded_at'] + 300)->exists();
-            abort_unless($assigned && $owned, 422, 'Unknown flow device attribution');
+        foreach ($openings as $event) {
+            $latest = $event['recorded_at'] + 300;
+            $first = $offered->get($event['user_id']);
+            abort_unless($first !== null && $first <= $latest, 403, 'Flow account was not offered to this node');
+            if ($event['device_id'] !== null) {
+                $device = $devices[$event['device_id']] ?? null;
+                abort_unless($device && (int) $device->user_id === $event['user_id'] && $device->created_at <= $latest,
+                    422, 'Unknown flow device attribution');
+            }
         }
     }
 

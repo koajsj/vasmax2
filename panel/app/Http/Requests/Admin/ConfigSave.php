@@ -24,7 +24,7 @@ class ConfigSave extends FormRequest
         'server_api_prefix' => 'nullable|regex:/^[a-zA-Z0-9_\-\/]+$/',
         'server_pull_interval' => 'integer|between:1,86400',
         'server_push_interval' => 'integer|between:1,86400',
-        'device_limit_mode' => 'integer',
+        'device_limit_mode' => 'integer|in:0,1',
         'server_ws_enable' => 'boolean',
         'server_ws_url' => 'nullable|url',
         // frontend
@@ -80,9 +80,6 @@ class ConfigSave extends FormRequest
         // 密保卡设置
         'security_card_enable' => 'boolean',
         'safe_mode_enable' => 'boolean',
-        'register_limit_by_ip_enable' => 'boolean',
-        'register_limit_count' => 'integer',
-        'register_limit_expire' => 'integer',
         'secure_path' => 'sometimes|required|string|min:8|max:80|regex:/\A[A-Za-z0-9_-]+\z/',
         'password_limit_enable' => 'boolean',
         'password_limit_count' => 'integer|between:1,1000',

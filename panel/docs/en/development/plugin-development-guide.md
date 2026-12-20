@@ -142,8 +142,6 @@ Xboard-Plus has built-in hooks for many business-critical nodes. Plugin develope
 
 | Hook Name                 | Type   | Typical Parameters       | Description      |
 | ------------------------- | ------ | ----------------------- | ---------------- |
-| user.register.before      | action | Request                 | Before user registration |
-| user.register.after       | action | User                    | After user registration |
 | user.login.after          | action | User                    | After user login |
 | user.password.reset.after | action | User                    | After password reset |
 | order.cancel.before       | action | Order                   | Before order cancellation |

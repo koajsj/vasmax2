@@ -38,6 +38,7 @@ export function UserDetail({
     prefix, request, send, action, run, closeDetail, onConnections, onEdit, onResetPassword,
     onAudit, onChanged, onDevicePolicy, onMessage,
 }: UserDetailProps) {
+    const registration = React.useRef<{ intent: string; key: string } | null>(null);
     return <>
         <div className="toolbar wrap">
             <Button
@@ -418,7 +419,7 @@ export function UserDetail({
                     variant="outline"
                     onClick={() => {
                         const name =
-                            window.prompt("设备名称");
+                            window.prompt("设备名称（上次结果不明时请重填相同名称和类型）");
                         if (!name) return;
                         const type = window.prompt(
                             "设备类型（小写字母、数字或下划线）",
@@ -426,15 +427,19 @@ export function UserDetail({
                         );
                         if (!type) return;
                         void run(async () => {
+                            const intent = JSON.stringify([detail.id, name, type]);
+                            if (registration.current?.intent !== intent) {
+                                registration.current = { intent, key: crypto.randomUUID() };
+                            }
                             await send(
                                 `${prefix}/user/${detail.id}/devices`,
                                 { name, type },
                                 "POST",
                                 {
-                                    "Idempotency-Key":
-                                        crypto.randomUUID(),
+                                    "Idempotency-Key": registration.current.key,
                                 },
                             );
+                            registration.current = null;
                             onChanged();
                         }, "设备已登记，等待节点同步。");
                     }}

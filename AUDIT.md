@@ -1,5 +1,97 @@
 # VasmaX2 本地源码审计
 
+## 独立静态复审 · 二次精准精简收口
+
+本轮继续使用隔离工作区 `audit/vasmax2-ec9`，保留上一轮全部未提交修改。四路只读复核分别覆盖 Laravel/数据库、Go/FlowCore、React/Blade 和安装运维/供应链。复核结论没有确认新的 P0 或 P1 业务缺陷。
+
+| 级别 | 证据与处理 | 结果 |
+| --- | --- | --- |
+| P2 | `deploy/vps.sh:452-461` 的 `manifest_inputs` 漏列无条件加载的 `deploy/docker-ops.sh`、GitHub 凭据 helper、Go 引导摘要、租约协议和 Nginx 配套文件。缺项可能延迟到安装执行阶段才失败，未列入口还可能绕过版本目录的常规文件检查。 | 已补齐清单。`check_source_inputs` 现在在准备阶段拒绝缺失或符号链接的部署入口 |
+| P2 | `panel/README.md` 的上游历史区块仍使用 Laravel 11、PHP 8.2 和 Vue3 的当前式措辞，容易与当前 Laravel 12、PHP 8.4、Blade + Alpine 架构混淆。 | 已将中英文历史段落明确标为不适用于当前运行环境，并保留来源资料 |
+
+### 交叉复核结论
+
+- FlowJournal、FlowReceiptBlocks、SignedNodeRequest、FlowPolicy 和 PeriodUsage 的批量授权、序号、哈希、节点/账号/设备归属、ACK 水位、UTC 周期和 UNKNOWN 处理未发现可由源码确认的 P1/P2 缺陷。压缩和恢复仍在签名请求事务内完成。
+- Go 节点的签名租约、配置回执、WAL intent、连接快照和精确断连保持节点、核心、journal、版本和时间窗口校验。无限额身份的 gate 映射属于可读性观察，现有策略版本和健康检查不足以证明存在绕过，本轮不改。
+- AccountDialog、useScopedRead、Blade 订阅链接和二维码流程的请求竞态、敏感字段清理、状态隔离及错误反馈未发现可确认缺陷。`main.tsx` 仍较集中，但没有证据表明拆分会带来实际收益，本轮不做行数驱动重构。
+- 静态工作流中的 `git ls-files -- 'panel/*.php'` 已用 Git pathspec 实际核对，会匹配当前存在的 338 个非 Blade PHP 文件，另有 28 个 Blade 文件被排除，未发现所称的漏检回归。
+
+### 本轮静态边界
+
+PASS：Shell 语法、Go 格式、Linux amd64/arm64 离线 `go vet`、JSON、YAML、Git 差异空白、部署清单存在性和删除入口引用扫描。BLOCKED：PHP CLI、Composer、完整前端依赖。NOT_RUN：测试、构建、容器、服务、数据库、迁移、VPS、浏览器、CI 工作流和真实恢复演练。
+
+## 架构精简 · ec9cdf7 隔离工作区
+
+基于第三轮未提交现场。下文第三轮及更早内容保留原统计和当时的行号。本轮按现有入口查到执行点，计数与验证边界见[覆盖记录](docs/AUDIT_COVERAGE.md)。
+
+| 路径 | 本轮处理与保留的边界 |
+| --- | --- |
+| 账号、认证 | [统一账号表单](panel/frontend/admin/AccountDialog.tsx)用于添加、编辑和重置。只在需要时加载策略，密码状态留在表单内。管理路由、专门重置权限、首登改密、会话代次仍由后端检查。Blade 和 API 共用[验证码](panel/app/Services/CaptchaService.php)及[密保卡](panel/app/Services/Auth/SecurityCardGuard.php)，保留限流及一次性消费。没有恢复注册或收费入口。 |
+| 授权与订阅 | P2。旧 [getSubscribe](panel/app/Http/Controllers/V1/User/UserController.php) 原先直接拼接链接，改用[目录状态](panel/app/Services/SubscriptionCatalog.php)，不符合账号或配额条件时保留字段并返回空值。下载仍复核节点，未把返回链接视为节点可用。页面预览不生成各格式链接，指定格式的复制、二维码只检查该格式。设备列表排除加密凭据列，凭据版本、签名回执、节点租约及归属仍在签发时核对。 |
+| 流量与调度 | P2。修改有效期与修改策略共用[重排规则](panel/app/Services/TrafficResetService.php)。仍启用重置时保留已到期计划，定时任务只扫描一次候选 ID，行锁内复查、更新代次和写日志。仅更新用量且额度仍可用的正常账号跳过旧 WebSocket 凭据推送。封禁、轮换、耗尽与恢复仍触发同步。 |
+| 连接与节点 | [FlowJournal](panel/app/Services/VasmaX/FlowJournal.php) 批量读取授权证据，逐条核对节点、账号、设备及事件时间。先校验再写入。保留签名事务、WAL 顺序、重放哈希、UTC 归属及撤销后的历史记录。[连接上报](internal/nodeheartbeat/connections.go)只复制展示窗口内的对象，保留全量计数。移除 15 种协议实现中的两组无调用方法，合并 sing-box 入站公共部分，保留协议各自的身份字段及 TLS 行为。 |
+| 安装与依赖 | [VPS 入口](deploy/vps.sh)共用 CPU 和内存档位判断，可用内存另行现读。回滚不重选档。移除未注册的网页更新控制器、无读者的版本缓存和对应令牌配置。保留镜像版本、签名校验、一键安装、续装、升级、配对备份、恢复暂存和兼容回滚。[Go 工作区](go.work)登记两个本地模块，构建仍按独立模块解析。 |
+
+自定义部署升级前必须核对[调度进程](deploy/README.md)。Octane 不再重复触发调度。自行开发的插件若直接使用已移除的内部方法，需另外核对。历史密保卡风险及旧资源许可仍见[发布前置条件](docs/RELEASE_CANDIDATE.md)。
+
+## 第三轮 · ec9cdf7 隔离工作区
+
+仅本地静态整改。按根因归为 P0 0 项、P1 3 项、P2 6 项、P3 3 项。下表列出本轮源码处理。历史密保卡核销另列，未把历史风险计为新修复。文件范围见[覆盖记录](docs/AUDIT_COVERAGE.md)。
+
+| 级别 | 证据与处理 | 待验证边界 |
+| --- | --- | --- |
+| P1 | [节点合表迁移](panel/database/migrations/2025_01_05_131425_create_v2_server_table.php) 24、302、504、576 行附近。回退恢复 Hysteria 版本与混淆标志，拒绝旧表不能还原的混淆密钥及失效父节点。修正 Reality 地址字段和 Trojan 网络设置，在建表前检查即将解码的旧协议 JSON，避免损坏时静默转空。 | 旧迁移不会自动重跑。MySQL DDL 有隐式提交，升级前核对配对备份和迁移差异，隔离验证各代数据。 |
+| P1 | [系统配置](panel/app/Http/Controllers/V2/Admin/ConfigController.php) 276 行与 [重置服务](panel/app/Services/TrafficResetService.php) 133 行。在同一事务内按计划和用户加锁，恢复跟随系统的重置日期。启用周期时保留到期项，关闭时取消计划，均不直接清零。 | 原已缺失日期可用现有 fix-null 流程补齐。待验证并发改策略、到期调度和重置审计。 |
+| P1 | [一次性凭证](panel/app/Services/Auth/WebCredentials.php) 16 行。验证码、密保卡和邮件链接共享加锁消费，删除无确认时拒绝，密保卡生成和停用使用同一策略锁。 | Redis 故障、并发消费和旧服务下线需实测。 |
+| P2 | [找回邮件](panel/app/Http/Controllers/V1/Passport/CommController.php) 31 行及[邮件登录](panel/app/Services/Auth/MailLinkService.php) 24 行。入队失败清理本次凭据并释放发送冷却，保持未知账号统一响应。 | 入队与实际送达分开验收。 |
+| P2 | [批量设置](panel/app/Support/Setting.php) 46 行。保留期成组提交，提交后失效缓存。 | Redis 清缓存与数据库提交无法跨系统原子执行。 |
+| P2 | [审计轮转](internal/audit/rotate.go) 22 行。从首个空位继续移位，核对当前文件和第一份归档的 inode，已建立硬链接时仅重试切换。 | 单写入者，文件系统需支持同目录硬链接。 |
+| P2 | [管理端](panel/frontend/admin/main.tsx) 542、1446、1464 行。验证码请求可取消、超时并隔离迟到结果，只下发所选公钥。目录、节点、保留期读取按页面和版本隔离。 | [用户端](panel/frontend/portal/main.ts) 限制取链接等待时间，浏览器、第三方验证码和二维码下载待验。 |
+| P2 | [静态工作流](.github/workflows/static-review.yml) 33 行。[Go 校验口径](docs/UPSTREAMS.md#go-依赖校验)区分外部模块和本地源码。构建脚本显式指定 GOWORK=off。 | 根模块单独 verify 仍 FAIL，双模块临时工作区 PASS。 |
+| P2 | [镜像](panel/Dockerfile)、[首装](deploy/panel-ops.sh)、[存储探测](deploy/panel.compose.yaml)。检查 PNG、PDO MySQL、OpenSSL，首装继续要求 Argon2id。使用应用数据库账号检查选库与查询权限。 | 旧存储容器沿用既有设置。 |
+| P3 | [连接清单](panel/app/Http/Controllers/V2/VasmaXConnectionController.php) 137 行与仪表盘复用设备计数，定时重置只分批读取候选 ID。 | 新建存储探测间隔从 5 秒改为 10 秒，需实测初始化等待及峰值。 |
+| P3 | [趋势图](panel/frontend/admin/TrafficSignal.tsx) 增加日期和双向数值提示，保留表格。单日去重，空区间单列。收紧桌面间距，移动端保留触摸区域。 | 未运行浏览器。 |
+| P3 | 移除无工单入口的 MessageResource、7 个已有源码目录的占位文件及三语各 45 条无引用旧业务文案。纠正安装和历史验收资料。 | 历史数据迁移、旧任务拒绝处理、插件拒绝支付接口和历史重置类型保留。 |
+
+### 边界与证据
+
+- 管理员建号由 AdminRoute 和 AdminAccess 限制。未找到网页、V1、V2 的自主建号和邀请码入口。旧邀请表及审计事件保留。账号封禁与停用策略分开，签名回执前不认定远端执行完成。FlowPolicy 第 85 行起核对密钥、日志、版本和到期，FlowJournal 重放核对哈希，PeriodUsage 按 UTC 分别处理日月归属。离线兼容节点仍需确认轮换和停用。
+- PASS（静态）。双模块双架构 vet 和 gofmt、TypeScript 5.9.3 noEmit 23 个文件、Tree-sitter 340 个 PHP 加 artisan 与 24 个 TS/TSX、28 个 Blade 指令配对、Shell、YAML、JSON、路由方法和相对文档路径。Composer 内容哈希及直接包、npm 锁与声明、7 个外部 Go 依赖的 zip 和 go.mod 摘要一致。前端只在内存载入 15 个锁定缓存包，Alpine 使用仓库声明。
+- 当前 708 项与本地历史 1,726 个 blob 扫描未确认成品私钥或令牌。历史有一个 PEM 头格式字符串，另有此前记录的密保卡截图，已核对截图摘要。未发现预置卡数据。所有者须按[轮换要求](docs/RELEASE_CANDIDATE.md)核销。分支保护和 Rulesets 仅有历史记录，本轮未访问远端。
+- BLOCKED。缺 PHP CLI 和 Composer，无法用 php -l 或 Composer 严格验证。未确认生产镜像扩展和锁定上游补丁适用性。NOT_RUN。测试、构建、工作流、服务、迁移、VPS 与恢复演练均未执行。不能据此批准正式发布。
+
+## ec9cdf7 公开仓库静态复核（上一轮）
+
+隔离分支 `audit/vasmax2-ec9`。GitHub main 比给定的 430a584 多一个提交。原 main 的 9 项本地修改已作为工作基础保留。见 [覆盖口径](docs/AUDIT_COVERAGE.md) 与 [逐文件记录](docs/AUDIT_FILES.tsv)。
+
+### 整改与证据
+
+| 等级 | 入口与处理 | 边界 |
+| --- | --- | --- |
+| P1 | 最近三次静态工作流 49433413109、49311599402、49309738198 都报 setDirectory 未定义。移除旧 setter，[目录读取](panel/frontend/admin/main.tsx) 用 [useScopedRead](panel/frontend/admin/useScopedRead.ts) 按路径、筛选、版本和重试次数隔离请求，切换时取消旧请求。 | 仅本地无输出类型检查，远端未重跑 |
+| P1 | 按新的管理员建号策略移除 [网页](panel/routes/web.php)、[V1](panel/app/Http/Routes/V1/PassportRoute.php)、[V2](panel/app/Http/Routes/V2/PassportRoute.php) 自助注册及 [后台](panel/app/Http/Routes/V2/AdminRoute.php) 邀请签发。删除六项专用实现，保留用户、历史表和审计事件。[部署预检](deploy/panel-ops.sh) 拒绝仍含已知注册控制器的候选版本。 | 已运行的旧版及旧运维入口仍须单独处理。升级需重建前端并清理旧路由缓存 |
+| P1 | [验证码](panel/app/Http/Controllers/V2/LocalCaptchaController.php) 的 SVG 文本暴露答案，改用 GD 栅格 PNG。[服务](panel/app/Services/CaptchaService.php) 共用场景判定，登录核对 v3 的 login 动作与分数。[配置保存](panel/app/Http/Controllers/V2/Admin/ConfigController.php) 提交前检查 GD 和第三方密钥配对。旧密保卡分步验证没有待发凭证生产者，保留 410 提示。[统一登录](panel/app/Http/Controllers/V1/Passport/AuthController.php) 仍校验密码与密保卡。 | 公钥和密钥非空不证明服务商配置正确。需确认域名、网络和实际登录 |
+| P1 | [账号](panel/app/Services/UserService.php) 封禁统一撤销代理和设备凭据。[策略批量更新](panel/app/Http/Controllers/V2/Admin/PlanController.php) 逐账户触发观察者及事务后通知，保留旧组撤权。[托管菜单](internal/menu/main.go) 不再用独立账号重建入站。 | 离线兼容节点无法证明即时断连。需确认新策略回执、租约和旧凭据轮换 |
+| P1 | [历史节点迁移](panel/database/migrations/2025_01_05_131425_create_v2_server_table.php) 在 DDL 前拦截无法映射的旧 IP 规则与显式 ALPN，回退预检协议与编号。[模板迁移](panel/database/migrations/2025_07_27_000001_create_v2_subscribe_templates_table.php) 限定清理键，不自动反向删除有数据的模板。 | 不重跑已执行迁移，不恢复已丢失数据。升级前审阅迁移差异并核对配对备份 |
+| P2 | [一键安装](deploy/vps.sh) 和 [节点准备](deploy/node-ops.sh) 校验引导归档并复用已核验工件。新装 Low 和 Standard 将 CPU、内存上限写入 Compose 读取的 panel.env。见 [资源预算](docs/LOW_RESOURCE_VPS.md)。 | 旧配置和 Custom 不强制重建存储。1 GiB 不建议同机部署，未测峰值 |
+| P2 | [签名密钥](panel/app/Http/Controllers/V2/Admin/Server/VasmaXCredentialController.php) 增加全权管理员只读核对，签发回包丢失后避免重复轮换。设备提交保留同一意图的幂等键。[流量重置](panel/app/Services/TrafficResetService.php) 统一系统默认值，不限期账号按周期首日回退，取消重置后清理过期排期。 | 会话、重发、周期切换与并发仍需验收 |
+| P2 | [证书](internal/security/selfcert.go) 加锁并先写私钥，缺证时复用密钥，拒绝覆盖不匹配的既有证书。[日志](internal/audit/rotate.go) 轮转保留原写入句柄直至切换。IPv6 分享地址补齐方括号，无法表达 TLS SOCKS 的导出格式不再降为明文。 | 需实测文件系统失败、并发写入及客户端兼容性 |
+| P2 / P3 | [静态 CI](.github/workflows/static-review.yml) 更新固定的 checkout 和 setup-go 提交。三个候选工作流在公开仓库需显式确认曝光范围，上传保留期 7 天。[仪表盘](panel/frontend/admin/DashboardPages.tsx) 合并重复表格，缩小图表，补空状态。 | 无远端变更，未执行工作流或浏览器渲染 |
+
+### 公开历史与部署前条件
+
+- P1 待核销。公开历史中旧密保卡截图仍可达，已核对文件摘要。不能确认线上是否仍使用该卡。请按 [候选发布记录](docs/RELEASE_CANDIDATE.md) 作废可能复用的卡并检查相关登录记录。未展示卡片内容。
+- 本地可达 31 个提交、1,726 个不同 blob，其中 39 个二进制。常见私钥块、令牌、带凭据 URL、应用密钥及高风险路径扫描未命中成品凭据。二进制、已删除远端引用、分叉及外部副本不在文本排查保证范围。
+- GitHub 查询时 main 未保护、Rulesets 为 0，制品列表为 0。建议验证远端静态任务后要求两个检查并禁止强推和删除。未调整权限、可见性或规则。
+
+### 本地验证
+
+- PASS。两套 Go 模块在 Linux amd64、arm64 的离线 vet，gofmt，16 个 Shell 的 bash -n，Octane 入口 sh -n，12 个 YAML、11 个 JSON，Git 差异空白、文档相对文件路径。
+- PASS（限定范围）。按 npm 锁的 integrity 校验本机缓存，在内存中加载锁定的 TypeScript 5.9.3 和类型声明，按 tsconfig 对 23 个文件 noEmit，零诊断。未安装 node_modules。Tree-sitter 解析 341 个 PHP 和 24 个 TS/TSX，Blade 做静态指令核对。npm 直接版本及 Composer content-hash 一致。
+- FAIL。Go 1.27.1 的 go mod verify 在本地 replace 的 vasmax/flowcore v0.0.0 报 missing ziphash。单独按 go.sum 核对 7 个外部直接依赖缓存的 zip 和 go.mod 的 h1 均一致。本地模块源路径已核对。未更改锁来掩盖失败。
+- BLOCKED。缺 PHP CLI 和 Composer，未运行 php -l 或 Composer 严格验证。未复现上游核心快照补丁应用。
+- NOT_RUN。测试、构建、容器、迁移、部署及实际登录、节点同步、流量、备份恢复和低配性能验收均未执行。当前结论仅限源码。
+
 ## 2026-12-07 续审六项修复
 
 - **D01/D02**：无批次实时入口以面板接收时间为近似口径，同事务提交账号额度和两份统计，消除提交后分派窗口。旧队列任务仍保留处理入口；碰到无法区分的重置日或已写入 FlowCore 切换标记时，保留失败记录供对账。已序列化的历史统计任务缺少时间据，不回填日期。客户端重发去重仍须使用版本化协议。
@@ -191,7 +283,7 @@ F-06 仍有 Xray 编码和共享帧回程的计量限制，保留管道口径。
 | R2-P2-05 | 用户节点目录的缓存键只基于节点缓存标识，请求用子串判断验证标记。用实际响应生成 ETag，按 HTTP 语义核对，并将缓存范围限制为当前用户。 | 核对用户授权、资源字段、200／304 和缓存响应头。 [用户节点目录](panel/app/Http/Controllers/V1/User/ServerController.php) |
 | R2-P2-06 | Nginx 重定向直接拼接配置，旧标记删除假定文件尾部有换行。约束路径和目标 URL、复用标记定位，配置重载失败时恢复原内容并报告失败。 | 核对同路径替换和删除、模式保留和 URL 日志脱敏。 [重定向管理](internal/nginx/redirect.go) |
 | R2-P2-07 | 路由筛除空值后保留稀疏数组，返回 JSON 对象时 Go 拒绝解析列表。管理员提交无效路由或分组 ID 也可能报内部错误。写入时验证字段，读取旧路由时重新编排数组索引。 | 对照数据库文本长度、管理接口的请求参数和 Go `[]string` 接口。 [路由写入](panel/app/Http/Controllers/V2/Admin/Server/RouteController.php) · [节点路由下发](panel/app/Services/ServerService.php) |
-| R2-P3-01 | 旧清零计数器、通用过滤 Trait、被当前验证器取代的注册和账务表单类，以及 Telegram 未接入的空解绑方法已经失去调用点。 | 搜索生产路由、动态映射、调用及模型引用，保留禁用注册的兼容入口、旧 Telegram 实际功能和历史迁移。 [注册服务](panel/app/Services/Auth/RegisterService.php) |
+| R2-P3-01 | 旧清零计数器、通用过滤 Trait、被当前验证器取代的注册和账务表单类，以及 Telegram 未接入的空解绑方法已经失去调用点。 | 搜索生产路由、动态映射、调用及模型引用，保留禁用注册的兼容入口、旧 Telegram 实际功能和历史迁移。 历史注册服务已移除，见 [现有认证路由](panel/app/Http/Routes/V1/PassportRoute.php) |
 
 已记录的数据风险包括旧设置表迁移的 `uniqid()` 未建立唯一索引，以及历史回退步骤可能缩短设置和图标字段。现有重复设置值无法由静态源码确定，历史迁移和用户数据原样保留。 [设置表迁移](panel/database/migrations/2023_08_14_221234_create_v2_settings_table.php) · [已知边界](docs/FULL_PROJECT_REVIEW.md#本次未闭环项)
 

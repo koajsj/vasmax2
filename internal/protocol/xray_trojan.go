@@ -17,7 +17,6 @@ func (t *TrojanTCPTLS) Name() string          { return "trojan_tcp_tls" }
 func (t *TrojanTCPTLS) CoreType() string      { return "xray" }
 func (t *TrojanTCPTLS) DefaultPort() int      { return 31299 }
 func (t *TrojanTCPTLS) TransportType() string { return "tcp" }
-func (t *TrojanTCPTLS) IsCDNCompatible() bool { return false }
 
 func (t *TrojanTCPTLS) GenerateInbound(params *InboundParams) (json.RawMessage, error) {
 	tlsSettings := map[string]interface{}{
@@ -49,21 +48,13 @@ func (t *TrojanTCPTLS) GenerateInbound(params *InboundParams) (json.RawMessage, 
 	return marshalXrayInbound(inbound, params)
 }
 
-func (t *TrojanTCPTLS) GenerateUserEntry(user *api.User) (json.RawMessage, error) {
-	entry := map[string]interface{}{
-		"password": user.UUID,
-		"email":    user.AuthName(),
-	}
-	return json.Marshal(entry)
-}
-
 func (t *TrojanTCPTLS) GenerateURI(user *api.User, info *ServerInfo) string {
 	params := url.Values{}
 	params.Set("type", "tcp")
 	params.Set("security", "tls")
 	params.Set("sni", info.Domain)
 	params.Set("alpn", alpnQueryValue(serverInfoTLSALPN(info)))
-	return fmt.Sprintf("trojan://%s@%s:%d?%s#%s", user.UUID, effectiveHost(info), info.Port, params.Encode(),
+	return fmt.Sprintf("trojan://%s@%s?%s#%s", user.UUID, shareAuthority(effectiveHost(info), info.Port), params.Encode(),
 		url.PathEscape(fmt.Sprintf("%s-trojan", info.Domain)))
 }
 
@@ -109,7 +100,6 @@ func (t *TrojanGRPCTLS) Name() string          { return "trojan_grpc_tls" }
 func (t *TrojanGRPCTLS) CoreType() string      { return "xray" }
 func (t *TrojanGRPCTLS) DefaultPort() int      { return 31300 }
 func (t *TrojanGRPCTLS) TransportType() string { return "grpc" }
-func (t *TrojanGRPCTLS) IsCDNCompatible() bool { return true }
 
 func (t *TrojanGRPCTLS) GenerateInbound(params *InboundParams) (json.RawMessage, error) {
 	// gRPC 协议走 Nginx 反代，Nginx 终结 TLS，后端不需要 TLS
@@ -136,14 +126,6 @@ func (t *TrojanGRPCTLS) GenerateInbound(params *InboundParams) (json.RawMessage,
 	return marshalXrayInbound(inbound, params)
 }
 
-func (t *TrojanGRPCTLS) GenerateUserEntry(user *api.User) (json.RawMessage, error) {
-	entry := map[string]interface{}{
-		"password": user.UUID,
-		"email":    user.AuthName(),
-	}
-	return json.Marshal(entry)
-}
-
 func (t *TrojanGRPCTLS) GenerateURI(user *api.User, info *ServerInfo) string {
 	host := effectiveHost(info)
 	params := url.Values{}
@@ -151,7 +133,7 @@ func (t *TrojanGRPCTLS) GenerateURI(user *api.User, info *ServerInfo) string {
 	params.Set("security", "tls")
 	params.Set("sni", info.Domain)
 	params.Set("serviceName", info.ServiceName)
-	return fmt.Sprintf("trojan://%s@%s:%d?%s#%s", user.UUID, host, info.Port, params.Encode(),
+	return fmt.Sprintf("trojan://%s@%s?%s#%s", user.UUID, shareAuthority(host, info.Port), params.Encode(),
 		url.PathEscape(fmt.Sprintf("%s-trojan-grpc", info.Domain)))
 }
 

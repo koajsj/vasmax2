@@ -17,9 +17,15 @@ class UserObserver
   {
     $affectsNode = $user->isDirty([
       'group_id', 'uuid', 'speed_limit', 'device_limit', 'banned', 'suspended_at', 'closed_at',
-      'expired_at', 'transfer_enable', 'u', 'd', 'plan_id', 'allowed_protocols', 'allowed_node_ids',
-      'daily_quota_bytes', 'monthly_quota_bytes',
+      'expired_at', 'transfer_enable', 'plan_id', 'allowed_protocols', 'allowed_node_ids',
+      'daily_quota_bytes', 'monthly_quota_bytes', 'connection_limit', 'upload_mbps', 'download_mbps',
     ]);
+    // Legacy WebSocket deltas contain credentials and limits, never running byte counts.
+    if (!$affectsNode && $user->isDirty(['u', 'd'])) {
+      $previousUsage = $user->getOriginal('u') + $user->getOriginal('d');
+      $affectsNode = $user->proxyAccessBlocked() || $user->getRemainingTraffic() === 0
+        || $previousUsage >= $user->transfer_enable;
+    }
     $oldGroupId = $user->isDirty('group_id') ? $user->getOriginal('group_id') : null;
 
     if ($user->isDirty(['plan_id', 'expired_at'])) {
@@ -50,10 +56,6 @@ class UserObserver
   private function recalculateNextResetAt(User $user): void
   {
     $user->refresh();
-    User::withoutEvents(function () use ($user) {
-      $nextResetTime = $this->trafficResetService->calculateNextResetTime($user);
-      $user->next_reset_at = $nextResetTime?->timestamp;
-      $user->save();
-    });
+    User::withoutEvents(fn () => $this->trafficResetService->rescheduleUser($user));
   }
 }

@@ -146,9 +146,7 @@ class SubscriptionController extends Controller
 
     private function qrUrl(Request $request): string
     {
-        $selection = $request->validate(SubscriptionCatalog::selectionRules());
-        $catalog = $this->catalog->forUser($request->user('sanctum'), $request);
-        $url = $this->catalog->selectedUrl($catalog, $selection);
+        $url = $this->catalog->requestedUrl($request->user('sanctum'), $request);
 
         abort_if(!$url || strlen($url) > 512, 422, '当前订阅链接无法生成二维码');
         return $url;

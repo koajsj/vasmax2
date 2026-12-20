@@ -16,8 +16,6 @@ type Protocol interface {
 	CoreType() string
 	// GenerateInbound 生成入站配置 JSON
 	GenerateInbound(params *InboundParams) (json.RawMessage, error)
-	// GenerateUserEntry 生成单个用户的配置条目
-	GenerateUserEntry(user *api.User) (json.RawMessage, error)
 	// GenerateURI 生成协议 URI 链接
 	GenerateURI(user *api.User, serverInfo *ServerInfo) string
 	// GenerateClashProxy 生成 ClashMeta 代理条目
@@ -28,8 +26,6 @@ type Protocol interface {
 	DefaultPort() int
 	// TransportType 传输类型（ws/grpc/httpupgrade/tcp/quic）
 	TransportType() string
-	// IsCDNCompatible 是否支持 CDN 中转
-	IsCDNCompatible() bool
 }
 
 // InboundParams 入站配置参数

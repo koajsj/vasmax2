@@ -112,5 +112,5 @@ func (l *Logger) checkRotate() error {
 	if info.Size() < l.maxSize {
 		return nil
 	}
-	return l.rotate()
+	return l.rotate(info)
 }

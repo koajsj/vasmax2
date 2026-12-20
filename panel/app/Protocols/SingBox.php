@@ -68,6 +68,7 @@ class SingBox extends AbstractProtocol
         $network = data_get($server, 'protocol_settings.network', 'tcp');
         return match ($server['type']) {
             Server::TYPE_VMESS, Server::TYPE_VLESS => in_array($network, ['tcp', 'ws', 'grpc', 'http', 'h2', 'quic', 'httpupgrade'], true),
+            Server::TYPE_SOCKS => !data_get($server, 'protocol_settings.tls'),
             Server::TYPE_TROJAN => in_array($network, ['tcp', 'ws', 'grpc'], true),
             default => true,
         };
@@ -104,7 +105,7 @@ class SingBox extends AbstractProtocol
     {
         $outbounds = $this->config['outbounds'];
         $proxies = [];
-        foreach ($this->servers as $item) {
+        foreach ($this->getExportableServers() as $item) {
             if ($item['type'] === Server::TYPE_SHADOWSOCKS) {
                 $ssConfig = $this->buildShadowsocks($item['password'], $item);
                 $proxies[] = $ssConfig;
@@ -117,7 +118,7 @@ class SingBox extends AbstractProtocol
                 $vmessConfig = $this->buildVmess($this->user['uuid'], $item);
                 $proxies[] = $vmessConfig;
             }
-            if ($item['type'] === Server::TYPE_VLESS && $this->canExportServer($item)) {
+            if ($item['type'] === Server::TYPE_VLESS) {
                 $vlessConfig = $this->buildVless($this->user['uuid'], $item);
                 $proxies[] = $vlessConfig;
             }

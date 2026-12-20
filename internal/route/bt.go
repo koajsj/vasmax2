@@ -136,7 +136,7 @@ func (b *BTManager) enableXraySniffing() error {
 				}
 				if modified {
 					cfg["inbounds"] = inbounds
-					if err := security.AtomicWriteJSON(path, cfg, 0644); err != nil {
+					if err := security.AtomicWriteJSON(path, cfg, 0600); err != nil {
 						return err
 					}
 				}

@@ -1,10 +1,11 @@
+import { loadCaptcha, requestRecaptchaToken, type CaptchaApi } from "../shared/captcha-provider";
 import { captchaWidgetSize } from "../shared/captcha-size";
 import { ResponsiveTable } from "./ResponsiveTable";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Button } from "./components/ui/button";
+import { AccountDialog, type AccountAction } from "./AccountDialog";
 import { AdminRoles } from "./AdminRoles";
-import { AccountInvitations } from "./AccountInvitations";
 import { NodeDetails } from "./NodeDetails";
 import { PlansPage } from "./PlansPage";
 import { PluginsPage, SystemConfigPage } from "./SettingsPages";
@@ -24,45 +25,6 @@ declare global {
     }
 }
 type RecordValue = Record<string, any>;
-
-const userNumberFields = [
-    "plan_id", "expired_at", "transfer_enable", "daily_quota_bytes", "monthly_quota_bytes",
-    "upload_mbps", "download_mbps", "speed_limit", "device_limit", "connection_limit",
-] as const;
-
-function userFormPayload(form: RecordValue): RecordValue {
-    const data: RecordValue = {
-        username: form.username || null,
-        email: form.email || null,
-        remarks: form.remarks || null,
-        allowed_protocols: form.allowed_protocols ?? null,
-        allowed_node_ids: form.allowed_node_ids ?? null,
-    };
-    for (const field of userNumberFields) {
-        const value = form[field];
-        data[field] = value === "" || value == null ? null : Number(value);
-    }
-    return data;
-}
-
-const quotaFields = new Set(["transfer_enable", "daily_quota_bytes", "monthly_quota_bytes"]);
-const bytesPerGB = 1_000_000_000n;
-const maxUserQuota = 9_007_199_254_740_991n;
-
-function quotaGB(value: unknown): string {
-    if (value === "" || value == null || !/^\d+$/.test(String(value))) return "";
-    const bytes = BigInt(String(value));
-    const fraction = String(bytes % bytesPerGB).padStart(9, "0").replace(/0+$/, "");
-    return `${bytes / bytesPerGB}${fraction ? `.${fraction}` : ""}`;
-}
-
-function quotaBytes(value: string): string | null {
-    if (!value) return "";
-    if (!/^\d{1,7}(?:\.\d{1,9})?$/.test(value)) return null;
-    const [whole, fraction = ""] = value.split(".");
-    const bytes = BigInt(whole) * bytesPerGB + BigInt(fraction.padEnd(9, "0"));
-    return bytes <= maxUserQuota ? bytes.toString() : null;
-}
 
 type Section =
     | "setup"
@@ -150,78 +112,6 @@ const sectionDescriptions: Record<Section, string> = {
     operations: "查阅后台操作记录。",
     settings: "配置审计记录与汇总的保留期。",
 };
-
-const randomPassword = () => {
-    const groups = [
-        "ABCDEFGHJKLMNPQRSTUVWXYZ",
-        "abcdefghijkmnopqrstuvwxyz",
-        "23456789",
-        "!@#$%&*+-_",
-    ];
-    const all = groups.join("");
-    const sample = (alphabet: string) => {
-        const limit = Math.floor(256 / alphabet.length) * alphabet.length;
-        const buffer = new Uint8Array(1);
-        do {
-            crypto.getRandomValues(buffer);
-        } while (buffer[0] >= limit);
-        return alphabet[buffer[0] % alphabet.length];
-    };
-    return (
-        groups.map(sample).join("") +
-        Array.from({ length: 20 }, () => sample(all)).join("")
-    );
-};
-
-function PasswordFields({ label, password, confirmation, busy, onPassword, onConfirmation }: {
-    label: string;
-    password: string;
-    confirmation: string;
-    busy: boolean;
-    onPassword: (password: string) => void;
-    onConfirmation: (password: string) => void;
-}) {
-    const hintId = React.useId();
-    const [visible, setVisible] = useState(false);
-    const [feedback, setFeedback] = useState("");
-
-    async function copy() {
-        try {
-            await navigator.clipboard.writeText(password);
-            setFeedback("密码已复制，请妥善保存。");
-        } catch {
-            setVisible(true);
-            setFeedback("无法访问剪贴板，请手动复制密码。");
-        }
-    }
-
-    return <fieldset className="password-fields" disabled={busy}>
-        <legend>登录密码</legend>
-        <p id={hintId} className="subtle">12–128 个字符，包含大写字母、小写字母、数字和符号。</p>
-        <label>{label}
-            <input type={visible ? "text" : "password"} autoComplete="new-password" minLength={12} maxLength={128}
-                required aria-describedby={hintId} value={password} onChange={(event) => {
-                    setFeedback("");
-                    onPassword(event.target.value);
-                }} />
-        </label>
-        <label>确认{label}
-            <input type="password" autoComplete="new-password" minLength={12} maxLength={128}
-                required value={confirmation} onChange={(event) => onConfirmation(event.target.value)} />
-        </label>
-        <div className="inline-actions">
-            <Button type="button" variant="outline" aria-pressed={visible} onClick={() => setVisible(!visible)}>显示密码</Button>
-            <Button type="button" variant="outline" onClick={() => {
-                const value = randomPassword();
-                onPassword(value);
-                onConfirmation(value);
-                setFeedback("已生成强密码。");
-            }}>生成强密码</Button>
-            <Button type="button" variant="outline" disabled={!password} onClick={() => void copy()}>复制密码</Button>
-        </div>
-        <p className="subtle" role="status">{feedback}</p>
-    </fieldset>;
-}
 
 async function fetchResponse(
     path: string,
@@ -538,14 +428,16 @@ function Login({ onLogin }: { onLogin: () => void }) {
     const [passwordSetup, setPasswordSetup] = useState(false);
     const [logoutResult, setLogoutResult] = useState(() => sessionStorage.getItem(logoutResultKey));
     const captchaHost = useRef<HTMLDivElement>(null);
-    const providerRef = useRef<any>(null);
-    const siteKey = useRef("");
+    const providerRef = useRef<CaptchaApi | null>(null);
+    const bundleRequest = useRef<AbortController | null>(null);
     const [externalToken, setExternalToken] = useState("");
     const [captchaReady, setCaptchaReady] = useState(false);
     const [captchaError, setCaptchaError] = useState("");
     const [captchaLoading, setCaptchaLoading] = useState(true);
-    const captchaScripts = useRef(new Map<string, Promise<void>>());
     const refresh = useCallback(async () => {
+        bundleRequest.current?.abort();
+        const controller = new AbortController();
+        bundleRequest.current = controller;
         setCaptchaLoading(true);
         setCaptchaError("");
         setBundle(null);
@@ -553,84 +445,42 @@ function Login({ onLogin }: { onLogin: () => void }) {
         setExternalToken("");
         setCaptchaReady(false);
         try {
-            setBundle(
-                await request("/api/v2/captcha/bundle?scene=admin", {}, false),
-            );
+            const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+            const data = await request("/api/v2/captcha/bundle?scene=admin", { signal }, false);
+            if (!controller.signal.aborted) setBundle(data);
         } catch (e) {
-            setCaptchaError((e as Error).message);
+            if (!controller.signal.aborted) setCaptchaError(
+                e instanceof DOMException && e.name === "TimeoutError" ? "验证码请求超时，请重试。" : (e as Error).message,
+            );
         } finally {
-            setCaptchaLoading(false);
+            if (!controller.signal.aborted) setCaptchaLoading(false);
         }
     }, []);
     useEffect(() => {
         sessionStorage.removeItem(sessionExpiredKey);
         sessionStorage.removeItem(logoutResultKey);
         void refresh();
+        return () => bundleRequest.current?.abort();
     }, [refresh]);
-    const external = bundle?.types?.some(
+    const external = bundle?.types?.find(
         (item: RecordValue) => item.type === "third_party",
     );
-    const provider = bundle?.types?.find(
-        (item: RecordValue) => item.type === "third_party",
-    )?.provider;
+    const provider = external?.provider;
+    const siteKey = external?.site_key;
     useEffect(() => {
         if (!provider) return;
         let active = true;
         void (async () => {
             try {
-                const settings = await request(
-                    "/api/v1/guest/comm/config",
-                    {},
-                    false,
-                );
-                const key =
-                    settings[
-                        provider === "turnstile"
-                            ? "turnstile_site_key"
-                            : provider === "recaptcha-v3"
-                              ? "recaptcha_v3_site_key"
-                              : "recaptcha_site_key"
-                    ];
-                if (!key) throw new Error("验证码站点密钥未配置");
-                siteKey.current = key;
-                const url =
-                    provider === "turnstile"
-                        ? "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
-                        : provider === "recaptcha-v3"
-                          ? `https://www.google.com/recaptcha/api.js?render=${encodeURIComponent(key)}`
-                          : "https://www.google.com/recaptcha/api.js?render=explicit";
-                const scripts = captchaScripts.current;
-                let scriptReady = scripts.get(url);
-                if (!scriptReady) {
-                    scriptReady = new Promise<void>((resolve, reject) => {
-                        const script = document.createElement("script");
-                        script.src = url;
-                        script.async = true;
-                        script.onload = () => resolve();
-                        script.onerror = () => {
-                            script.remove();
-                            reject(new Error("无法加载验证码服务"));
-                        };
-                        document.head.appendChild(script);
-                    }).catch((err: unknown) => {
-                        scripts.delete(url);
-                        throw err;
-                    });
-                    scripts.set(url, scriptReady);
-                }
-                await scriptReady;
+                const client = await loadCaptcha(provider, siteKey);
                 if (!active) return;
-                providerRef.current =
-                    provider === "turnstile"
-                        ? (window as any).turnstile
-                        : (window as any).grecaptcha;
-                if (!providerRef.current) throw new Error("验证码服务不可用");
+                providerRef.current = client;
                 if (provider !== "recaptcha-v3") {
                     if (!captchaHost.current)
                         throw new Error("验证码区域不可用");
                     captchaHost.current.replaceChildren();
-                    providerRef.current.render(captchaHost.current, {
-                        sitekey: key,
+                    client.render(captchaHost.current, {
+                        sitekey: siteKey,
                         size: captchaWidgetSize(captchaHost.current),
                         callback: (value: string) => { if (active) setExternalToken(value); },
                         "expired-callback": () => { if (active) setExternalToken(""); },
@@ -650,7 +500,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
         return () => {
             active = false;
         };
-    }, [bundle, provider]);
+    }, [external, provider, siteKey]);
     async function submit(e: React.FormEvent) {
         e.preventDefault();
         if (busy || !bundle || captchaError || (external && (!captchaReady || (provider !== "recaptcha-v3" && !externalToken)))) return;
@@ -680,12 +530,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
             if (provider) {
                 let token = externalToken;
                 if (provider === "recaptcha-v3") {
-                    await new Promise<void>((resolve) =>
-                        providerRef.current.ready(resolve),
-                    );
-                    token = await providerRef.current.execute(siteKey.current, {
-                        action: "login",
-                    });
+                    token = await requestRecaptchaToken(providerRef.current!, siteKey);
                 }
                 form[
                     provider === "turnstile"
@@ -1354,9 +1199,8 @@ function App() {
         if (section === "subscriptions") return "users"; // Preserve old bookmarks to the merged user page.
         return section && Object.hasOwn(labels, section) ? section as Section : "overview";
     });
-    const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
-    const [adminSessionError, setAdminSessionError] = useState("");
-    const [sessionRetry, setSessionRetry] = useState(0);
+    const { data: adminSession, error: adminSessionError, retry: retrySession } =
+        useScopedRead<AdminSession>(logged && !signingOut ? "vasmax/admin-session" : null, adminRequest);
     const allowedSections = adminSession?.sections ?? (adminSession?.role === "full"
         ? (Object.keys(labels) as Section[]).filter((section) => section !== "setup" || adminSession.initial_setup_pending) : []);
     const section = allowedSections.includes(requestedSection) ? requestedSection : allowedSections[0];
@@ -1376,16 +1220,11 @@ function App() {
     const [page, setPage] = useState(1);
     const [sort, setSort] = useState("id");
     const [direction, setDirection] = useState("desc");
-    const [options, setOptions] = useState<RecordValue>({});
-    const [optionsError, setOptionsError] = useState("");
     const [detailId, setDetailId] = useState<number | null>(null);
     const [detailRevision, setDetailRevision] = useState(0);
     const [detailDevicePage, setDetailDevicePage] = useState(1);
     const [devicePolicy, setDevicePolicy] = useState<RecordValue | null>(null);
-    const [form, setForm] = useState<RecordValue | null>(null);
-    const originalUserForm = useRef<RecordValue>({});
-    const [formMode, setFormMode] = useState<"create" | "edit">("create");
-    const [nodes, setNodes] = useState<RecordValue[]>([]);
+    const [accountAction, setAccountAction] = useState<AccountAction | null>(null);
     const [auditResult, setAuditResult] = useState<(AuditResult & { filters: string }) | null>(null);
     const auditRequest = useRef<AbortController | null>(null);
     const [auditServer, setAuditServer] = useState("");
@@ -1406,21 +1245,14 @@ function App() {
     const [flowDomainLoading, setFlowDomainLoading] = useState(false);
     const flowDomainRequest = useRef<AbortController | null>(null);
     const detailTarget = useRef<number | null>(null);
-    const [reading, setReading] = useState(false);
-    const [readError, setReadError] = useState("");
     const [readRevision, setReadRevision] = useState(0);
     const [directoryPage, setDirectoryPage] = useState(1);
     const [directoryUser, setDirectoryUser] = useState("");
     const [logPage, setLogPage] = useState(1);
     const [logFilter, setLogFilter] = useState({ q: "", method: "", direction: "desc" });
-    const [settings, setSettings] = useState<RecordValue | null>(null);
-    const [nodeKey, setNodeKey] = useState<{ key: string; id: string } | null>(
+    const [nodeKey, setNodeKey] = useState<{ key: string; id: string | null; path: string; name: string } | null>(
         null,
     );
-    const [password, setPassword] = useState("");
-    const [confirmPassword, setConfirmPassword] = useState("");
-    const [forceChange, setForceChange] = useState(true);
-    const [resetTarget, setResetTarget] = useState<number | null>(null);
     const writing = useRef(false);
     const run = useCallback(async (fn: () => Promise<any>, success = "") => {
         if (writing.current) return undefined;
@@ -1451,19 +1283,6 @@ function App() {
         }
         setDetailRevision((n) => n + 1);
     };
-    const loadNodes = useCallback(async (signal: AbortSignal) => {
-        const result = await adminRequest("vasmax/nodes", { signal });
-        if (!signal.aborted) setNodes(Array.isArray(result) ? result : result.items || []);
-    }, []);
-    useEffect(() => {
-        if (!logged) return;
-        const controller = new AbortController();
-        setAdminSessionError("");
-        void adminRequest("vasmax/admin-session", { signal: controller.signal })
-            .then((value) => { if (!controller.signal.aborted) setAdminSession(value); })
-            .catch((err: Error) => { if (!controller.signal.aborted) setAdminSessionError(err.message); });
-        return () => controller.abort();
-    }, [logged, sessionRetry]);
     const accountSection = section === "users";
     const userQuery = new URLSearchParams({
         q: query, state: stateFilter, page: String(page), per_page: "20", sort, direction,
@@ -1505,32 +1324,16 @@ function App() {
         logged && logQuery ? `vasmax/operations?${logQuery}` : null, adminRequest, readRevision,
     );
     const operations = operationsRead.data;
-    useEffect(() => {
-        if (!logged || !accountSection) return;
-        const controller = new AbortController();
-        setOptionsError("");
-        void request(`${prefix}/vasmax/options`, { signal: controller.signal })
-            .then((value) => { if (!controller.signal.aborted) setOptions(value); })
-            .catch((err: Error) => { if (!controller.signal.aborted) setOptionsError(err.message); });
-        return () => controller.abort();
-    }, [logged, accountSection, readRevision]);
-    useEffect(() => {
-        if (!logged || !section) return;
-        const controller = new AbortController();
-        const { signal } = controller;
-        let pending: Promise<unknown> | undefined;
-        const read = (path: string, update: (value: any) => void) =>
-            adminRequest(path, { signal }).then((value) => { if (!signal.aborted) update(value); });
-
-        if (section === "nodes") pending = loadNodes(signal);
-        if (section === "settings") pending = read("vasmax/settings", setSettings);
-        setReadError("");
-        setReading(!!pending);
-        void pending?.catch((err: Error) => {
-            if (!signal.aborted) setReadError(err.message);
-        }).finally(() => { if (!signal.aborted) setReading(false); });
-        return () => controller.abort();
-    }, [section, logged, loadNodes, readRevision]);
+    const nodesRead = useScopedRead<RecordValue[] | { items: RecordValue[] }>(
+        logged && section === "nodes" ? "vasmax/nodes" : null, adminRequest, readRevision,
+    );
+    const settingsRead = useScopedRead<RecordValue>(
+        logged && section === "settings" ? "vasmax/settings" : null, adminRequest, readRevision,
+    );
+    const nodes = Array.isArray(nodesRead.data) ? nodesRead.data : nodesRead.data?.items ?? [];
+    const settings = settingsRead.data;
+    const reading = nodesRead.pending || settingsRead.pending;
+    const readError = nodesRead.error || settingsRead.error;
     useEffect(() => () => {
         flowDomainRequest.current?.abort();
         auditRequest.current?.abort();
@@ -1613,62 +1416,26 @@ function App() {
             if (detail) loadDetail(detail.id);
         });
     }
-    async function saveUser(e: React.FormEvent) {
-        e.preventDefault();
-        if (!form) return;
-        const editedUser = formMode === "edit" ? Number(form.id) : null;
-        if (editedUser !== null && (!Number.isSafeInteger(editedUser) || editedUser <= 0)) return;
-        const data = userFormPayload(form);
-        if (formMode === "create") {
-            if (password !== confirmPassword) {
-                setError("两次密码不一致");
-                return;
+    async function saveAccount(action: AccountAction, data: RecordValue) {
+        const success = action.kind === "reset" ? "密码已重置，请妥善保存新密码。"
+            : action.kind === "create" ? "账号已创建，请妥善保存初始密码。节点应用状态需另行确认。"
+            : "账号资料已保存，节点应用状态需另行确认。";
+        await run(async () => {
+            if (action.kind === "reset") {
+                const result = await send(prefix + "/user/resetPassword", data);
+                if (result?.requires_login !== true) throw new Error("服务端未确认密码已重置，请核对后再重试。");
+            } else if (action.kind === "edit") {
+                const id = Number(action.user.id);
+                if (!Number.isSafeInteger(id) || id <= 0) throw new Error("账号编号无效，请重新读取。");
+                await send(prefix + "/vasmax/users/" + id, data, "PATCH");
+                loadDetail(id);
+            } else {
+                const result = await send(prefix + "/user/create", data);
+                if (!Number.isSafeInteger(result?.id) || result.id < 1) throw new Error("服务端未确认账号已创建，请刷新用户列表核对。");
+                setReadRevision((n) => n + 1);
             }
-            data.password = password;
-            data.password_confirmation = confirmPassword;
-            data.force_password_change = forceChange;
-            data.state = form.state;
-            for (const field of userNumberFields) {
-                if (field !== "plan_id" && data[field] === null) delete data[field];
-            }
-        } else {
-            for (const field of Object.keys(data)) {
-                if (JSON.stringify(data[field]) === JSON.stringify(originalUserForm.current[field])) {
-                    delete data[field];
-                }
-            }
-            if (!Object.keys(data).length) {
-                setError("没有待保存的修改。");
-                return;
-            }
-        }
-        const saved = await run(
-            async () => {
-                const result = await send(
-                    formMode === "create"
-                        ? `${prefix}/user/create`
-                        : `${prefix}/vasmax/users/${editedUser}`,
-                    data,
-                    formMode === "create" ? "POST" : "PATCH",
-                );
-                if (formMode === "create" && (!Number.isSafeInteger(result?.id) || result.id < 1)) {
-                    throw new Error("服务端未确认账号已创建，请刷新用户列表核对。");
-                }
-                return result;
-            },
-            formMode === "create"
-                ? "账号已创建，请妥善保存初始密码。节点应用状态需另行确认。"
-                : "账号资料已保存，节点应用状态需另行确认。",
-        );
-        if (saved !== undefined) {
-            setForm(null);
-            setPassword("");
-            setConfirmPassword("");
-            setReadRevision((n) => n + 1);
-            if (editedUser !== null) {
-                loadDetail(editedUser);
-            }
-        }
+            setAccountAction(null);
+        }, success);
     }
     const clearLogin = async () => {
         const token = sessionStorage.getItem(sessionKey);
@@ -1688,17 +1455,10 @@ function App() {
         }
         window.location.reload();
     };
-    const closeUserForm = () => {
-        setForm(null);
-        setPassword("");
-        setConfirmPassword("");
+    const openAccount = (target: AccountAction | null) => {
         setError("");
-    };
-    const closePasswordReset = () => {
-        setResetTarget(null);
-        setPassword("");
-        setConfirmPassword("");
-        setError("");
+        setMessage("");
+        setAccountAction(target);
     };
     if (signingOut) return <div className="login-screen"><p role="status">本机登录已清除，正在确认服务端注销…</p></div>;
     if (!logged) return <Login onLogin={() => setLogged(true)} />;
@@ -1708,7 +1468,7 @@ function App() {
             {adminSessionError || adminSession ? <>
                 <p role="alert">{adminSessionError || "当前账号没有管理页面权限。"}</p>
                 <div className="inline-actions">
-                    <Button variant="outline" onClick={() => setSessionRetry((value) => value + 1)}>重试</Button>
+                    <Button variant="outline" onClick={retrySession}>重试</Button>
                     <Button onClick={() => void clearLogin()}>返回登录</Button>
                 </div>
             </> : <p role="status">正在验证管理权限…</p>}
@@ -1719,7 +1479,6 @@ function App() {
         setNavOpen(false);
         setDirectoryPage(1);
         setDirectoryUser("");
-        setDirectory(null);
         setSection(s);
         const url = new URL(window.location.href);
         url.searchParams.set("section", s);
@@ -1730,25 +1489,9 @@ function App() {
         setFlowDomainLoading(false);
         auditRequest.current?.abort();
         setAuditResult(null);
-        closeUserForm();
-        closePasswordReset();
-        setMessage("");
+        openAccount(null);
     };
     const visibleNodes = nodes.filter((item) => `${item.name} ${item.id} ${item.type}`.toLowerCase().includes(nodeSearch.trim().toLowerCase()));
-    const startUserForm = (planId?: number) => {
-        setFormMode("create");
-        setMessage("");
-        setError("");
-        setPassword("");
-        setConfirmPassword("");
-        setForceChange(true);
-        setForm({
-            username: "", email: "", plan_id: planId ?? "", expired_at: "",
-            transfer_enable: "", daily_quota_bytes: "", monthly_quota_bytes: "",
-            upload_mbps: "", download_mbps: "", speed_limit: "", device_limit: "", remarks: "",
-            allowed_protocols: null, allowed_node_ids: null, state: "active",
-        });
-    };
     const currentNodePage = Math.min(nodePage, Math.max(1, Math.ceil(visibleNodes.length / 20)));
     const group = navigationGroups.find(({ sections, advanced }) => sections.includes(section) || advanced?.includes(section));
     const groupPages = group?.sections.filter((item) => allowedSections.includes(item)) ?? [];
@@ -1807,9 +1550,9 @@ function App() {
                     <nav className="workspace-tabs" aria-label="高级工具">{advancedPages.map(pageButton)}</nav>
                 </details>}
                 {section === "setup" && <InitialSetup request={adminRequest} onNodes={() => changeSection("nodes")}
-                    onCreateUser={(planId) => { changeSection("users"); startUserForm(planId); }} />}
+                    onCreateUser={(planId) => { changeSection("users"); openAccount({ kind: "create", planId }); }} />}
                 {section === "maintenance" && <VpsMaintenance request={adminRequest} />}
-                {error && (
+                {!accountAction && error && (
                     <div className="alert error" role="alert">
                         {error}
                     </div>
@@ -1822,10 +1565,6 @@ function App() {
                 {readError && <div className="alert error" role="alert">
                     {readError} <Button variant="outline" onClick={() => setReadRevision((n) => n + 1)}>重试读取</Button>
                 </div>}
-                {accountSection && optionsError && <div className="alert error" role="alert">
-                    访问策略选项读取失败。{optionsError}{" "}
-                    <Button variant="outline" onClick={() => setReadRevision((n) => n + 1)}>重试选项</Button>
-                </div>}
                 {(busy || reading) && <div className="progress" role="status">正在处理…</div>}
                 {section === "administrators" && <AdminRoles request={adminRequest} />}
                 {section === "plans" && <PlansPage request={adminRequest} />}
@@ -1836,8 +1575,6 @@ function App() {
                     request={adminRequest} canOpenNodes={allowedSections.includes("nodes")}
                     onOpenNodes={() => changeSection("nodes")} canOpenTraffic={allowedSections.includes("traffic")}
                     onOpenTraffic={() => changeSection("traffic")} />
-                {fullAccess && section === "users" && detailId === null &&
-                    <AccountInvitations request={adminRequest} plans={options.plans ?? []} />}
                 {accountSection && detailId === null && (
                         <>
                             <form className="toolbar wrap" onSubmit={(event) => {
@@ -1895,7 +1632,7 @@ function App() {
                                 </select>
                                 <Button
                                     type="button"
-                                    onClick={() => startUserForm()}
+                                    onClick={() => openAccount({ kind: "create" })}
                                 >
                                     添加用户
                                 </Button>
@@ -1998,16 +1735,8 @@ function App() {
                     onDevicePolicy={setDevicePolicy} onMessage={setMessage}
                     onConnections={() => { setConnectionTarget(String(detail.id)); changeSection("online"); }}
                     onAudit={() => { setAuditUser(String(detail.id)); changeSection("audit"); }}
-                    onEdit={() => {
-                        setFormMode("edit");
-                        setError("");
-                        originalUserForm.current = userFormPayload(detail);
-                        setForm({ ...detail });
-                    }}
-                    onResetPassword={() => {
-                        setError(""); setMessage(""); setResetTarget(detail.id);
-                        setPassword(""); setConfirmPassword(""); setForceChange(true);
-                    }}
+                    onEdit={() => openAccount({ kind: "edit", user: detail })}
+                    onResetPassword={() => openAccount({ kind: "reset", id: detail.id })}
                 />}
                 {section === "online" && (
                     <OnlineConnections
@@ -2021,7 +1750,7 @@ function App() {
                     key={nodeDetailsId} id={nodeDetailsId} request={adminRequest} editable={fullAccess}
                     onChanged={() => setReadRevision((n) => n + 1)} onClose={() => setNodeDetailsId(null)}
                 />}
-                {section === "nodes" && (
+                {section === "nodes" && nodesRead.data && (
                     <section className="panel">
                         <div className="panel-head">
                             <div>
@@ -2096,17 +1825,11 @@ function App() {
                                                                 return;
                                                             void run(
                                                                 async () => {
-                                                                    const result =
-                                                                        await send(
-                                                                            `${prefix}/server/vasmax/credentials/${n.id}`,
-                                                                            {
-                                                                                key,
-                                                                            },
-                                                                        );
-                                                                    setNodeKey({
-                                                                        key,
-                                                                        id: result.key_id,
-                                                                    });
+                                                                    const path = prefix + "/server/vasmax/credentials/" + n.id;
+                                                                    const pending = { path, name: n.name, key, id: null };
+                                                                    setNodeKey(pending);
+                                                                    const result = await send(path, { key });
+                                                                    setNodeKey({ ...pending, id: result.key_id });
                                                                 },
                                                                 "节点密钥已配置。",
                                                             );
@@ -2603,356 +2326,34 @@ function App() {
                     </section>
                 )}
                 {section === "settings" && settings && (
-                    <section className="panel narrow">
+                    <form className="panel narrow" onSubmit={(event) => {
+                        event.preventDefault();
+                        const values = new FormData(event.currentTarget);
+                        void action(
+                            prefix + "/vasmax/settings",
+                            {
+                                audit_retention_days: Number(values.get("audit_retention_days")),
+                                aggregate_retention_days: Number(values.get("aggregate_retention_days")),
+                            },
+                            "确认修改审计保留期？",
+                            "审计设置已保存。",
+                            "PUT",
+                        );
+                    }}>
                         <h2>审计保留期</h2>
-                        <label>
-                            原始事件保留天数
-                            <input
-                                type="number"
-                                min="1"
-                                max="365"
-                                value={settings.audit_retention_days ?? ""}
-                                onChange={(e) =>
-                                    setSettings({
-                                        ...settings,
-                                        audit_retention_days: e.target.value,
-                                    })
-                                }
-                            />
+                        <label>原始事件保留天数
+                            <input type="number" name="audit_retention_days" required min="1" max="365"
+                                defaultValue={settings.audit_retention_days} />
                         </label>
-                        <label>
-                            聚合记录保留天数
-                            <input
-                                type="number"
-                                min="60"
-                                max="3650"
-                                value={settings.aggregate_retention_days ?? ""}
-                                onChange={(e) =>
-                                    setSettings({
-                                        ...settings,
-                                        aggregate_retention_days:
-                                            e.target.value,
-                                    })
-                                }
-                            />
+                        <label>聚合记录保留天数
+                            <input type="number" name="aggregate_retention_days" required min="60" max="3650"
+                                defaultValue={settings.aggregate_retention_days} />
                         </label>
-                        <Button
-                            onClick={() =>
-                                void action(
-                                    `${prefix}/vasmax/settings`,
-                                    {
-                                        audit_retention_days: Number(
-                                            settings.audit_retention_days,
-                                        ),
-                                        aggregate_retention_days: Number(
-                                            settings.aggregate_retention_days,
-                                        ),
-                                    },
-                                    "确认修改审计保留期？",
-                                    "审计设置已保存。",
-                                    "PUT",
-                                )
-                            }
-                        >
-                            保存设置
-                        </Button>
-                    </section>
+                        <Button type="submit" disabled={busy}>保存设置</Button>
+                    </form>
                 )}
-                {form && (
-                    <ModalFrame label={formMode === "create" ? "添加用户" : "编辑用户"} busy={busy} onClose={closeUserForm}>
-                        <form className="modal" onSubmit={saveUser}>
-                            <div className="panel-head">
-                                <h2>
-                                    {formMode === "create"
-                                        ? "添加用户"
-                                        : "编辑用户"}
-                                </h2>
-                                <button
-                                    type="button"
-                                    className="close"
-                                    aria-label="关闭"
-                                    disabled={busy}
-                                    onClick={closeUserForm}
-                                >
-                                    ×
-                                </button>
-                            </div>
-                            {error && <p className="alert error" role="alert">{error}</p>}
-                            {!error && formMode === "create" && message && (
-                                <p className="alert success" role="status">{message}</p>
-                            )}
-                            <div className="form-grid">
-                                {[
-                                    ["username", "用户名", "text"],
-                                    ["email", "邮箱（可选）", "email"],
-                                    [
-                                        "expired_at",
-                                        formMode === "create" ? "有效期（Unix 秒，留空使用访问策略默认值）" : "有效期（Unix 秒，留空为不限）",
-                                        "number",
-                                    ],
-                                    [
-                                        "transfer_enable",
-                                        formMode === "create" ? "总流量配额（GB，留空沿用访问策略）" : "总流量配额（GB）",
-                                        "number",
-                                    ],
-                                    [
-                                        "daily_quota_bytes",
-                                        "每日配额（GB）",
-                                        "number",
-                                    ],
-                                    [
-                                        "monthly_quota_bytes",
-                                        "每月配额（GB）",
-                                        "number",
-                                    ],
-                                    [
-                                        "upload_mbps",
-                                        "上传速率配置（Mbps）",
-                                        "number",
-                                    ],
-                                    [
-                                        "download_mbps",
-                                        "下载速率配置（Mbps）",
-                                        "number",
-                                    ],
-                                    [
-                                        "speed_limit",
-                                        "总速率配置（Mbps）",
-                                        "number",
-                                    ],
-                                    ["device_limit", "设备数量限制", "number"],
-                                    [
-                                        "connection_limit",
-                                        "连接数量限制",
-                                        "number",
-                                    ],
-                                    ["remarks", "备注", "text"],
-                                ].map(([key, label, type]) => (
-                                    <label key={key}>
-                                        {label}
-                                        {quotaFields.has(key) ? <input
-                                            type="text" inputMode="decimal" maxLength={17}
-                                            required={key === "transfer_enable" && formMode === "edit"}
-                                            defaultValue={quotaGB(form[key])}
-                                            onChange={(e) => {
-                                                const value = quotaBytes(e.target.value.trim());
-                                                e.target.setCustomValidity(value === null ? "请输入有效的 GB 数值（最多 9 位小数）。" : "");
-                                                if (value !== null) setForm({ ...form, [key]: value });
-                                            }}
-                                        /> : <input
-                                            type={type}
-                                            min={
-                                                type === "number"
-                                                    ? 0
-                                                    : undefined
-                                            }
-                                            required={key === "username" && (formMode === "create" || !form.email)}
-                                            value={form[key] ?? ""}
-                                            onChange={(e) =>
-                                                setForm({
-                                                    ...form,
-                                                    [key]: e.target.value,
-                                                })
-                                            }
-                                        />}
-                                    </label>
-                                ))}
-                                <label>
-                                    访问策略
-                                    <select
-                                        value={form.plan_id ?? ""}
-                                        onChange={(e) =>
-                                            setForm({
-                                                ...form,
-                                                plan_id: e.target.value,
-                                            })
-                                        }
-                                    >
-                                        <option value="">不分配</option>
-                                        {options.plans?.map(
-                                            (p: RecordValue) => (
-                                                <option key={p.id} value={p.id}>
-                                                    {p.name}
-                                                </option>
-                                            ),
-                                        )}
-                                    </select>
-                                </label>
-                                <label>
-                                    协议权限
-                                    <select
-                                        value={
-                                            form.allowed_protocols == null
-                                                ? "inherit"
-                                                : "custom"
-                                        }
-                                        onChange={(e) =>
-                                            setForm({
-                                                ...form,
-                                                allowed_protocols:
-                                                    e.target.value === "inherit"
-                                                        ? null
-                                                        : [],
-                                            })
-                                        }
-                                    >
-                                        <option value="inherit">
-                                            继承访问策略
-                                        </option>
-                                        <option value="custom">指定协议</option>
-                                    </select>
-                                </label>
-                                {form.allowed_protocols != null && (
-                                    <label>
-                                        可用协议（可多选）
-                                        <select
-                                            multiple
-                                            value={form.allowed_protocols}
-                                            onChange={(e) =>
-                                                setForm({
-                                                    ...form,
-                                                    allowed_protocols:
-                                                        Array.from(
-                                                            e.target
-                                                                .selectedOptions,
-                                                            (o) => o.value,
-                                                        ),
-                                                })
-                                            }
-                                        >
-                                            {options.protocols?.map(
-                                                (protocol: string) => (
-                                                    <option
-                                                        key={protocol}
-                                                        value={protocol}
-                                                    >
-                                                        {protocol}
-                                                    </option>
-                                                ),
-                                            )}
-                                        </select>
-                                    </label>
-                                )}
-                                <label>
-                                    节点权限
-                                    <select
-                                        value={
-                                            form.allowed_node_ids == null
-                                                ? "inherit"
-                                                : "custom"
-                                        }
-                                        onChange={(e) =>
-                                            setForm({
-                                                ...form,
-                                                allowed_node_ids:
-                                                    e.target.value === "inherit"
-                                                        ? null
-                                                        : [],
-                                            })
-                                        }
-                                    >
-                                        <option value="inherit">
-                                            继承访问策略
-                                        </option>
-                                        <option value="custom">指定节点</option>
-                                    </select>
-                                </label>
-                                {form.allowed_node_ids != null && (
-                                    <label>
-                                        可用节点（可多选）
-                                        <select
-                                            multiple
-                                            value={form.allowed_node_ids.map(
-                                                String,
-                                            )}
-                                            onChange={(e) =>
-                                                setForm({
-                                                    ...form,
-                                                    allowed_node_ids:
-                                                        Array.from(
-                                                            e.target
-                                                                .selectedOptions,
-                                                            (o) =>
-                                                                Number(o.value),
-                                                        ),
-                                                })
-                                            }
-                                        >
-                                            {options.nodes?.map(
-                                                (node: RecordValue) => (
-                                                    <option
-                                                        key={node.id}
-                                                        value={node.id}
-                                                    >
-                                                        {node.name} ·{" "}
-                                                        {node.type}
-                                                    </option>
-                                                ),
-                                            )}
-                                        </select>
-                                    </label>
-                                )}
-                                {formMode === "create" && (
-                                    <>
-                                        <label>
-                                            初始状态
-                                            <select
-                                                value={form.state}
-                                                onChange={(e) =>
-                                                    setForm({
-                                                        ...form,
-                                                        state: e.target.value,
-                                                    })
-                                                }
-                                            >
-                                                <option value="active">
-                                                    正常
-                                                </option>
-                                                <option value="suspended">
-                                                    停用
-                                                </option>
-                                                <option value="banned">
-                                                    封禁
-                                                </option>
-                                            </select>
-                                        </label>
-                                        <PasswordFields label="初始密码" password={password} confirmation={confirmPassword}
-                                            busy={busy} onPassword={setPassword} onConfirmation={setConfirmPassword} />
-                                        <label className="check">
-                                            <input
-                                                type="checkbox"
-                                                checked={forceChange}
-                                                onChange={(e) =>
-                                                    setForceChange(
-                                                        e.target.checked,
-                                                    )
-                                                }
-                                            />
-                                            首次登录必须修改密码
-                                        </label>
-                                    </>
-                                )}
-                            </div>
-                            <p className="notice">
-                                {formMode === "create" && "分配访问策略后，留空的流量配额、总速率、设备上限、连接上限和有效期使用策略默认值。"}
-                                {formMode !== "create" && "改派策略时，未修改的配额和基础限制使用新策略默认值。节点应用状态以回执为准。"}
-                            </p>
-                            <div className="modal-actions">
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    disabled={busy}
-                                    onClick={closeUserForm}
-                                >
-                                    取消
-                                </Button>
-                                <Button disabled={busy} type="submit">
-                                    {busy ? "正在保存…" : "保存"}
-                                </Button>
-                            </div>
-                        </form>
-                    </ModalFrame>
-                )}
+                {accountAction && <AccountDialog action={accountAction} request={adminRequest} busy={busy} error={error}
+                    onClose={() => openAccount(null)} onSave={(data) => void saveAccount(accountAction, data)} />}
                 {devicePolicy && (
                     <ModalFrame label="设备限速" busy={busy} onClose={() => setDevicePolicy(null)}>
                         <form
@@ -3027,18 +2428,23 @@ function App() {
                     </ModalFrame>
                 )}
                 {nodeKey && (
-                    <ModalFrame label="节点签名密钥" onClose={() => setNodeKey(null)}>
+                    <ModalFrame label="节点签名密钥" busy={busy} onClose={() => {
+                        if (nodeKey.id || window.confirm("尚未核对密钥。关闭将丢失本次密钥，确定关闭？")) setNodeKey(null);
+                    }}>
                         <div className="modal narrow">
-                            <h2>节点签名密钥</h2>
+                            <h2>{nodeKey.name} · 节点签名密钥</h2>
                             {error && <p className="alert error" role="alert">{error}</p>}
                             {message && <p className="alert success" role="status">{message}</p>}
-                            <p className="notice">
-                                请立即妥善保存并配置到节点，关闭后无法再次查看。
-                            </p>
-                            <label>
-                                密钥 ID
-                                <input readOnly value={nodeKey.id} />
-                            </label>
+                            {nodeKey.id ? <>
+                                <p className="notice">请立即妥善保存并配置到节点，关闭后无法再次查看。</p>
+                                <label>密钥 ID<input readOnly value={nodeKey.id} /></label>
+                            </> : <>
+                                <p role="status">签发结果尚未确认。请保持页面打开，核对通过后再配置节点。</p>
+                                <Button disabled={busy} onClick={() => void run(async () => {
+                                    const result = await send(nodeKey.path + "/verify", { key: nodeKey.key });
+                                    setNodeKey({ ...nodeKey, id: result.key_id });
+                                }, "已核对当前有效密钥。")}>核对密钥</Button>
+                            </>}
                             <label>
                                 密钥
                                 <input readOnly value={nodeKey.key} />
@@ -3061,74 +2467,11 @@ function App() {
                                 >
                                     复制密钥
                                 </Button>
-                                <Button onClick={() => setNodeKey(null)}>
+                                <Button disabled={busy || !nodeKey.id} onClick={() => setNodeKey(null)}>
                                     已保存
                                 </Button>
                             </div>
                         </div>
-                    </ModalFrame>
-                )}
-                {resetTarget !== null && (
-                    <ModalFrame label="重置登录密码" busy={busy} onClose={closePasswordReset}>
-                        <form
-                            className="modal narrow"
-                            onSubmit={(e) => {
-                                e.preventDefault();
-                                if (password !== confirmPassword) {
-                                    setError("两次密码不一致");
-                                    return;
-                                }
-                                if (
-                                    !window.confirm(
-                                        "重置该用户的登录密码并撤销旧会话？",
-                                    )
-                                )
-                                    return;
-                                void run(async () => {
-                                    const result = await send(`${prefix}/user/resetPassword`, {
-                                        id: resetTarget,
-                                        password,
-                                        password_confirmation: confirmPassword,
-                                        force_password_change: forceChange,
-                                    });
-                                    if (result?.requires_login !== true) {
-                                        throw new Error("服务端未确认密码已重置，请核对后再重试。");
-                                    }
-                                    setPassword("");
-                                    setConfirmPassword("");
-                                    setResetTarget(null);
-                                }, "密码已重置，请妥善保存新密码。");
-                            }}
-                        >
-                            <h2>重置登录密码</h2>
-                            {error && <p className="alert error" role="alert">{error}</p>}
-                            {!error && message && <p className="alert success" role="status">{message}</p>}
-                            <PasswordFields label="新密码" password={password} confirmation={confirmPassword}
-                                busy={busy} onPassword={setPassword} onConfirmation={setConfirmPassword} />
-                            <label className="check">
-                                <input
-                                    type="checkbox"
-                                    checked={forceChange}
-                                    onChange={(e) =>
-                                        setForceChange(e.target.checked)
-                                    }
-                                />
-                                首次登录必须修改密码
-                            </label>
-                            <div className="modal-actions">
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    disabled={busy}
-                                    onClick={closePasswordReset}
-                                >
-                                    取消
-                                </Button>
-                                <Button type="submit" disabled={busy}>
-                                    {busy ? "正在重置…" : "重置密码"}
-                                </Button>
-                            </div>
-                        </form>
                     </ModalFrame>
                 )}
             </main>

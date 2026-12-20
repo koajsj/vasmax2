@@ -2,7 +2,7 @@ import { ResponsiveTable } from "./ResponsiveTable";
 import { useState } from "react";
 import { Button } from "./components/ui/button";
 import { TrafficSignal } from "./TrafficSignal";
-import { number, bytes, date } from "./display";
+import { number, bytes, combinedBytes, date } from "./display";
 import { useScopedRead } from "./useScopedRead";
 
 type RecordValue = Record<string, any>;
@@ -32,14 +32,14 @@ export function DashboardPages({ section, request, canOpenNodes, onOpenNodes, ca
     );
     const snapshot = snapshotRead.data;
     const traffic = trafficRead.data;
+    const samples = Array.isArray(traffic?.traffic?.trend) ? traffic.traffic.trend : [];
     if (section === null) return null;
     return <>
         {section === "overview" && snapshot && (
             <section className="overview-signal signal-surface" aria-labelledby="overview-signal-title">
                 <div className="overview-signal-intro">
-                    <p className="signal-kicker">NETWORK / SNAPSHOT</p>
                     <h2 id="overview-signal-title">接入快照</h2>
-                    <p>采样读取：{date(snapshot.generated_at)}。不代表每个客户端都已连接。</p>
+                    <p>最近采样 {date(snapshot.generated_at)}</p>
                     <div className="overview-actions">
                         <button type="button" onClick={snapshotRead.retry}>刷新快照</button>
                         {canOpenNodes && <button type="button" onClick={onOpenNodes}>查看节点 <ShortcutArrow /></button>}
@@ -80,7 +80,8 @@ export function DashboardPages({ section, request, canOpenNodes, onOpenNodes, ca
                         ],
                         ["在线设备", snapshot.devices?.online],
                         ["在线用户", snapshot.accounts?.online],
-                        ["异常节点", snapshot.nodes?.stale],
+                        ["心跳过期", snapshot.nodes?.stale],
+                        ["未收到心跳", snapshot.nodes?.never_seen],
                         [
                             "今日域名数",
                             snapshot.today_access_audit
@@ -127,16 +128,16 @@ export function DashboardPages({ section, request, canOpenNodes, onOpenNodes, ca
                     <Button type="submit" disabled={!customRange || start > end || !customDraftPending}>应用日期</Button>
                     <span className="subtle">最多 90 天。托管按 UTC，兼容汇总按面板时区。</span>
                 </>}
-                {days !== "custom" && <Button type="button" variant="outline" disabled={trafficRead.pending} onClick={trafficRead.retry}>刷新流量</Button>}
+                {!customDraftPending && <Button type="button" variant="outline" disabled={trafficRead.pending} onClick={trafficRead.retry}>刷新流量</Button>}
             </form>
-            {customDraftPending && <p className="subtle" role="status">日期尚未应用；流量仍按上次查询的区间显示。</p>}
+            {customDraftPending && <p className="subtle" role="status">日期尚未应用，当前显示上次查询的流量。</p>}
             {trafficRead.pending && <p className="progress" role="status">正在读取所选区间的流量…</p>}
             {trafficRead.error && <div className="alert error" role="alert">
                 流量读取失败：{trafficRead.error}{" "}
                 <Button variant="outline" onClick={trafficRead.retry}>重试流量</Button>
             </div>}
         </>}
-        {(section === "overview" || section === "traffic") && traffic?.managed_traffic && (
+        {dashboardSection && traffic?.managed_traffic && (
             <section className="panel">
                 <h2>托管核心流量（UTC）</h2>
                 <p>上行和下行合计使用核心适配器口径。Xray 端点写入由本地接口确认，管道计量按内部交接统计。未确认写入单独列出。</p>
@@ -151,109 +152,32 @@ export function DashboardPages({ section, request, canOpenNodes, onOpenNodes, ca
                 </div> : <p className="empty">这个区间暂无托管核心计量。</p>}
             </section>
         )}
-        {section === "overview" && traffic && (
-                <section className="panel">
-                    <div className="panel-head">
-                        <div>
-                            <h2>节点流量</h2>
-                            <p>
-                                旧节点日汇总与签名计量合并显示。缺失日期、离线尾段和跨日采样可能造成不完整。
-                            </p>
-                        </div>
-                        <strong>
-                            {bytes(
-                                traffic.traffic?.upload_bytes ==
-                                    null ||
-                                    traffic.traffic?.download_bytes ==
-                                        null
-                                    ? null
-                                    : traffic.traffic.upload_bytes +
-                                          traffic.traffic
-                                              .download_bytes,
-                            )}
-                        </strong>
-                    </div>
-                    <TrafficSignal samples={Array.isArray(traffic.traffic?.trend) ? traffic.traffic.trend : []} formatBytes={bytes} />
-                    <div><ResponsiveTable label="节点流量">
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th>日期</th>
-                                    <th>上传</th>
-                                    <th>下载</th>
-                                    <th>状态</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {traffic.traffic?.trend?.map(
-                                    (row: RecordValue) => (
-                                        <tr key={row.date}>
-                                            <td>{row.date}</td>
-                                            <td>
-                                                {bytes(
-                                                    row.upload_bytes,
-                                                )}
-                                            </td>
-                                            <td>
-                                                {bytes(
-                                                    row.download_bytes,
-                                                )}
-                                            </td>
-                                            <td>
-                                                {row.measurement_status ===
-                                                "partial"
-                                                    ? row.partial_day
-                                                        ? "今日未结束"
-                                                        : "兼容汇总"
-                                                    : "无样本"}
-                                            </td>
-                                        </tr>
-                                    ),
-                                )}
-                            </tbody>
-                        </table></ResponsiveTable>
-                    </div>
-                </section>
-        )}
-        {section === "traffic" && traffic && (
+        {dashboardSection && traffic && (
             <section className="panel">
-                <h2>节点流量趋势</h2>
-                <p>
-                    旧节点日统计与签名采样的合计。缺失样本显示为未知，托管核心流量见上方。
-                </p>
-                <div><ResponsiveTable label="用户流量">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th>日期</th>
-                                <th>上传</th>
-                                <th>下载</th>
-                                <th>记录状态</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {traffic.traffic?.trend?.map(
-                                (row: RecordValue) => (
-                                    <tr key={row.date}>
-                                        <td>{row.date}</td>
-                                        <td>
-                                            {bytes(row.upload_bytes)}
-                                        </td>
-                                        <td>
-                                            {bytes(row.download_bytes)}
-                                        </td>
-                                        <td>
-                                            {row.measurement_status ===
-                                            "partial"
-                                                ? "兼容汇总"
-                                                : "未知"}
-                                        </td>
-                                    </tr>
-                                ),
-                            )}
-                        </tbody>
-                    </table></ResponsiveTable>
+                <div className="panel-head">
+                    <div>
+                        <h2>节点流量趋势</h2>
+                        <p>旧节点日汇总与签名采样合计。离线尾段和跨日采样可能不完整。</p>
+                    </div>
+                    <strong>{combinedBytes(traffic.traffic?.upload_bytes, traffic.traffic?.download_bytes)}</strong>
                 </div>
+                {traffic.traffic?.days_with_samples > 0 ? <>
+                    <p className="subtle">有记录 {traffic.traffic.days_with_samples} / {traffic.traffic.days} 天 · {traffic.traffic.timezone}</p>
+                    <TrafficSignal samples={samples} formatBytes={bytes} />
+                    <ResponsiveTable label="节点流量">
+                        <table>
+                            <thead><tr><th scope="col">日期</th><th scope="col">上传</th><th scope="col">下载</th><th scope="col">记录状态</th></tr></thead>
+                            <tbody>{samples.map((row: RecordValue) => (
+                                <tr key={row.date}>
+                                    <td>{row.date}</td>
+                                    <td>{bytes(row.upload_bytes)}</td>
+                                    <td>{bytes(row.download_bytes)}</td>
+                                    <td>{row.measurement_status === "partial" ? (row.partial_day ? "今日未结束" : "兼容汇总") : "无样本"}</td>
+                                </tr>
+                            ))}</tbody>
+                        </table>
+                    </ResponsiveTable>
+                </> : <p className="empty">这个区间暂无节点流量样本。</p>}
             </section>
         )}
     </>;

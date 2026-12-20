@@ -25,9 +25,7 @@ final class SubscriptionController
             return $this->subscriptions->share($request);
         }
 
-        $selection = $request->validate(SubscriptionCatalog::selectionRules());
-        $catalog = $this->catalog->forUser($user, $request);
-        $url = $this->catalog->selectedUrl($catalog, $selection);
+        $url = $this->catalog->requestedUrl($user, $request);
         abort_unless($url, 422, '当前订阅链接不可用，请刷新目录。');
 
         return response()->json(['data' => ['url' => $url]]);

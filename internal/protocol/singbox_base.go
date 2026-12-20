@@ -6,9 +6,36 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"vasmax/internal/api"
 	"vasmax/internal/config"
 	"vasmax/internal/security"
 )
+
+// SOCKS and Naive use username, while the other inbounds use a tagged name.
+type singBoxUser struct {
+	Name     string `json:"name,omitempty"`
+	Username string `json:"username,omitempty"`
+	UUID     string `json:"uuid,omitempty"`
+	Password string `json:"password"`
+}
+
+func namedUser(u *api.User) singBoxUser {
+	return singBoxUser{Name: u.AuthName(), Password: u.UUID}
+}
+
+func plainUser(u *api.User) singBoxUser {
+	return singBoxUser{Username: u.PlainAuthName(), Password: u.UUID}
+}
+
+func singBoxInbound(params *InboundParams, kind string, entry func(*api.User) singBoxUser) map[string]any {
+	users := make([]singBoxUser, len(params.Users))
+	for i, user := range params.Users {
+		users[i] = entry(user)
+	}
+	return map[string]any{
+		"type": kind, "tag": params.Tag, "listen": "::", "listen_port": params.Port, "users": users,
+	}
+}
 
 // GenerateSingBoxBaseOutbound 生成 sing-box 基础出站配置（00_outbounds.json）
 // 包含 direct 直连出站，这是 sing-box 正常转发流量的必要条件

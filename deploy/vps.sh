@@ -235,11 +235,7 @@ set_mode() {
 }
 
 host_uses_low_resources() {
-    local memory_kib cpu_count
-    memory_kib="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo)" || return 2
-    cpu_count="$(nproc)" || return 2
-    [[ "$memory_kib" =~ ^[1-9][0-9]*$ && "$cpu_count" =~ ^[1-9][0-9]*$ ]] || return 2
-    ((memory_kib < 3145728 || cpu_count < 2))
+    ((host_memory_mib < 3072 || host_cpus < 2))
 }
 
 inventory() {
@@ -250,7 +246,15 @@ inventory() {
         *) die "当前源码安装不支持 $OS_TYPE。原节点安装器可单独使用。" ;;
     esac
     [[ -d /run/systemd/system ]] || die '未发现正在管理此主机的 systemd。'
-    message "内核 $(uname -r)，CPU $(nproc) 核，内存 $(awk '/^MemTotal/{print $2,$3}' /proc/meminfo)"
+    if host_cpus="$(nproc)" && host_memory_mib="$(awk '/^MemTotal:/ {print int($2/1024); exit}' /proc/meminfo)" &&
+        [[ "$host_cpus" =~ ^[1-9][0-9]*$ && "$host_memory_mib" =~ ^[1-9][0-9]*$ ]]; then
+        message "内核 $(uname -r)，CPU $host_cpus 核，内存 $host_memory_mib MiB"
+    elif [[ "$operation" == rollback ]]; then
+        message '无法读取主机资源。回滚只复用已安装工件及已有配置，不重新选档。'
+    else
+        die '无法读取主机资源，请检查 nproc 和 /proc/meminfo。'
+        return 1
+    fi
     df -PT /var/lib
     inventory_firewall
     local dependency
@@ -347,7 +351,7 @@ read_current() {
 }
 
 repo_git() {
-    if ((wizard)); then
+    if ((wizard)) || [[ "$remote" == "$github_https" && ! -e "$github_token" && ! -L "$github_token" ]]; then
         GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=0 GIT_ASKPASS= \
             git -c http.sslVerify=true -c http.followRedirects=false -c credential.helper= "$@"
     elif [[ "$remote" == "$github_https" && -e "$github_token" ]]; then
@@ -382,7 +386,7 @@ github_auth() (
     repo_git -C "$deploy_state" ls-remote --exit-code "$remote" refs/heads/main >/dev/null 2>&1 ||
         { die 'GitHub 未确认此凭据能读取 main。现有凭据保留，请核对仓库、权限与有效期。'; return 1; }
     atomic_file "$github_token" "$destination" 0600 || return 1
-    message 'GitHub 只读凭据已保存，后续安装与更新会自动使用。'
+    message '已保存凭据。公开仓库可匿名读取，能读取 main 不代表令牌有效或仅有只读权限。'
 )
 
 sanitize_git() {
@@ -449,8 +453,11 @@ manifest_inputs=(
     VERSION install.sh install-flow-core.sh go.mod go.sum flowcore/go.mod
     cores/versions.tsv cores/xray.patch cores/xray.dependencies.patch
     cores/sing-box.patch cores/sing-box.dependencies.patch scripts/build-flow-core.sh scripts/flow-core-provenance.sh
-    deploy/vps.sh deploy/node-ops.sh deploy/panel-ops.sh deploy/panel-web.sh
-    deploy/vpn-firewall.sh deploy/panel.compose.yaml
+    deploy/vps.sh deploy/node-ops.sh deploy/panel-ops.sh deploy/docker-ops.sh deploy/panel-web.sh
+    deploy/vpn-firewall.sh deploy/panel.compose.yaml deploy/github-credential.sh
+    deploy/go-bootstrap.sha256 deploy/lease-protocol
+    deploy/nginx/panel.conf.example deploy/nginx/renew-certificate.sh
+    deploy/nginx/vasmax2-panel-renew.service deploy/nginx/vasmax2-panel-renew.timer
     panel/Dockerfile panel/composer.json panel/composer.lock panel/package.json panel/package-lock.json
 )
 
@@ -1465,6 +1472,9 @@ main_vps() {
             fi
             set_step environment '检查 VPS 环境。'
             inventory
+            if ((has_panel)) && [[ -z "$previous" && "$operation" != prepare ]]; then
+                panel_select_resources
+            fi
             if ((quick_install)); then
                 local path
                 for path in "$CONFIG_DIR" "$deploy_config/panel/panel.env" "$deploy_state/panel/.owner" "${node_runtime_paths[@]}"; do
@@ -1494,8 +1504,7 @@ main_vps() {
             fi
             if ((has_node)); then node_check_lease_target "$candidate"; fi
             if ((quick_install)) && [[ ! -e "$candidate/node-artifacts" && ! -L "$candidate/node-artifacts" ]]; then
-                node_install_go
-                node_go_bootstrap >/dev/null
+                node_prepare_quick_go
             fi
             if [[ -n "$resource_profile" && -n "$previous" ]]; then
                 die '资源档位参数只用于首次配置。'

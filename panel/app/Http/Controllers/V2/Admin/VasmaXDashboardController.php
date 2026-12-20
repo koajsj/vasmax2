@@ -6,7 +6,6 @@ use App\Http\Controllers\V2\VasmaXConnectionController;
 use App\Models\StatServer;
 use App\Models\User;
 use App\Models\VasmaXAccessEvent;
-use App\Models\VasmaXDevice;
 use App\Models\VasmaXNodeCredential;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -59,7 +58,10 @@ final class VasmaXDashboardController
             'accounts' => $this->accounts($now->timestamp) + [
                 'online' => $connection['online_users'], 'observed_online' => $connection['observed_users'],
             ],
-            'devices' => $this->devices() + [
+            'devices' => [
+                'registered' => $connection['registered_devices'],
+                'enabled' => $connection['registered_devices'] - $connection['disabled_devices'],
+                'disabled' => $connection['disabled_devices'],
                 'online' => $connection['online_devices'], 'observed_online' => $connection['observed_devices'],
             ],
             'nodes' => $this->nodes($now->timestamp),
@@ -109,17 +111,6 @@ final class VasmaXDashboardController
         }
 
         return ['count' => array_sum($states), 'states' => $states];
-    }
-
-    private function devices(): array
-    {
-        $counts = VasmaXDevice::query()->toBase()->whereNull('deleted_at')
-            ->selectRaw('COUNT(*) AS registered, SUM(CASE WHEN revoked_at IS NULL THEN 1 ELSE 0 END) AS enabled')
-            ->first();
-        $registered = (int) $counts->registered;
-        $enabled = (int) $counts->enabled;
-
-        return ['registered' => $registered, 'enabled' => $enabled, 'disabled' => $registered - $enabled];
     }
 
     private function nodes(int $now): array

@@ -11,11 +11,7 @@ class NoticeController extends Controller
     public function fetch(Request $request)
     {
         $data = $request->validate(['current' => ['sometimes', 'integer', 'between:1,10000']]);
-        $notices = Notice::orderBy('sort', 'ASC')
-            ->orderBy('id', 'DESC')
-            ->where('show', true)
-            ->paginate(5, ['*'], 'current', (int) ($data['current'] ?? 1));
-
+        $notices = Notice::publishedPage((int) ($data['current'] ?? 1));
         return $this->paginate($notices)->header('Cache-Control', 'no-store, private');
     }
 }

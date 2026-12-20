@@ -22,6 +22,9 @@ return new class extends Migration
 
     public function down(): void
     {
+        if (Schema::hasTable('v2_subscribe_templates') && DB::table('v2_subscribe_templates')->exists()) {
+            throw new RuntimeException('订阅模板仍有数据。请先离线备份并还原旧版设置，禁止直接丢弃模板。');
+        }
         Schema::dropIfExists('v2_subscribe_templates');
     }
 
@@ -85,7 +88,7 @@ return new class extends Migration
 
         // Clean up old entries from v2_settings
         DB::table('v2_settings')
-            ->where('name', 'like', 'subscribe_template_%')
+            ->whereIn('name', array_map(fn ($name) => 'subscribe_template_' . $name, array_keys($protocols)))
             ->delete();
     }
 };

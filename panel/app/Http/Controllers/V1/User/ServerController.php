@@ -5,7 +5,6 @@ namespace App\Http\Controllers\V1\User;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\NodeResource;
 use App\Services\SubscriptionCatalog;
-use App\Services\UserService;
 use Illuminate\Http\Request;
 
 class ServerController extends Controller
@@ -14,8 +13,7 @@ class ServerController extends Controller
     {
         $user = $request->user();
         $servers = [];
-        $userService = new UserService();
-        if ($userService->isAvailable($user) && $catalog->status($user) === 'active') {
+        if ($catalog->status($user) === 'active') {
             $servers = $catalog->serversFor($user, $request);
         }
         $response = response()->json(['data' => NodeResource::collection($servers)]);

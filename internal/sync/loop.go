@@ -403,7 +403,7 @@ func (l *Loop) pullUsers(ctx context.Context) (applyErr error) {
 }
 
 func (l *Loop) loadCachedUsersIntoManager() {
-	if len(l.userManager.GetAllUsers()) > 0 {
+	if l.userManager.Count() > 0 {
 		return
 	}
 	users, err := l.LoadCachedUsers()

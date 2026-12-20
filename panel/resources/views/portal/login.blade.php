@@ -4,7 +4,8 @@
     @php
         $loginParams = $adminLogin ? ['login' => 'admin'] : [];
         $securityCard = $captcha['security_card'] ?? null;
-        $provider = collect($captcha['types'])->firstWhere('type', 'third_party')['provider'] ?? '';
+        $external = collect($captcha['types'])->firstWhere('type', 'third_party');
+        $provider = $external['provider'] ?? '';
         $tokenField = match ($provider) {
             'turnstile' => 'turnstile_token',
             'recaptcha-v3' => 'recaptcha_v3_token',
@@ -37,7 +38,7 @@
                 </form>
             </div>
             <form class="grid gap-4" method="POST" action="{{ route('portal.login', $loginParams, false) }}"
-                  x-data="loginForm" x-on:submit="submit" data-provider="{{ $provider }}" data-site-key="{{ $captchaSiteKeys[$provider] ?? '' }}">
+                  x-data="loginForm" x-on:submit="submit" data-provider="{{ $provider }}" data-site-key="{{ $external['site_key'] ?? '' }}">
                 @csrf
                 <label class="portal-label">用户名或邮箱
                     <input class="portal-input" name="identifier" autocomplete="username" value="{{ is_string(old('identifier')) ? old('identifier') : '' }}" maxlength="64" required autofocus>
@@ -84,7 +85,6 @@
                     <a href="{{ route('portal.account', [], false) }}">返回用户登录</a>
                 @else
                     <a href="{{ route('portal.account', ['login' => 'admin'], false) }}">管理员改密</a>
-                    <a href="{{ route('portal.register', [], false) }}">有邀请码？注册账号</a>
                 @endif
             </nav>
         </section>

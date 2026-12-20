@@ -251,9 +251,13 @@ class Plugin extends AbstractPlugin
       return;
     }
 
+    if (!$user->allowsWebLogin() || $user->must_change_password) {
+      $this->sendMessage($msg, '请先登录用户中心核对账号状态。');
+      return;
+    }
     $transferUsed = $user->u + $user->d;
     $transferTotal = $user->transfer_enable;
-    $transferRemaining = $transferTotal - $transferUsed;
+    $transferRemaining = max(0, $transferTotal - $transferUsed);
     $usagePercentage = $transferTotal > 0 ? ($transferUsed / $transferTotal) * 100 : 0;
 
     $text = sprintf(

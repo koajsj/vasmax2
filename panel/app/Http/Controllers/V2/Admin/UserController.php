@@ -263,6 +263,10 @@ class UserController extends Controller
                     $params['username'] = strtolower($params['username']);
                 }
                 $user->fill($params);
+                if ($user->isDirty('banned') && $user->banned) {
+                    UserService::revokeProxyAccess($user);
+                    WebCredentials::record($user, $request->user()->id, 'account_banned_and_revoked', $request->ip());
+                }
                 if ($user->isDirty('plan_id')) {
                     $user->group_id = $plan?->group_id;
                     if ($plan !== null) {
@@ -382,8 +386,7 @@ class UserController extends Controller
                         'email' => $prefix . '@' . $data['email_suffix'],
                         'password' => $data['password'],
                         'plan_id' => $data['plan_id'] ?? null,
-                        'expired_at' => $data['expired_at'] ?? null,
-                    ]);
+                    ] + array_intersect_key($data, ['expired_at' => true]));
                     $user->password_changed_at = time();
                     $user->must_change_password = true;
                     $user->saveOrFail();
@@ -460,8 +463,9 @@ class UserController extends Controller
             foreach ($targets as $target) {
                 $target->banned = true;
                 $target->suspended_at = null;
+                UserService::revokeProxyAccess($target);
                 $credentials->revoke($target);
-                WebCredentials::record($target, $request->user()->id, 'account_banned', $request->ip(), $data['reason']);
+                WebCredentials::record($target, $request->user()->id, 'account_banned_and_revoked', $request->ip(), $data['reason']);
             }
             return $targets->count();
         });

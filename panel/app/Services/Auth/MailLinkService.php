@@ -17,12 +17,18 @@ class MailLinkService
         }
 
         $user = User::where('email', $email)->first();
-        $link = null;
-        if ($user && Cache::add(CacheKey::get('LAST_SEND_LOGIN_WITH_MAIL_LINK_TIMESTAMP', $user->email), time(), 60)) {
-            $link = $this->makeUrl($user, $redirect, 300);
+        if (!$user || !self::eligible($user)) {
+            return [true, true];
         }
 
-        if ($link !== null) {
+        $cooldown = Cache::lock(CacheKey::get('LAST_SEND_LOGIN_WITH_MAIL_LINK_TIMESTAMP', $user->email), 60);
+        if (!$cooldown->get()) {
+            return [true, true];
+        }
+
+        $code = Str::random(48);
+        try {
+            $link = $this->issue($user, $code, $redirect, 300);
             SendEmailJob::dispatch([
                 'email' => $user->email,
                 'subject' => __('Login to :name', ['name' => admin_setting('app_name', 'XBoard')]),
@@ -33,29 +39,36 @@ class MailLinkService
                     'url' => admin_setting('app_url'),
                 ],
             ]);
+        } catch (\Throwable $error) {
+            Cache::forget(CacheKey::get('TEMP_TOKEN', $code));
+            $cooldown->release();
+            throw $error;
         }
 
         return [true, true];
     }
 
-    public function makeUrl(User $user, ?string $redirect, int $ttl): ?string
+    public function makeUrl(User $user, ?string $redirect, int $ttl = 60): ?string
     {
-        if (!$user->exists || $user->is_admin || !$user->allowsWebLogin() || $user->must_change_password) {
-            return null;
-        }
+        return self::eligible($user) ? $this->issue($user, Str::random(48), $redirect, $ttl) : null;
+    }
 
-        $code = Str::random(48);
-        if (!Cache::put(CacheKey::get('TEMP_TOKEN', $code), [
+    private static function eligible(User $user): bool
+    {
+        return $user->exists && !$user->is_admin && $user->allowsWebLogin() && !$user->must_change_password;
+    }
+
+    private function issue(User $user, #[\SensitiveParameter] string $code, ?string $redirect, int $ttl): string
+    {
+        abort_unless(Cache::put(CacheKey::get('TEMP_TOKEN', $code), [
             'user_id' => $user->id,
             'version' => (int) $user->web_session_version,
-        ], $ttl)) {
-            return null;
-        }
+        ], $ttl), 503, '登录链接暂不可用。');
 
         return $this->loginUrl($code, $redirect);
     }
 
-    public function loginUrl(string $code, ?string $redirect): string
+    public function loginUrl(#[\SensitiveParameter] string $code, ?string $redirect): string
     {
         $path = '/account#verify=' . rawurlencode($code) . '&redirect=' . rawurlencode($this->safeRedirect($redirect));
         $baseUrl = admin_setting('app_url');
@@ -69,17 +82,14 @@ class MailLinkService
             ? $redirect : 'dashboard';
     }
 
-    public function handleTokenLogin(string $token): ?User
+    public function handleTokenLogin(#[\SensitiveParameter] string $token): ?User
     {
         $key = CacheKey::get('TEMP_TOKEN', $token);
-        return Cache::lock('exchange-' . $key, 15)->get(function () use ($key): ?User {
-            $data = Cache::pull($key);
-            $id = is_array($data) ? ($data['user_id'] ?? null) : $data;
-            $version = is_array($data) ? ($data['version'] ?? null) : 0;
-            $user = $id ? User::find($id) : null;
+        $data = WebCredentials::consumeChallenge($key);
+        $id = is_array($data) ? ($data['user_id'] ?? null) : $data;
+        $version = is_array($data) ? ($data['version'] ?? null) : 0;
+        $user = $id ? User::find($id) : null;
 
-            return $user && !$user->is_admin && $user->allowsWebLogin() && !$user->must_change_password
-                && $user->web_session_version === $version ? $user : null;
-        }) ?: null;
+        return $user && self::eligible($user) && $user->web_session_version === $version ? $user : null;
     }
 }

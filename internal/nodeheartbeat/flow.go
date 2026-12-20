@@ -304,7 +304,7 @@ func (c *Client) refreshFlowPolicy(ctx context.Context, logger *logrus.Logger, n
 	if err := c.flowApply(ctx, core, current.JournalID, state.Version, "applied", pending); err != nil {
 		return err
 	}
-	identities := make([]flowcontrol.Identity, 0)
+	identities := make([]flowcontrol.Identity, 0, len(state.Accounts))
 	for _, account := range state.Accounts {
 		if account.GrantBytes == 0 {
 			continue
@@ -338,14 +338,17 @@ func (c *Client) RunFlowConnections(ctx context.Context, logger *logrus.Logger, 
 				break
 			}
 			current, err := engine.Connections(ctx)
-			if err != nil {
+			if err != nil || len(rows)+len(current) > 4096 {
 				available = false
 				break
 			}
-			rows = append(rows, current...)
+			if len(rows) == 0 {
+				rows = current
+			} else {
+				rows = append(rows, current...)
+			}
 		}
-		if !available || len(rows) > 4096 {
-			available = false
+		if !available {
 			rows = []flowcontrol.Connection{}
 		}
 		body, err := json.Marshal(struct {

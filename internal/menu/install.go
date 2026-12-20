@@ -190,6 +190,11 @@ func (m *InstallMenu) executeDomainCertAction(action domainCertAction, domainCer
 
 // Show displays the installation management menu.
 func (m *InstallMenu) Show() {
+	if !m.config.Standalone {
+		m.showInstalled()
+		PrintInfo("托管模式仅展示已安装协议，配置和凭据由面板同步。")
+		return
+	}
 	// 启动时自动迁移：修正旧版本生成的错误端口配置
 	m.migrateInboundPorts()
 
@@ -1333,6 +1338,10 @@ func (m *InstallMenu) showInstalled() {
 			modeStr = Cyan(" (无域名)")
 		}
 		PrintOption(i+1, p+modeStr)
+	}
+
+	if !m.config.Standalone {
+		return
 	}
 
 	// 显示所有协议的连接信息

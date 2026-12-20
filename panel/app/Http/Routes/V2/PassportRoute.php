@@ -15,7 +15,6 @@ class PassportRoute
             'prefix' => 'passport'
         ], function ($router) {
             // Auth
-            $router->post('/auth/register', [AuthController::class, 'register']);
             $router->post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:15,1,passport-login');
             $router->post('/auth/logout', [AuthController::class, 'logout'])->middleware('throttle:60,1,passport-logout');
             $router->get('/auth/token2Login', [AuthController::class, 'token2Login'])->middleware('throttle:15,1,passport-exchange');
@@ -36,7 +35,7 @@ class PassportRoute
             $router->get('/bundle', [LocalCaptchaController::class, 'bundle']);
         });
 
-        // 密保卡挑战验证（登录流程第二步，无需认证，限速防暴力破解）
+        // 旧版分步验证返回 410，密保卡和密码统一在登录请求中核验。
         $router->post('/security-card/verify', [SecurityCardController::class, 'verifyLogin'])->middleware('throttle:10,1');
         // 密保卡挑战获取（登录页显示，无需认证，限速防刷）
         $router->get('/security-card/challenge', [SecurityCardController::class, 'publicChallenge'])->middleware('throttle:20,1');

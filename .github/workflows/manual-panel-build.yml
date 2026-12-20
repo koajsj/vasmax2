@@ -2,6 +2,11 @@ name: Build panel image for review
 
 on:
   workflow_dispatch:
+    inputs:
+      confirm_public_artifacts:
+        description: Allow candidate files, logs and SBOMs to be visible in a public repository
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,7 +25,12 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Require explicit consent for public candidate builds
+        if: github.event.repository.private != true && inputs.confirm_public_artifacts != true
+        run: |
+          echo "::error::Use a private repository or explicitly confirm public artifact visibility."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check immutable candidate input
@@ -52,7 +62,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/vasmax2-output"
           sha256sum "vasmax2-panel-$ARCH.tar" > "vasmax2-panel-$ARCH.tar.sha256"
-      - name: Generate private SPDX SBOM
+      - name: Generate candidate SPDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
           image: docker-archive:${{ runner.temp }}/vasmax2-output/vasmax2-panel-${{ matrix.arch }}.tar
@@ -68,4 +78,5 @@ jobs:
         with:
           name: vasmax2-panel-${{ matrix.arch }}-${{ github.sha }}
           path: ${{ runner.temp }}/vasmax2-output/
+          retention-days: 7
           if-no-files-found: error

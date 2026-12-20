@@ -61,7 +61,7 @@ func GenerateBaseDNSConfig(confDir string, serverDNS ...config.ServerDNSConfig) 
 	dns := map[string]interface{}{
 		"dns": map[string]interface{}{
 			"servers":       servers,
-			"queryStrategy": xrayDomainStrategy(dnsCfg.EffectiveStrategy()),
+			"queryStrategy": xrayQueryStrategy(dnsCfg.EffectiveStrategy()),
 		},
 	}
 	data, err := json.MarshalIndent(dns, "", "  ")
@@ -81,14 +81,25 @@ func optionalServerDNS(values []config.ServerDNSConfig) (config.ServerDNSConfig,
 	return cfg, true
 }
 
-func xrayDomainStrategy(strategy string) string {
+func xrayQueryStrategy(strategy string) string {
 	switch config.NormalizeServerDNSStrategy(strategy) {
-	case "prefer_ipv6", "ipv6_only":
+	case "prefer_ipv6", "prefer_ipv4":
+		return "UseIP"
+	case "ipv6_only":
 		return "UseIPv6"
-	case "prefer_ipv4", "ipv4_only":
-		return "UseIPv4"
 	default:
 		return "UseIPv4"
+	}
+}
+
+func xrayDomainStrategy(strategy string) string {
+	switch strategy {
+	case "prefer_ipv6":
+		return "UseIPv6v4"
+	case "prefer_ipv4":
+		return "UseIPv4v6"
+	default:
+		return xrayQueryStrategy(strategy)
 	}
 }
 

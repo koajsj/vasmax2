@@ -101,9 +101,4 @@ class LoginService
 
         return $result ?: [false, [429, __('Reset failed, Please try again later')]];
     }
-
-    public function generateQuickLoginUrl(User $user, ?string $redirect = null): ?string
-    {
-        return app(MailLinkService::class)->makeUrl($user, $redirect, 60);
-    }
 }

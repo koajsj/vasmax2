@@ -5,21 +5,21 @@ VasmaX2 从指定的 Git 提交准备 VasmaX 节点、两个受控核心和 Lara
 ## 初次准备
 
 - 使用带 systemd 的 Debian、Ubuntu、CentOS、RHEL、Fedora、Rocky Linux 或 AlmaLinux。节点支持 amd64 和 arm64。
-- 准备新节点工件需要 Go 1.21 或更新的正式版引导工具链。面板需要本机 Docker Engine 28.3.3 或更新的受维护正式版，以及支持 `up --wait-timeout` 的 Docker Compose 插件。`--install-deps` 可从系统软件源安装缺失的 Go、Git、curl、OpenSSL、CA 包及所选网站工具。交互式向导在安装前询问。发行版的 Go 若低于最低版本，安装会在准备工件前停止。Docker 与 Compose 由部署者维护。源码准备下载精确锁定、经 Go 校验和数据库验证的工具链以及项目依赖。 [Go 工具链](https://go.dev/doc/toolchain) · [Docker Engine 网络修复](https://docs.docker.com/engine/release-notes/28/)
-- 首次向导通过 HTTPS 匿名获取公开仓库源码，旧版安装保存的令牌不影响这个入口。显式 `install`、`update` 和 `versions` 仍支持使用 root 私有的 `/etc/vasmax2/github-read-token`。私有仓库可先用 `github-auth` 录入单仓库只读令牌，再使用显式安装命令。也可用已有 SSH Deploy Key，访问前从独立可信来源核对主机公钥。令牌停用后，可用 `sudo bash ./install.sh vps github-auth-remove` 移除服务器副本，并在 GitHub 撤销。
+- 准备新节点工件需要 Go 1.21 或更新的正式版引导工具链。面板需要本机 Docker Engine 28.3.3 或更新的受维护正式版，以及支持 `up --wait-timeout` 的 Docker Compose 插件。`--install-deps` 可从系统软件源安装缺失的 Go、Git、curl、OpenSSL、CA 包及所选网站工具。交互式向导在安装前询问。交互式向导遇到低于最低版本的系统 Go 时会停止。一键入口在本机缺少合格 Go 且需要准备新节点工件时，使用与 `go.mod` 对应的官方归档，并通过 `deploy/go-bootstrap.sha256` 中的架构摘要校验后解包到本次安装的私有暂存目录。Docker 与 Compose 由部署者维护。源码准备下载精确锁定、经 Go 校验和数据库验证的工具链以及项目依赖。 [Go 工具链](https://go.dev/doc/toolchain) · [Docker Engine 网络修复](https://docs.docker.com/engine/release-notes/28/)
+- 首次向导通过 HTTPS 匿名获取公开仓库源码，旧版安装保存的令牌不影响这个入口。显式指定 --github-https 且无托管令牌时也使用匿名拉取，忽略系统和用户 Git 配置。公开仓库能读取 main 不证明令牌有效或权限范围正确。显式 `install`、`update` 和 `versions` 仍支持使用 root 私有的 `/etc/vasmax2/github-read-token`。私有仓库可先用 `github-auth` 录入单仓库只读令牌，再使用显式安装命令。也可用已有 SSH Deploy Key，访问前从独立可信来源核对主机公钥。令牌停用后，可用 `sudo bash ./install.sh vps github-auth-remove` 移除服务器副本，并在 GitHub 撤销。
 - 从只读仓库取一份审阅过的启动脚本所在源码。首次执行可在该目录使用以下命令。部署版本目录属于 root，取源码的 SSH 或 Git 凭据留在宿主机。
 
 ```sh
 sudo bash ./install.sh vps preflight --mode all
 ```
 
-预检报告硬件、文件系统、相关程序、服务、目录和监听端口。源码准备默认待检查空间为节点 8 GiB、面板 6 GiB、同机 12 GiB，另外检查 Docker 数据目录所在文件系统。备份和大型账本可能需要更多空间。
+首次配置面板时 Low 和 Custom 要求总内存至少 1792 MiB、可用至少 1408 MiB，Standard 要求至少 2 核、总内存 2816 MiB、可用 2304 MiB。源码构建还需要额外余量。预检报告硬件、文件系统、相关程序、服务、目录和监听端口。源码准备默认待检查空间为节点 8 GiB、面板 6 GiB、同机 12 GiB，另外检查 Docker 数据目录所在文件系统。备份和大型账本可能需要更多空间。
 
 首次托管网站向导识别到独立运行的 UFW 时，可在确认后通过专用应用档案开放 80/tcp、443/tcp 和自动登记节点所需的 VPN 端口。也可用 `--manage-ufw` 进入交互确认。主机其他规则及云安全组由现有管理方维护。用 `install.sh vps firewall-status` 查看项目规则，`firewall-remove` 经确认后移除。卸载保留该规则，可按需显式移除。若自动添加中断，恢复流程使用同一档案。firewalld、nftables 和无法确认规则所有权的主机由管理员处理。原节点菜单在 UFW 或 firewalld 生效时保留既有规则。使用 iptables 时仅管理带 `vasmax-managed` 标记的规则，发现同等的未标记规则会止步并提示人工处理。
 
 ## 安装和 HTTPS
 
-全新 VPS 可按 [README 的一键安装命令](../README.md#一键安装)运行 `sudo bash ./install.sh vps quick vpn.example.com --confirm-install`。此入口选择同机部署、托管 HTTPS 和 Hysteria2 UDP 8443，使用当前检出的完整提交，通过私有终端交付临时管理员凭据。`--confirm-install` 确认补装依赖、初始化托管数据库、签发 HTTPS 证书和启动服务。受支持的全新 Debian 或 Ubuntu 主机缺少 Docker 时，也会添加官方签名源，Docker 和 containerd 软件包可能启动服务。请提前放行 TCP 80/443 和 UDP 8443；此入口不会添加 UFW 入站规则。一键安装预检会在安装 Docker 和网站组件前检查 Go 引导版本。用 apt 补装依赖时保留已修改的配置文件，跳过 needrestart 的交互与自动重启。
+全新 VPS 可按 [README 的一键安装命令](../README.md#一键安装)运行 `sudo bash ./install.sh vps quick vpn.example.com --confirm-install`。此入口选择同机部署、托管 HTTPS 和 Hysteria2 UDP 8443，使用当前检出的完整提交，通过私有终端交付临时管理员凭据。`--confirm-install` 确认补装依赖、初始化托管数据库、签发 HTTPS 证书和启动服务。受支持的全新 Debian 或 Ubuntu 主机缺少 Docker 时，也会添加官方签名源，Docker 和 containerd 软件包可能启动服务。请提前放行 TCP 80/443 和 UDP 8443；此入口不会添加 UFW 入站规则。一键安装在安装 Docker 和网站组件前准备 Go 引导工具链。临时工具链随正常暂存清理移除，重跑时有已校验的节点工件即可跳过此步骤。用 apt 补装依赖时保留已修改的配置文件，跳过 needrestart 的交互与自动重启。
 
 需要手工指定 NAT 公网地址、仅安装节点、仅安装面板或选配非默认协议时，改用 `sudo bash ./install.sh vps`。从已检出的目录启动时，使用当前完整提交号。从源码压缩包启动时，按提示输入对应提交号。已有部署通过 `update` 显式选择目标并保留配置。
 
@@ -89,7 +89,9 @@ sudo bash "$VPS_INSTALLER" vps update --github-https --commit "${TARGET_COMMIT:?
 
 升级前从隔离目录准备源码、核心补丁和工件。面板更新先停止 Web、队列和调度写入，节点停止经核对的自有服务，随后对数据做备份。所有面板版本升级要求 `--allow-panel-migrations`。发现新增、修改或移除的 Laravel 迁移时，另需 `--allow-changed-migrations`。先审阅每个变更的升级动作、批量数据修改和兼容方向，再显式开启。检查通过后才切换 `/var/lib/vasmax2/current`。节点健康检查确认 systemd 服务状态，节点是否完成策略下发及代理端到端工作需在面板核对。面板还检查本机账户页面和 Supervisor 子进程。
 
-从未包含邀请码的版本升级到邀请码版本时，审阅新增的 `2026_12_07_000001_create_vasmax_account_invitations.php` 和目标提交中的其他迁移后，可用 `update --commit "$TARGET_COMMIT" --allow-panel-migrations --allow-changed-migrations`。低配 VPS 可选用预导入的同提交面板镜像。
+本轮更改两份历史迁移 `2025_01_05_131425` 和 `2025_07_27_000001` 的安全检查。已执行的迁移不会自动重跑。老库如有非空 ips、excludes 或非默认 Hysteria ALPN，先离线备份并核对新版策略映射，不要清空字段来通过检查。回退时旧表无法表示的协议、编号及非空模板会阻止对应反向迁移。请使用配对备份恢复，勿对生产库执行逐步降级。
+
+已移除自助注册。历史邀请码表保留，不删除已有用户。本版安装器预检会拒绝含旧注册或邀请码控制器的目标。不要使用旧安装器回滚到开放注册的面板，否则旧的签发入口和未过期邀请码可能重新可用。跨版本升级时，审阅历史迁移 `2026_12_07_000001_create_vasmax_account_invitations.php` 和目标提交中的其他迁移后，可用 `update --github-https --commit "$TARGET_COMMIT" --allow-panel-migrations --allow-changed-migrations`。低配 VPS 可选用预导入的同提交面板镜像。
 
 `start`、`stop` 和 `restart` 按部署范围操作。源码卸载先核对服务归属及各现存二进制与活动版本的摘要。校验失败时保留程序并报告路径。卸载后保留配置、账本、卷、已停机的 MySQL／Redis 容器、历史镜像及版本目录。要重新启用，保留审阅过的入口版本并执行 `install`。普通 Laravel 更新复用数据库和 Redis 的既有容器，数据库引擎升级单独安排。运维步骤日志在 `/var/lib/vasmax2/logs/`，备份和错误上下文仅限 root。托管 Nginx 访问日志采用固定字段，含请求 ID、状态码和耗时。确认发行版的 Nginx logrotate 覆盖 `vasmax-panel-access.log` 并按实际运维要求限制读权限、大小和留存。保留站点错误日志的脱敏边界，排查时通过请求 ID 与服务健康对照。
 

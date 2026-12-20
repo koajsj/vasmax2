@@ -27,18 +27,13 @@ class NodeUserSyncJob implements ShouldQueue
 
     public function handle(): void
     {
-        $user = User::find($this->userId);
-
+        if ($this->oldGroupId) {
+            NodeSyncService::notifyUserRemovedFromGroup($this->userId, $this->oldGroupId);
+        }
         if ($this->action === 'updated' || $this->action === 'created') {
-            if ($this->oldGroupId) {
-                NodeSyncService::notifyUserRemovedFromGroup($this->userId, $this->oldGroupId);
-            }
+            $user = User::find($this->userId);
             if ($user) {
                 NodeSyncService::notifyUserChanged($user);
-            }
-        } elseif ($this->action === 'deleted') {
-            if ($this->oldGroupId) {
-                NodeSyncService::notifyUserRemovedFromGroup($this->userId, $this->oldGroupId);
             }
         }
     }

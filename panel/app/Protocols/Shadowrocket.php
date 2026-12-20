@@ -25,9 +25,15 @@ class Shadowrocket extends AbstractProtocol
         'shadowrocket.anytls.base_version' => '2592',
     ];
 
+    protected function canExportServer(array $server): bool
+    {
+        // The SOCKS URI renderer cannot carry TLS settings.
+        return $server['type'] !== Server::TYPE_SOCKS || !data_get($server, 'protocol_settings.tls');
+    }
+
     public function handle()
     {
-        $servers = $this->servers;
+        $servers = $this->getExportableServers();
         $user = $this->user;
 
         $uri = '';

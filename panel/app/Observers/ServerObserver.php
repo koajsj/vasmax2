@@ -10,31 +10,13 @@ class ServerObserver
 {
     public function updated(Server $server): void
     {
-        if (
-            $server->isDirty([
-                'group_ids',
-            ])
-        ) {
+        $includeUsers = $server->isDirty('group_ids');
+        if ($includeUsers || $server->isDirty([
+            'server_port', 'protocol_settings', 'type', 'route_ids',
+            'custom_outbounds', 'custom_routes', 'cert_config',
+        ])) {
             $serverId = $server->id;
-            DB::afterCommit(fn () => NodeSyncService::notifyFullSync($serverId));
-        } else if (
-            $server->isDirty([
-                'server_port',
-                'protocol_settings',
-                'type',
-                'route_ids',
-                'custom_outbounds',
-                'custom_routes',
-                'cert_config',
-            ])
-        ) {
-            $serverId = $server->id;
-            DB::afterCommit(fn () => NodeSyncService::notifyConfigUpdated($serverId));
+            DB::afterCommit(fn () => NodeSyncService::notifyConfigUpdated($serverId, $includeUsers));
         }
-    }
-
-    public function deleted(Server $server): void
-    {
-        NodeSyncService::notifyConfigUpdated($server->id);
     }
 }

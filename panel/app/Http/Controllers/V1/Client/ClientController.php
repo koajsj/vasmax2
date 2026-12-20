@@ -7,7 +7,6 @@ use App\Models\Server;
 use App\Protocols\General;
 use App\Services\Plugin\HookManager;
 use App\Services\SubscriptionCatalog;
-use App\Services\UserService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 
@@ -41,11 +40,10 @@ class ClientController extends Controller
         ] + SubscriptionCatalog::selectionRules());
 
         $user = $request->user();
-        $userService = new UserService();
         $format = $selection['format'] ?? null;
         $protocol = $selection['protocol'] ?? null;
 
-        if (!$userService->isAvailable($user) || $catalog->status($user) !== 'active') {
+        if ($catalog->status($user) !== 'active') {
             HookManager::call('client.subscribe.unavailable');
             return response('', 403, ['Content-Type' => 'text/plain']);
         }

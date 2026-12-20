@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Pagination\LengthAwarePaginator;
 
 class Notice extends Model
 {
@@ -15,4 +16,10 @@ class Notice extends Model
         'tags' => 'array',
         'show' => 'boolean',
     ];
+
+    public static function publishedPage(int $current): LengthAwarePaginator
+    {
+        return self::where('show', true)->orderBy('sort')->orderByDesc('id')
+            ->paginate(5, ['*'], 'current', $current);
+    }
 }

@@ -50,18 +50,21 @@ class ServerService
             return [];
         }
 
-        $query = Server::inGroup((int) $user->group_id)
+        $servers = Server::inGroup((int) $user->group_id)
             ->where('show', true)->whereNull('vasmax_drained_at')
-            ->orderBy('sort', 'ASC');
+            ->orderBy('sort', 'ASC')->with('parent:id,created_at')
+            ->get()->filter(fn (Server $node) => AccountPolicy::permits($user, $node));
+        if ($servers->isEmpty()) {
+            return [];
+        }
+
         $strict = FlowPolicy::requiresManagedFlow($user);
-        $managed = VasmaXNodeCredential::whereNotNull('flow_journal_from')->pluck('server_id', 'server_id');
+        $managed = $strict ? collect() : VasmaXNodeCredential::whereNotNull('flow_journal_from')
+            ->whereIntegerInRaw('server_id', $servers->modelKeys())->pluck('server_id', 'server_id');
         $flowNodes = $strict || $managed->isNotEmpty() ? FlowPolicy::subscriptionCores($user, time()) : collect();
-        $servers = $query
-            ->with('parent:id,created_at')
-            ->get()
-            ->filter(fn (Server $node) => AccountPolicy::permits($user, $node)
-                && ((!$strict && !$managed->has($node->id))
-                    || ($flowNodes->has($node->id) && $flowNodes->get($node->id) === FlowPolicy::requiredCore($node))))
+        $servers = $servers
+            ->filter(fn (Server $node) => (!$strict && !$managed->has($node->id))
+                || ($flowNodes->has($node->id) && $flowNodes->get($node->id) === FlowPolicy::requiredCore($node)))
             ->values()
             ->append(['last_check_at', 'last_push_at', 'online', 'is_online', 'available_status', 'cache_key', 'server_key']);
 
@@ -99,13 +102,7 @@ class ServerService
             ->whereIn('group_id', $node->group_ids ?? [])
             ->when(!$signedFlow, fn ($query) => $query->whereNull('daily_quota_bytes')->whereNull('monthly_quota_bytes'))
             ->whereRaw('u + d < transfer_enable')
-            ->where(function ($query) {
-                $query->where('expired_at', '>', time())
-                    ->orWhere('expired_at', NULL);
-            })
-            ->where('banned', 0)
-            ->whereNull('suspended_at')
-            ->whereNull('closed_at')
+            ->proxyEligible()
             ->with('plan:id,archived_at,allowed_protocols,allowed_node_ids,speed_limit,upload_mbps,download_mbps')
             ->select([
                 'id',

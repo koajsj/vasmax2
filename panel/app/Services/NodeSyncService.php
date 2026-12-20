@@ -20,36 +20,19 @@ class NodeSyncService
         return (bool) Cache::get("node_ws_alive:{$nodeId}");
     }
 
-    /**
-     * Push node config update
-     */
-    public static function notifyConfigUpdated(int $nodeId): void
+    public static function notifyConfigUpdated(int $nodeId, bool $includeUsers = false): void
     {
-        if (!self::isNodeOnline($nodeId))
+        if (!self::isNodeOnline($nodeId)) {
             return;
-
+        }
         $node = Server::find($nodeId);
-        if (!$node)
+        if (!$node) {
             return;
-
+        }
 
         self::push($nodeId, 'sync.config', ['config' => ServerService::buildNodeConfig($node)]);
-    }
-
-    /**
-     * Push all users to all nodes in the group
-     */
-    public static function notifyUsersUpdatedByGroup(int $groupId): void
-    {
-        $servers = Server::inGroup($groupId)
-            ->get();
-
-        foreach ($servers as $server) {
-            if (!self::isNodeOnline($server->id))
-                continue;
-
-            $users = ServerService::getAvailableUsers($server)->toArray();
-            self::push($server->id, 'sync.users', ['users' => $users]);
+        if ($includeUsers) {
+            self::push($nodeId, 'sync.users', ['users' => ServerService::getAvailableUsers($node)->toArray()]);
         }
     }
 
@@ -94,36 +77,15 @@ class NodeSyncService
      */
     public static function notifyUserRemovedFromGroup(int $userId, int $groupId): void
     {
-        $servers = Server::inGroup($groupId)
-            ->get();
-
-        foreach ($servers as $server) {
-            if (!self::isNodeOnline($server->id))
+        foreach (Server::inGroup($groupId)->pluck('id') as $nodeId) {
+            if (!self::isNodeOnline($nodeId)) {
                 continue;
-
-            self::push($server->id, 'sync.user.delta', [
+            }
+            self::push($nodeId, 'sync.user.delta', [
                 'action' => 'remove',
                 'users' => [['id' => $userId]],
             ]);
         }
-    }
-
-    /**
-     * Full sync: push config + users to a node
-     */
-    public static function notifyFullSync(int $nodeId): void
-    {
-        if (!self::isNodeOnline($nodeId))
-            return;
-
-        $node = Server::find($nodeId);
-        if (!$node)
-            return;
-
-        self::push($nodeId, 'sync.config', ['config' => ServerService::buildNodeConfig($node)]);
-
-        $users = ServerService::getAvailableUsers($node)->toArray();
-        self::push($nodeId, 'sync.users', ['users' => $users]);
     }
 
     /**
@@ -136,7 +98,7 @@ class NodeSyncService
                 'node_id' => $nodeId,
                 'event' => $event,
                 'data' => $data,
-            ]));
+            ], JSON_THROW_ON_ERROR));
         } catch (\Throwable $e) {
             Log::warning('[NodePush] Redis publish failed', [
                 'node_id' => $nodeId,

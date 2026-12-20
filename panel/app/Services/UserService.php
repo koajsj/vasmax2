@@ -8,6 +8,8 @@ use App\Models\Plan;
 use App\Models\Server;
 use Illuminate\Support\Facades\DB;
 use App\Models\User;
+use Illuminate\Support\Str;
+use App\Models\VasmaXDevice;
 use App\Services\Plugin\HookManager;
 use App\Services\VasmaX\LegacyTrafficLedger;
 use App\Services\TrafficResetService;
@@ -17,6 +19,21 @@ use Illuminate\Support\Facades\Hash;
 
 class UserService
 {
+    // Caller holds the user row lock and saves the account in this transaction.
+    public static function revokeProxyAccess(User $target): void
+    {
+        $now = time();
+        $target->token = bin2hex(random_bytes(16));
+        $target->uuid = (string) Str::uuid();
+        $target->subscription_updated_at = $now;
+        VasmaXDevice::query()->where('user_id', $target->id)
+            ->whereNull('deleted_at')->whereNull('revoked_at')->update([
+                'credential_uuid' => null,
+                'credential_version' => DB::raw('credential_version + 1'),
+                'revoked_at' => $now,
+            ]);
+    }
+
     /**
      * Get the remaining days until the next traffic reset for a user.
      * This method reuses the TrafficResetService logic for consistency.
@@ -33,42 +50,6 @@ class UserService
     public function isAvailable(User $user)
     {
         return !$user->proxyAccessBlocked() && $user->getRemainingTraffic() > 0;
-    }
-
-    public function getAvailableUsers()
-    {
-        return User::whereRaw('u + d < transfer_enable')
-            ->where(function ($query) {
-                $query->where('expired_at', '>', time())
-                    ->orWhere('expired_at', NULL);
-            })
-            ->where('banned', 0)
-            ->whereNull('suspended_at')
-            ->whereNull('closed_at')
-            ->get();
-    }
-
-    public function getUnAvailbaleUsers()
-    {
-        return User::where(function ($query) {
-            $query->where('expired_at', '<', time())
-                ->orWhere('expired_at', 0);
-        })
-            ->where(function ($query) {
-                $query->where('plan_id', NULL)
-                    ->orWhere('transfer_enable', 0);
-            })
-            ->get();
-    }
-
-    public function getUsersByIds($ids)
-    {
-        return User::whereIn('id', $ids)->get();
-    }
-
-    public function getAllUsers()
-    {
-        return User::all();
     }
 
     public function trafficFetchRows(Server $server, string $protocol, mixed $rows): int

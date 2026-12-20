@@ -88,6 +88,12 @@ func (m *MainMenu) Show() {
 		choices := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18"}
 		choice := ReadChoice(i18n.T("menu.select"), choices)
 
+		// These menus rebuild inbounds from the CLI's standalone roster.
+		// Only the sync daemon has the authenticated device snapshot.
+		if !m.config.Standalone && (choice == "11" || choice == "18") {
+			PrintInfo("托管节点由同步服务生成入站。请通过面板管理节点协议，避免覆盖设备凭据。")
+			continue
+		}
 		switch choice {
 		case "1":
 			m.updateSelf()

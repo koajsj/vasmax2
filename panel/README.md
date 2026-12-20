@@ -1,8 +1,10 @@
 # VasmaX2 面板
 
-托管面板使用 PHP 8.4、Swoole 6.3、Laravel 12、Octane 2.11 和 MySQL 8.4。管理员端使用 React 和 TypeScript，用户中心使用 Laravel Blade 和 Alpine.js。管理员可创建账号或签发注册邀请码。 [锁定依赖](composer.lock) · [面板镜像](Dockerfile) · [VPS 部署](../deploy/VPS.md)
+托管面板使用 PHP 8.4、Swoole 6.3、Laravel 12、Octane 2.11 和 MySQL 8.4。管理员端使用 React 和 TypeScript，用户中心使用 Laravel Blade 和 Alpine.js。仅管理员可创建账号。 [锁定依赖](composer.lock) · [面板镜像](Dockerfile) · [VPS 部署](../deploy/VPS.md)
 
-The managed panel runs PHP 8.4, Swoole 6.3, Laravel 12, Octane 2.11 and MySQL 8.4. The admin console uses React and TypeScript. The user portal uses Laravel Blade and Alpine.js. Administrators can create accounts or issue registration invitations. [Dependencies](composer.lock) · [Panel image](Dockerfile) · [VPS deployment](../deploy/VPS.md)
+The managed panel runs PHP 8.4, Swoole 6.3, Laravel 12, Octane 2.11 and MySQL 8.4. The admin console uses React and TypeScript. The user portal uses Laravel Blade and Alpine.js. Only administrators can create accounts. [Dependencies](composer.lock) · [Panel image](Dockerfile) · [VPS deployment](../deploy/VPS.md)
+
+本地字符和算术验证码使用 PHP GD 的 PNG 输出。托管镜像安装此扩展，独立安装请在开启本地验证码前确认 GD 支持 PNG。
 
 下文保留 Xboard-Plus 的历史版本和安装资料，当前安装请使用上方的 VPS 部署指南。 The archived Xboard-Plus documentation follows. Use the VPS deployment guide above for current installations.
 
@@ -10,11 +12,11 @@ The managed panel runs PHP 8.4, Swoole 6.3, Laravel 12, Octane 2.11 and MySQL 8.
 
 <div align="center">
 
-🛡️ 基于 Laravel 11 + Octane 的高性能面板系统，搭配 VasmaX 实现全自动化管理
+🗃️ 上游 Xboard-Plus 历史资料（不适用于 VasmaX2 当前运行环境）
 
 [![GitHub](https://img.shields.io/badge/GitHub-Xboard--Plus-181717?logo=github)](https://github.com/jungann2/Xboard-Plus)
-![PHP](https://img.shields.io/badge/PHP-8.2+-green.svg)
-![MySQL](https://img.shields.io/badge/MySQL-8.0+-blue.svg)
+![上游 PHP](https://img.shields.io/badge/PHP-8.2%2B%20upstream-lightgrey.svg)
+![上游 MySQL](https://img.shields.io/badge/MySQL-8.0%2B%20upstream-lightgrey.svg)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 </div>
@@ -33,13 +35,13 @@ The managed panel runs PHP 8.4, Swoole 6.3, Laravel 12, Octane 2.11 and MySQL 8.
 
 ## 📖 简介
 
-Xboard-Plus 是一个现代化的面板管理系统，基于 Laravel 11 + Octane 构建，提供简洁高效的用户体验。
+以下简介保留 Xboard-Plus 上游历史资料，仅用于来源和兼容性考据。VasmaX2 当前环境见本文开头的技术说明。
 
 ## ✨ 功能特性
 
-- 🚀 Laravel 11 + Octane 驱动，性能大幅提升
+- 🚀 上游历史版本使用 Laravel 11 + Octane
 - 🎨 全新管理后台（React + Shadcn UI）
-- 📱 现代化用户前端（Vue3 + TypeScript + NaiveUI）
+- 📱 上游历史用户前端为 Vue3 + TypeScript + NaiveUI，VasmaX2 已改用 Blade + Alpine.js
 - 🐳 Docker 一键部署，开箱即用
 - 🔐 本地验证码系统（字符 + 算术 + 密保卡多层防护）
 - 🔌 插件架构，功能扩展不改主代码
@@ -162,9 +164,9 @@ Xboard-Plus 在原版 Xboard 基础上增加了多项安全增强与运维便捷
 
 ## 🛠️ 技术栈
 
-- 后端：Laravel 11 + Octane
+- 上游历史后端：Laravel 11 + Octane（当前 VasmaX2 为 Laravel 12）
 - 管理后台：React + Shadcn UI + TailwindCSS
-- 用户前端：Vue3 + TypeScript + NaiveUI
+- 上游历史用户前端：Vue3 + TypeScript + NaiveUI（当前 VasmaX2 为 Blade + Alpine.js）
 - 部署：Docker + Docker Compose
 - 缓存：Redis + Octane Cache
 
@@ -189,7 +191,7 @@ docker compose restart
 
 <div align="center">
 
-🛡️ High-performance panel system built on Laravel 11 + Octane, paired with VasmaX for fully automated management
+🗃️ Archived Xboard-Plus upstream material (not the current VasmaX2 runtime)
 
 </div>
 
@@ -207,13 +209,13 @@ docker compose restart
 
 ## 📖 Introduction
 
-Xboard-Plus is a modern panel management system built on Laravel 11 + Octane, delivering a clean and efficient user experience.
+The following introduction preserves Xboard-Plus upstream history for provenance and compatibility reference. See the current VasmaX2 stack at the top of this file.
 
 ## ✨ Features
 
-- 🚀 Powered by Laravel 11 + Octane for significant performance gains
+- 🚀 Historical upstream version powered by Laravel 11 + Octane
 - 🎨 Redesigned admin interface (React + Shadcn UI)
-- 📱 Modern user frontend (Vue3 + TypeScript + NaiveUI)
+- 📱 Historical upstream frontend used Vue3 + TypeScript + NaiveUI. VasmaX2 uses Blade + Alpine.js.
 - 🐳 One-click Docker deployment, ready out of the box
 - 🔐 Local captcha system (character + arithmetic + security card multi-layer protection)
 - 🔌 Plugin architecture, extend features without modifying core code
@@ -323,9 +325,9 @@ Full Chinese and English interface support for both the user frontend and admin 
 
 ## 🛠️ Tech Stack
 
-- Backend: Laravel 11 + Octane
+- Historical upstream backend: Laravel 11 + Octane (current VasmaX2 uses Laravel 12)
 - Admin Panel: React + Shadcn UI + TailwindCSS
-- User Frontend: Vue3 + TypeScript + NaiveUI
+- Historical upstream user frontend: Vue3 + TypeScript + NaiveUI (current VasmaX2 uses Blade + Alpine.js)
 - Deployment: Docker + Docker Compose
 - Cache: Redis + Octane Cache
 

@@ -1,14 +1,9 @@
+import { loadCaptcha, requestRecaptchaToken, type CaptchaApi } from "../shared/captcha-provider";
 import { captchaWidgetSize } from "../shared/captcha-size";
 import Alpine from "@alpinejs/csp";
 import "./portal.css";
 
 type ElementScope = { $root: HTMLElement };
-type CaptchaApi = {
-    render(element: HTMLElement, options: Record<string, unknown>): void;
-    ready(callback: () => void): void;
-    execute(key: string, options: { action: string }): Promise<string>;
-};
-const captchaWindow = window as Window & { turnstile?: CaptchaApi; grecaptcha?: CaptchaApi };
 const mailFragment = new URLSearchParams(window.location.hash.slice(1).replace(/^\/login\?/, ""));
 if (mailFragment.has("verify")) {
     window.history.replaceState(window.history.state, "", location.pathname + location.search);
@@ -67,25 +62,9 @@ Alpine.data("loginForm", () => ({
             this.ready = true;
             return;
         }
-        if (!this.key) {
-            this.error = "验证码服务尚未配置，请联系管理员。";
-            return;
-        }
-        const script = document.createElement("script");
-        script.src = this.provider === "turnstile"
-            ? "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
-            : "https://www.google.com/recaptcha/api.js?render=" + (this.provider === "recaptcha-v3" ? encodeURIComponent(this.key) : "explicit");
-        script.async = true;
         try {
-            await new Promise<void>((resolve, reject) => {
-                script.onload = () => resolve();
-                script.onerror = () => reject(new Error("验证码加载失败，请刷新后重试。"));
-                document.head.append(script);
-            });
-            this.client = this.provider === "turnstile" ? captchaWindow.turnstile : captchaWindow.grecaptcha;
-            if (!this.client) throw new Error("验证码服务不可用，请刷新后重试。");
+            this.client = await loadCaptcha(this.provider, this.key);
             if (this.provider === "recaptcha-v3") {
-                await new Promise<void>((resolve) => this.client!.ready(resolve));
                 this.ready = true;
                 return;
             }
@@ -125,7 +104,7 @@ Alpine.data("loginForm", () => ({
         const form = event.currentTarget as HTMLFormElement;
         try {
             const input = form.querySelector<HTMLInputElement>("[data-external-token]")!;
-            input.value = await this.client!.execute(this.key, { action: "login" });
+            input.value = await requestRecaptchaToken(this.client!, this.key);
             form.submit();
         } catch {
             this.error = "验证码验证失败，请刷新后重试。";
@@ -163,12 +142,13 @@ Alpine.data("credentialTools", () => ({
                 credentials: "same-origin",
                 cache: "no-store",
                 referrerPolicy: "no-referrer",
+                signal: AbortSignal.timeout(15000),
             });
             if ([401, 419].includes(response.status)) {
                 window.location.reload();
                 return;
             }
-            const data = await response.json().catch(() => null) as {
+            const data = await response.json() as {
                 data?: { url?: string; uri?: string }; message?: string; errors?: Record<string, string[]>;
             } | null;
             const link = data?.data?.url || data?.data?.uri;
@@ -202,8 +182,10 @@ Alpine.data("credentialTools", () => ({
         } catch (error) {
             if (dialog.open) {
                 this.feedback = "二维码生成失败。可在下方手动复制链接。";
-            } else {
-                status.value = error instanceof Error ? error.message : "链接暂不可用。";
+            } else if (status.value) {
+                status.value = error instanceof DOMException && error.name === "TimeoutError"
+                    ? "获取链接超时，请重试。"
+                    : error instanceof Error && !(error instanceof SyntaxError) ? error.message : "链接暂不可用，请刷新后重试。";
             }
         } finally {
             this.busy = false;

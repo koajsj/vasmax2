@@ -24,6 +24,7 @@ fi
 record="$(awk -F '\t' -v core="$kind" '$1 == core {print; n++} END {if (n != 1) exit 1}' "$root/cores/versions.tsv")"
 IFS=$'\t' read -r _ tag revision upstream toolchain license <<< "$record"
 [[ "$revision" =~ ^[0-9a-f]{40}$ && "$upstream" == https://github.com/* && "$tag" == v* ]] || { echo 'Invalid upstream lock' >&2; exit 1; }
+export GOWORK=off
 actual_toolchain="$(GOTOOLCHAIN=local go env GOVERSION)"
 if [[ ! "$toolchain" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$actual_toolchain" != "go$toolchain" ]]; then
     printf 'Required Go toolchain is go%s, found %s\n' "$toolchain" "$actual_toolchain" >&2

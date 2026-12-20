@@ -96,9 +96,9 @@ a:hover {
 }
 .overview-signal {
     display: grid; grid-template-columns: minmax(230px, 1fr) minmax(280px, 1.12fr); gap: clamp(16px, 3vw, 42px);
-    padding: clamp(18px, 3vw, 35px); border: 1px solid var(--signal-line); border-radius: 15px; margin: 14px 0 22px;
+    padding: clamp(14px, 2vw, 22px); border: 1px solid var(--signal-line); border-radius: 15px; margin: 12px 0 16px;
 }
-.overview-signal h2 { margin: 5px 0 7px; font-size: clamp(23px, 3vw, 35px); letter-spacing: -.045em; }
+.overview-signal h2 { margin: 0 0 5px; font-size: clamp(20px, 2.3vw, 26px); letter-spacing: -.045em; }
 .overview-signal-intro > p:not(.signal-kicker) { color: var(--signal-muted); margin: 0; line-height: 1.55; }
 .overview-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .overview-actions button { padding: 8px 12px; min-height: 39px; border: 1px solid #6c8476; color: var(--signal-ink); background: #ffffff0b; border-radius: 7px; }
@@ -114,7 +114,7 @@ a:hover {
 .signal-caption span:last-child { margin-inline-start: auto; font-family: var(--panel-mono); }
 .signal-key { width: 8px; height: 8px; border-radius: 2px; }
 .signal-key-up { background: #245648; } .signal-key-down { background: #849340; }
-.traffic-signal svg { display: block; width: 100%; height: clamp(110px, 16vw, 180px); margin-top: 10px; }
+.traffic-signal svg { display: block; width: 100%; height: clamp(80px, 8vw, 98px); margin-top: 10px; }
 .signal-grid { stroke: #c9d4c9; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .signal-up { fill: #245648; } .signal-down { fill: #849340; }
 .signal-missing { stroke: #7a857e; stroke-width: 1.5; stroke-dasharray: 2 2; vector-effect: non-scaling-stroke; }
@@ -137,8 +137,8 @@ a:hover {
     background: var(--panel-surface);
     border: 1px solid var(--panel-border);
     border-radius: var(--panel-radius);
-    padding: 22px;
-    margin-top: 18px;
+    padding: 18px;
+    margin-top: 14px;
 }
 .panel h2,
 .toolbar h2,
@@ -181,7 +181,7 @@ a:hover {
     overflow: hidden;
 }
 .metric {
-    padding: 18px 20px;
+    padding: 13px 16px;
     border-right: 1px solid #e7eeeb;
     border-bottom: 1px solid #e7eeeb;
     min-width: 0;
@@ -196,8 +196,8 @@ a:hover {
 }
 .metric strong {
     display: block;
-    margin-top: 10px;
-    font-size: 24px;
+    margin-top: 6px;
+    font-size: 22px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
@@ -205,11 +205,12 @@ a:hover {
 .button {
     border: 1px solid transparent;
     border-radius: 6px;
-    padding: 9px 13px;
+    padding: 8px 12px;
     font-weight: 600;
     white-space: nowrap;
     line-height: 1.2;
 }
+.button:focus-visible { outline: 2px solid var(--panel-brand); outline-offset: 3px; }
 .button-primary {
     background: var(--panel-brand);
     color: white;
@@ -288,7 +289,7 @@ th {
 }
 th,
 td {
-    padding: 13px 12px;
+    padding: 10px 12px;
     border-bottom: 1px solid #edf1ef;
 }
 td {
@@ -476,6 +477,9 @@ td small {
 .form-grid label {
     margin: 10px 0;
 }
+.account-form .form-grid label { margin: 6px 0; gap: 5px; }
+.account-form .form-grid > div { min-width: 0; }
+.account-form select[multiple] { height: auto; min-height: 6rem; }
 .password-fields {
     grid-column: 1 / -1;
     min-width: 0;
@@ -603,6 +607,7 @@ td small {
     .login-layout, .login-screen {
         padding: max(14px, var(--safe-top)) max(14px, var(--safe-right)) max(14px, var(--safe-bottom)) max(14px, var(--safe-left));
     }
+    .button, .overview-actions button, .sidebar nav button, .nav-toggle { min-height: 44px; }
     /* Prevent iOS Safari focusing short text fields from zooming the whole page. */
     input:not([type="checkbox"]):not([type="radio"]), select, textarea {
         font-size: 16px;

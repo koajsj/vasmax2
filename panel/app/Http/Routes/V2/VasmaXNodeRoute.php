@@ -34,6 +34,7 @@ final class VasmaXNodeRoute
             $serverIdPattern = '[1-9][0-9]{0,18}';
             $router->get($path, [VasmaXCredentialController::class, 'show'])->where('serverId', $serverIdPattern)->middleware('throttle:30,1,vasmax-node-credential');
             $router->post($path, [VasmaXCredentialController::class, 'provision'])->where('serverId', $serverIdPattern)->middleware('throttle:30,1,vasmax-node-credential');
+            $router->post($path . '/verify', [VasmaXCredentialController::class, 'verify'])->where('serverId', $serverIdPattern)->middleware('throttle:30,1,vasmax-node-credential');
             $router->delete($path, [VasmaXCredentialController::class, 'revoke'])->where('serverId', $serverIdPattern)->middleware('throttle:30,1,vasmax-node-credential');
         });
     }

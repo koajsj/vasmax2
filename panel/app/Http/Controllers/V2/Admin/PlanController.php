@@ -18,9 +18,7 @@ class PlanController extends Controller
             ->with('group:id,name')
             ->withCount([
                 'users',
-                'users as active_users_count' => fn ($query) => $query
-                    ->where('banned', false)->whereNull('suspended_at')->whereNull('closed_at')
-                    ->where(fn ($account) => $account->where('expired_at', '>', time())->orWhereNull('expired_at')),
+                'users as active_users_count' => fn ($query) => $query->proxyEligible(),
             ])->get();
 
         return $this->success($plans)->header('Cache-Control', 'no-store, private');
@@ -43,7 +41,16 @@ class PlanController extends Controller
             $plan->fill($params)->saveOrFail();
 
             if ($force) {
-                User::where('plan_id', $plan->id)->update($plan->accountLimits());
+                // Model updates retain the old group for UserObserver's after-commit withdrawal.
+                $limits = $plan->accountLimits();
+                User::where('plan_id', $plan->id)->lockForUpdate()->chunkById(100, function ($users) use ($limits): void {
+                    foreach ($users as $user) {
+                        $user->fill($limits);
+                        if ($user->isDirty()) {
+                            $user->saveOrFail();
+                        }
+                    }
+                });
             }
         }, 3);
 

@@ -140,9 +140,10 @@ final class VasmaXConnectionController
         $live = $this->currentSnapshots();
         $observedUsers = [];
         $observedDevices = [];
-        $nodes = Server::query()->orderBy('id')->get()->map(function (Server $server) use ($now, $live, &$observedUsers, &$observedDevices): array {
+        $nodes = Server::query()->orderBy('id')->get(['id', 'name', 'type', 'protocol_settings'])->map(function (Server $server) use ($now, $live, &$observedUsers, &$observedDevices): array {
             $current = $live->get($server->id);
-            $ready = self::supports($server) && $this->isReady($current, $now);
+            $supported = self::supports($server);
+            $ready = $supported && $this->isReady($current, $now);
             if ($ready && $current->source === 'flowcore') {
                 foreach ($this->rows($current) as $flow) {
                     $observedUsers[$flow['user_id']] = true;
@@ -155,7 +156,7 @@ final class VasmaXConnectionController
                 'id' => (int) $server->id,
                 'name' => $server->name,
                 'protocol' => AccountPolicy::protocol($server),
-                'status' => !self::supports($server) ? 'unsupported' : ($ready ? 'ready' : 'unavailable'),
+                'status' => !$supported ? 'unsupported' : ($ready ? 'ready' : 'unavailable'),
                 'count' => $ready ? (int) $current->connection_count : null,
                 'reported_at' => $current === null ? null : (int) $current->reported_at,
                 'source' => $current?->source,
@@ -163,14 +164,16 @@ final class VasmaXConnectionController
         });
         $covered = $nodes->where('status', 'ready')->where('source', 'flowcore');
         $complete = $nodes->isNotEmpty() && $covered->count() === $nodes->count();
-        $registered = VasmaXDevice::query()->whereNull('deleted_at')->count();
+        $devices = VasmaXDevice::query()->toBase()->whereNull('deleted_at')
+            ->selectRaw('COUNT(*) AS registered, COUNT(revoked_at) AS disabled')->first();
         $activeDevices = 0;
         foreach (array_chunk(array_keys($observedDevices), 500) as $ids) {
             $activeDevices += VasmaXDevice::query()->whereIn('id', $ids)
                 ->whereNull('revoked_at')->whereNull('deleted_at')->count();
         }
         return ['items' => $nodes, 'metrics' => [
-            'registered_devices' => $registered,
+            'registered_devices' => (int) $devices->registered,
+            'disabled_devices' => (int) $devices->disabled,
             'online_connections' => $complete ? $covered->sum('count') : null,
             'online_users' => $complete ? count($observedUsers) : null,
             'online_devices' => $complete ? $activeDevices : null,
@@ -199,7 +202,11 @@ final class VasmaXConnectionController
 
     public function ownSummary(Request $request): JsonResponse
     {
-        $user = $request->user();
+        return $this->response($this->summaryFor($request->user()));
+    }
+
+    public function summaryFor(User $user): array
+    {
         $now = time();
         $nodes = Server::query()
             ->where(function ($query) use ($user): void {
@@ -237,12 +244,12 @@ final class VasmaXConnectionController
                 ->whereNull('revoked_at')->whereNull('deleted_at')->count();
         }
 
-        return $this->response([
+        return [
             'observed_devices' => $covered ? $onlineDevices : null,
             'observed_connections' => $covered ? $count : null,
             'covered_nodes' => $covered,
             'total_nodes' => $nodes->count(),
-        ]);
+        ];
     }
 
     public function lookup(Request $request): JsonResponse

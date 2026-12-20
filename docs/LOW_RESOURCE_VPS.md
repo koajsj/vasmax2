@@ -2,7 +2,7 @@
 
 节点地址探测只解析短响应，设备遥测每批构建一次可用节点集合。面板独立备份使用转储工具直接写文件或有限内存流式落盘，低配环境所需 I/O 时间仍需按实际数据量评估。 [备份说明](../deploy/VPS.md#备份恢复和回滚)
 
-Low 档以 1 核 / 1 GiB 为优化目标，2 GiB 用于评估 Standard 档的容量。默认自动选择阈值保持原值，内存为 2 GiB 的宿主仍会自动选 Low。最低 CPU、内存和可承载流量须在目标机实测。保留宿主服务余量，并核对负载峰值、磁盘同步延迟、协议、历史数据和容器版本。
+1 GiB 机器建议仅运行节点。新装托管面板和同机模式的 Low、Custom 至少需要 1792 MiB 总内存和 1408 MiB 可用内存，Standard 要求至少 2 核、2816 MiB 总内存和 2304 MiB 可用内存。2 GiB 自动选 Low。门槛仅用于首装前筛查，不能保证构建或运行峰值。最低 CPU、内存和可承载流量须在目标机实测。保留宿主服务余量，并核对负载峰值、磁盘同步延迟、协议、历史数据和容器版本。
 
 | 部署模式 | 常驻组件 |
 | --- | --- |
@@ -14,12 +14,17 @@ Low 档以 1 核 / 1 GiB 为优化目标，2 GiB 用于评估 Standard 档的容
 
 | 资源 | Low | Standard | Custom |
 | --- | --- | --- | --- |
+| 面板 CPU / 内存上限 | 0.50 核 / 512 MiB | 0.90 核 / 896 MiB | 手动配置 |
+| MySQL CPU / 内存上限 | 0.30 核 / 512 MiB | 0.60 核 / 768 MiB | 手动配置 |
+| Redis CPU / 内存上限 | 0.10 核 / 256 MiB | 0.25 核 / 512 MiB | 手动配置 |
 | Web 和任务 Worker | 1 / 1，每 250 请求轮换 | 2 / 1，每 500 请求轮换 | `VASMAX_WEB_WORKERS` 1–8、`VASMAX_TASK_WORKERS` 1–4、`VASMAX_WORKER_REQUESTS` 100–999 |
 | Horizon | 1 个 Worker，按队列优先顺序消费 | 3 组，合计最多 5 个 Worker | `VASMAX_QUEUE_WORKERS` 1–8，默认 2 |
 | MySQL 初始值 | InnoDB buffer 96 MiB，最大连接 32，TempTable RAM 32 MiB | 128 MiB，最大连接 64，TempTable RAM 128 MiB | 默认同 Standard，通过托管环境文件调整 |
 | Redis 新建配置 | 私网、AOF、`noeviction`，96 MiB | 私网、AOF、`noeviction`，192 MiB | 初始 192 MiB，维护时可按观测调整 |
 
-托管 Compose 从 `/etc/vasmax2/panel/panel.env` 读取每个容器的可选硬限额。面板使用 `VASMAX_PANEL_CPUS` 和 `VASMAX_PANEL_MEM_LIMIT`，MySQL 使用 `VASMAX_MYSQL_CPUS` 和 `VASMAX_MYSQL_MEM_LIMIT`，Redis 使用 `VASMAX_REDIS_CPUS` 和 `VASMAX_REDIS_MEM_LIMIT`。CPU 以核为单位，支持小数。内存接受 Compose 容量单位，如 `m`。未配置或设为 `0` 表示该项不限，适用于全部资源档位。
+托管 Compose 从 `/etc/vasmax2/panel/panel.env` 读取每个容器的可选硬限额。面板使用 `VASMAX_PANEL_CPUS` 和 `VASMAX_PANEL_MEM_LIMIT`，MySQL 使用 `VASMAX_MYSQL_CPUS` 和 `VASMAX_MYSQL_MEM_LIMIT`，Redis 使用 `VASMAX_REDIS_CPUS` 和 `VASMAX_REDIS_MEM_LIMIT`。CPU 以核为单位，支持小数。内存接受 Compose 容量单位，如 `m`。新装 Low 和 Standard 自动写入上表六项。Custom 和旧配置缺项或设为 `0` 时该项不限。Low 三个容器上限合计 1280 MiB，Standard 合计 2176 MiB。上限不预留资源，须额外核对宿主、Docker、代理和构建峰值。
+
+新建托管 MySQL 和 Redis 的健康探测间隔为 10 秒，各连续失败 18 次后标记异常。MySQL 使用面板数据库账号连接指定库并执行 `SELECT 1`，Redis 继续核对 PONG。Compose 首装等待上限仍为 200 秒。探测本身耗时另计，低配机器初始化过慢时应保留数据，核对容器日志和事务状态再续装。
 
 容器创建时应用硬限额。常规升级继续启动已有 MySQL 和 Redis 容器并沿用其设置。为已有存储容器调整限额需单独安排维护，先完成并核对备份。设置限额前按目标机实测给 Redis AOF 写时复制、MySQL 连接与临时表、面板和宿主进程预留内存，避免容器因内存不足被终止。
 

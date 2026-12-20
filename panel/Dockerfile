@@ -16,6 +16,8 @@ COPY --from=mlocati/php-extension-installer:latest@sha256:584fcc217b94a101873675
 RUN CFLAGS="-O0" install-php-extensions pcntl && \
     CFLAGS="-O0 -g0" install-php-extensions bcmath && \
     install-php-extensions iconv && \
+    install-php-extensions gd pdo_mysql && \
+    php -r 'exit(function_exists("imagepng") && extension_loaded("openssl") && in_array("mysql", PDO::getAvailableDrivers(), true) ? 0 : 1);' && \
     install-php-extensions zip && \
     install-php-extensions redis && \
     php --ri session >/dev/null && php --ri swoole >/dev/null && \

@@ -275,6 +275,7 @@ final class VasmaXOperationsController extends Controller
         ]);
         $query = DB::table('v2_account_security_event')->whereIn('action', [
             'login', 'password_changed', 'password_reset_by_admin', 'password_reset_via_email',
+            'account_created', 'account_registered_by_invitation', 'account_banned_and_revoked', 'account_policy_updated',
             'account_suspended', 'account_banned', 'account_closed', 'account_active', 'administrator_role_changed',
         ]);
         if (isset($data['user_id'])) {

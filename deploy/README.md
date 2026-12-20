@@ -30,6 +30,10 @@ Laravel 的独立 `backup:database` 会读取连接实际配置，把 SQL 保存
 4. `/admin/` 为管理中心，`/` 为个人中心。`/account` 和原管理路径可继续访问。 [资源档位](../docs/LOW_RESOURCE_VPS.md)
 5. [Nginx 样例](nginx/panel.conf.example) 假定 Nginx 是 HTTPS 的唯一入口。反代覆盖转发头，禁用代理缓存，日志仅记录来源、方法、状态和耗时。不要在代理、CDN、APM 或错误追踪中采集订阅路径、查询参数、Authorization 或节点凭证。多层代理需明确哪一层可信，分别检查 IPv4、IPv6、TLS、取源和缓存。
 
+**自定义部署升级前**，确认每套面板有且只有一个调度入口。托管部署由 Supervisor 运行 `php artisan schedule:work`，独立进程样例由 `scheduler` 服务运行。单独启动 Octane 不再附带定时调度，请保留上述进程之一，或由系统每分钟执行一次 `php artisan schedule:run`。缺少调度会导致定时流量重置和审计清理停摆。
+
+版本升级使用 [VPS 运维入口](VPS.md#更新及日常操作)。面板无网页自更新 API，已停止读取 `VASMAX_RELEASE_READ_TOKEN`。若曾单独为此配置令牌，确认无其他用途后从部署环境移除并撤销。
+
 新 Redis 卷使用样例环境的 `VASMAX_REDIS_APPENDONLY=yes`，使用每秒同步的 AOF，突发故障仍可能丢失最近的队列状态。旧部署未设置该变量时沿用原快照模式。迁移已有 Redis 卷时，先备份快照，在原实例在线开启 AOF，确认转换结束且状态正常，再带相同选项重启并核对数据。仅改 Compose 并重启可能丢失旧快照数据。[Redis 持久化说明](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
 
 ## 历史资源与插件

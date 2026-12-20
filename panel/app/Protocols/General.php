@@ -27,9 +27,15 @@ class General extends AbstractProtocol
         'v2rayn.hysteria.protocol_settings.version' => [2 => '6.31'],
     ];
 
+    protected function canExportServer(array $server): bool
+    {
+        // The SOCKS URI renderer cannot carry TLS settings.
+        return $server['type'] !== Server::TYPE_SOCKS || !data_get($server, 'protocol_settings.tls');
+    }
+
     public function handle()
     {
-        $servers = $this->servers;
+        $servers = $this->getExportableServers();
         $uri = '';
 
         foreach ($servers as $item) {

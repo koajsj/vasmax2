@@ -16,45 +16,24 @@ func (t *Tuic) Name() string          { return "tuic" }
 func (t *Tuic) CoreType() string      { return "singbox" }
 func (t *Tuic) DefaultPort() int      { return 10081 }
 func (t *Tuic) TransportType() string { return "quic" }
-func (t *Tuic) IsCDNCompatible() bool { return false }
 
 func (t *Tuic) GenerateInbound(params *InboundParams) (json.RawMessage, error) {
-	users := make([]map[string]interface{}, 0, len(params.Users))
-	for _, u := range params.Users {
-		users = append(users, map[string]interface{}{
-			"name":     u.AuthName(),
-			"uuid":     u.UUID,
-			"password": u.UUID,
-		})
-	}
+	inbound := singBoxInbound(params, "tuic", tuicUser)
+	tls := singBoxInboundTLS(params)
+	tls["alpn"] = []string{"h3"}
 	cc := "bbr"
 	if params.Tuic != nil && params.Tuic.CongestionControl != "" {
 		cc = params.Tuic.CongestionControl
 	}
-	inbound := map[string]interface{}{
-		"type":               "tuic",
-		"tag":                params.Tag,
-		"listen":             "::",
-		"listen_port":        params.Port,
-		"users":              users,
-		"congestion_control": cc,
-		"tls": map[string]interface{}{
-			"enabled":          true,
-			"certificate_path": params.CertFile,
-			"key_path":         params.KeyFile,
-			"alpn":             []string{"h3"},
-		},
-	}
+	inbound["congestion_control"] = cc
+	inbound["tls"] = tls
 	return json.Marshal(inbound)
 }
 
-func (t *Tuic) GenerateUserEntry(user *api.User) (json.RawMessage, error) {
-	entry := map[string]interface{}{
-		"name":     user.AuthName(),
-		"uuid":     user.UUID,
-		"password": user.UUID,
-	}
-	return json.Marshal(entry)
+func tuicUser(user *api.User) singBoxUser {
+	entry := namedUser(user)
+	entry.UUID = user.UUID
+	return entry
 }
 
 func (t *Tuic) GenerateURI(user *api.User, info *ServerInfo) string {
@@ -67,7 +46,7 @@ func (t *Tuic) GenerateURI(user *api.User, info *ServerInfo) string {
 	if net.ParseIP(info.Domain) != nil {
 		params.Set("insecure", "1")
 	}
-	return fmt.Sprintf("tuic://%s:%s@%s:%d?%s#%s", user.UUID, user.UUID, effectiveHost(info), info.Port,
+	return fmt.Sprintf("tuic://%s:%s@%s?%s#%s", user.UUID, user.UUID, shareAuthority(effectiveHost(info), info.Port),
 		params.Encode(), url.PathEscape(fmt.Sprintf("%s-tuic", info.Domain)))
 }
 

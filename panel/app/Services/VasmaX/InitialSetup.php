@@ -73,7 +73,7 @@ final class InitialSetup
         $deviceCount = 0;
         $subscriptionReady = false;
         $accounts = User::where('plan_id', $state->plan_id)->where('is_admin', false)->where('is_staff', false)
-            ->where('banned', false)->whereNull('closed_at')->whereNull('suspended_at');
+            ->proxyEligible();
         foreach ($accounts->lazyById() as $candidate) {
             if ($catalog->status($candidate) !== 'active') {
                 continue;

@@ -2,6 +2,10 @@ package protocol
 
 import "net"
 
+func singBoxInboundTLS(params *InboundParams) map[string]any {
+	return map[string]any{"enabled": true, "certificate_path": params.CertFile, "key_path": params.KeyFile}
+}
+
 func usesSelfSignedTLS(info *ServerInfo) bool {
 	return info != nil && net.ParseIP(info.Domain) != nil
 }

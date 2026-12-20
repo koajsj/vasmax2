@@ -16,32 +16,13 @@ func (a *AnyTLS) Name() string          { return "anytls" }
 func (a *AnyTLS) CoreType() string      { return "singbox" }
 func (a *AnyTLS) DefaultPort() int      { return 31303 }
 func (a *AnyTLS) TransportType() string { return "tcp" }
-func (a *AnyTLS) IsCDNCompatible() bool { return false }
 
 func (a *AnyTLS) GenerateInbound(params *InboundParams) (json.RawMessage, error) {
-	users := make([]map[string]interface{}, 0, len(params.Users))
-	for _, u := range params.Users {
-		email := u.AuthName()
-		users = append(users, map[string]interface{}{
-			"name":     fmt.Sprintf("%s-anytls", email),
-			"password": u.UUID,
-		})
-	}
-	tls := map[string]interface{}{
-		"enabled":          true,
-		"server_name":      params.Domain,
-		"certificate_path": params.CertFile,
-		"key_path":         params.KeyFile,
-		"alpn":             inboundTLSALPN(params),
-	}
-	inbound := map[string]interface{}{
-		"type":        "anytls",
-		"tag":         params.Tag,
-		"listen":      "::",
-		"listen_port": params.Port,
-		"users":       users,
-		"tls":         tls,
-	}
+	inbound := singBoxInbound(params, "anytls", anyTLSUser)
+	tls := singBoxInboundTLS(params)
+	tls["server_name"] = params.Domain
+	tls["alpn"] = inboundTLSALPN(params)
+	inbound["tls"] = tls
 	if len(params.PaddingScheme) > 0 {
 		inbound["padding_scheme"] = params.PaddingScheme
 	}
@@ -49,13 +30,10 @@ func (a *AnyTLS) GenerateInbound(params *InboundParams) (json.RawMessage, error)
 	return json.Marshal(inbound)
 }
 
-func (a *AnyTLS) GenerateUserEntry(user *api.User) (json.RawMessage, error) {
-	email := user.AuthName()
-	entry := map[string]interface{}{
-		"name":     fmt.Sprintf("%s-anytls", email),
-		"password": user.UUID,
-	}
-	return json.Marshal(entry)
+func anyTLSUser(user *api.User) singBoxUser {
+	entry := namedUser(user)
+	entry.Name += "-anytls"
+	return entry
 }
 
 func (a *AnyTLS) GenerateURI(user *api.User, info *ServerInfo) string {
@@ -68,7 +46,7 @@ func (a *AnyTLS) GenerateURI(user *api.User, info *ServerInfo) string {
 		params.Set("insecure", "0")
 		params.Set("sni", info.Domain)
 	}
-	return fmt.Sprintf("anytls://%s@%s:%d?%s#%s", user.UUID, effectiveHost(info), info.Port, params.Encode(),
+	return fmt.Sprintf("anytls://%s@%s?%s#%s", user.UUID, shareAuthority(effectiveHost(info), info.Port), params.Encode(),
 		url.PathEscape(fmt.Sprintf("%s-anytls", info.Domain)))
 }
 

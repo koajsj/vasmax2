@@ -10,29 +10,18 @@ use App\Http\Requests\Passport\AuthLogin;
 use App\Models\User;
 use App\Services\Auth\LoginService;
 use App\Services\Auth\MailLinkService;
-use App\Services\Auth\RegisterService;
 use App\Services\AuthService;
 use App\Services\CaptchaService;
 use App\Services\Plugin\HookManager;
-use App\Http\Controllers\V2\Admin\SecurityCardController;
 use Illuminate\Http\Request;
 use Laravel\Sanctum\PersonalAccessToken;
 
 class AuthController extends Controller
 {
-    protected MailLinkService $mailLinkService;
-    protected RegisterService $registerService;
-    protected LoginService $loginService;
-
     public function __construct(
-        MailLinkService $mailLinkService,
-        RegisterService $registerService,
-        LoginService $loginService
-    ) {
-        $this->mailLinkService = $mailLinkService;
-        $this->registerService = $registerService;
-        $this->loginService = $loginService;
-    }
+        private readonly MailLinkService $mailLinkService,
+        private readonly LoginService $loginService,
+    ) {}
 
     /**
      * 通过邮件链接登录
@@ -58,15 +47,6 @@ class AuthController extends Controller
     }
 
     /**
-     * 用户注册
-     */
-    public function register(Request $request)
-    {
-        [, $error] = $this->registerService->register($request);
-        return $this->fail($error);
-    }
-
-    /**
      * 用户登录
      */
     public function login(AuthLogin $request)
@@ -75,14 +55,14 @@ class AuthController extends Controller
         [$success, $result] = $this->loginService->login(
             $request->input('username') ?? $request->input('email'),
             $request->input('password'),
-            fn (string $scene): array => app(CaptchaService::class)->verify($request, $scene),
+            fn (string $scene): array => app(CaptchaService::class)->verify($request, $scene, 'login'),
             function (User $user) use ($request): bool {
                 if (!$user->is_admin || !SecurityCardGuard::required()) {
                     return true;
                 }
                 $challengeId = $request->input('security_card_challenge_id');
                 $answers = $request->input('security_card_answers', []);
-                return $challengeId && $answers && SecurityCardController::verifyChallengeForUser($challengeId, $answers, $user->id);
+                return $challengeId && $answers && SecurityCardGuard::verifyChallengeForUser($challengeId, $answers, $user->id);
             },
         );
         if (!$success) {
@@ -166,7 +146,7 @@ class AuthController extends Controller
             ], 401);
         }
 
-        $url = $this->loginService->generateQuickLoginUrl($user, $request->input('redirect'));
+        $url = $this->mailLinkService->makeUrl($user, $request->input('redirect'));
         return $this->success($url)->header('Cache-Control', 'no-store');
     }
 

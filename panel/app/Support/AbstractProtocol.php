@@ -210,6 +210,10 @@ abstract class AbstractProtocol
      */
     private function checkRequirements(array $requirements, array $server): bool
     {
+        if (isset($requirements['base_version']) && filled($this->clientVersion)
+            && version_compare($this->clientVersion, $requirements['base_version'], '<')) {
+            return false;
+        }
         foreach ($requirements as $field => $filterRule) {
             if (in_array($field, ['base_version', 'incompatible'])) {
                 continue;

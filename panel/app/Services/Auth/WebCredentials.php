@@ -4,6 +4,7 @@ namespace App\Services\Auth;
 
 use App\Models\User;
 use App\Utils\Helper;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
@@ -11,6 +12,15 @@ use Laravel\Sanctum\PersonalAccessToken;
 
 class WebCredentials
 {
+    // A failed delete must never grant access. Keep the lock through consumption.
+    public static function consumeChallenge(#[\SensitiveParameter] string $key): mixed
+    {
+        return Cache::lock('consume:' . $key, 15)->get(static function () use ($key) {
+            $value = Cache::get($key);
+            return $value !== null && Cache::forget($key) ? $value : null;
+        });
+    }
+
     public static function passwordRules(): array
     {
         return ['required', 'string', 'max:128', 'confirmed', Password::min(12)->letters()->mixedCase()->numbers()->symbols()];

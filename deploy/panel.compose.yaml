@@ -24,10 +24,10 @@ services:
     volumes:
       - database:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot --silent"]
-      interval: 5s
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u\"$$MYSQL_USER\" -D\"$$MYSQL_DATABASE\" -e 'SELECT 1' >/dev/null"]
+      interval: 10s
       timeout: 3s
-      retries: 36
+      retries: 18
     networks: [private]
   redis:
     image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
@@ -42,9 +42,9 @@ services:
       - ${VASMAX_PANEL_CONFIG:?missing config path}/redis.conf:/usr/local/etc/redis/redis.conf:ro
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -qx PONG"]
-      interval: 5s
+      interval: 10s
       timeout: 3s
-      retries: 36
+      retries: 18
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?missing redis password}
     networks: [private]

@@ -150,7 +150,7 @@ export const settings: Record<string, { label: string; fields: SettingField[] }>
             { id: "server_push_interval", label: "上报间隔（秒）", input: "number" },
             { id: "server_ws_enable", label: "启用节点 WebSocket", input: "boolean" },
             { id: "server_ws_url", label: "节点 WebSocket 地址" },
-            { id: "device_limit_mode", label: "旧版设备限制模式", input: "number" },
+            { id: "device_limit_mode", label: "旧版设备限制模式", numberOptions: true, options: [option("0", "按节点累加"), option("1", "按 IP 去重")] },
         ],
     },
     telegram: {

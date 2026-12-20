@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\Setting as SettingModel;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Contracts\Cache\Repository;
 
 class Setting
@@ -34,9 +35,7 @@ class Setting
      */
     public function set(string $key, mixed $value = null): bool
     {
-        SettingModel::createOrUpdate(strtolower($key), $value);
-        $this->flush();
-        return true;
+        return $this->save([$key => $value]);
     }
 
     /**
@@ -44,10 +43,12 @@ class Setting
      */
     public function save(array $settings): bool
     {
-        foreach ($settings as $key => $value) {
-            SettingModel::createOrUpdate(strtolower($key), $value);
-        }
-        $this->flush();
+        DB::transaction(function () use ($settings): void {
+            foreach ($settings as $key => $value) {
+                SettingModel::createOrUpdate(strtolower($key), $value);
+            }
+            DB::afterCommit(fn () => $this->flush());
+        }, 3);
         return true;
     }
 
@@ -56,8 +57,8 @@ class Setting
      */
     public function remove(string $key): bool
     {
-        SettingModel::where('name', $key)->delete();
-        $this->flush();
+        SettingModel::where('name', strtolower($key))->delete();
+        DB::afterCommit(fn () => $this->flush());
         return true;
     }
 

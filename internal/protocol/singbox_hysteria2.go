@@ -16,41 +16,15 @@ func (h *Hysteria2) Name() string          { return "hysteria2" }
 func (h *Hysteria2) CoreType() string      { return "singbox" }
 func (h *Hysteria2) DefaultPort() int      { return 10080 }
 func (h *Hysteria2) TransportType() string { return "quic" }
-func (h *Hysteria2) IsCDNCompatible() bool { return false }
 
 func (h *Hysteria2) GenerateInbound(params *InboundParams) (json.RawMessage, error) {
-	users := make([]map[string]interface{}, 0, len(params.Users))
-	for _, u := range params.Users {
-		users = append(users, map[string]interface{}{
-			"name":     u.AuthName(),
-			"password": u.UUID,
-		})
-	}
-	inbound := map[string]interface{}{
-		"type":        "hysteria2",
-		"tag":         params.Tag,
-		"listen":      "::",
-		"listen_port": params.Port,
-		"users":       users,
-		"tls": map[string]interface{}{
-			"enabled":          true,
-			"certificate_path": params.CertFile,
-			"key_path":         params.KeyFile,
-		},
-	}
+	inbound := singBoxInbound(params, "hysteria2", namedUser)
+	inbound["tls"] = singBoxInboundTLS(params)
 	if params.Hysteria2 != nil && params.Hysteria2.DownMbps > 0 {
 		inbound["down_mbps"] = params.Hysteria2.DownMbps
 		inbound["up_mbps"] = params.Hysteria2.UpMbps
 	}
 	return json.Marshal(inbound)
-}
-
-func (h *Hysteria2) GenerateUserEntry(user *api.User) (json.RawMessage, error) {
-	entry := map[string]interface{}{
-		"name":     user.AuthName(),
-		"password": user.UUID,
-	}
-	return json.Marshal(entry)
 }
 
 func (h *Hysteria2) GenerateURI(user *api.User, info *ServerInfo) string {
@@ -62,7 +36,7 @@ func (h *Hysteria2) GenerateURI(user *api.User, info *ServerInfo) string {
 	} else {
 		params.Set("insecure", "0")
 	}
-	return fmt.Sprintf("hysteria2://%s@%s:%d?%s#%s", user.UUID, effectiveHost(info), info.Port, params.Encode(),
+	return fmt.Sprintf("hysteria2://%s@%s?%s#%s", user.UUID, shareAuthority(effectiveHost(info), info.Port), params.Encode(),
 		url.PathEscape(fmt.Sprintf("%s-hysteria2", info.Domain)))
 }
 

@@ -7,11 +7,53 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\DB;
 
 return new class extends Migration {
+    private const LEGACY_TYPES = ['trojan', 'vmess', 'vless', 'shadowsocks', 'hysteria'];
+
+    private static function decodeLegacy(?string $value): mixed
+    {
+        return $value === null || $value === '' ? null : json_decode($value, false, 512, JSON_THROW_ON_ERROR);
+    }
+
     /**
      * Run the migrations.
      */
     public function up(): void
     {
+        // MySQL DDL commits implicitly. Stop before the first DDL if a legacy
+        // access rule or explicit ALPN cannot be represented by this conversion.
+        foreach (self::LEGACY_TYPES as $type) {
+            $table = "v2_server_{$type}";
+            if (DB::table($table)->where('parent_id', '>', 0)
+                ->whereNotIn('parent_id', DB::table($table)->select('id'))->exists()) {
+                throw new RuntimeException("{$table} 存在失效的父节点编号，请核对归属后再迁移。");
+            }
+            // Decode the fields that will be converted before MySQL commits CREATE TABLE.
+            $fields = match ($type) {
+                'vmess' => ['rules', 'networkSettings', 'tlsSettings'],
+                'vless' => ['tls_settings', 'network_settings'],
+                'shadowsocks' => ['obfs_settings'],
+                default => [],
+            };
+            if ($fields) {
+                foreach (DB::table($table)->select(['id', ...$fields])->lazyById(100) as $row) {
+                    foreach ($fields as $field) {
+                        try {
+                            self::decodeLegacy($row->$field);
+                        } catch (JsonException $error) {
+                            throw new RuntimeException("{$table} 节点 {$row->id} 的 {$field} 不是有效 JSON。", 0, $error);
+                        }
+                    }
+                }
+            }
+            $rules = DB::table($table)->where('ips', '<>', '')->orWhere('excludes', '<>', '');
+            if ($type === 'hysteria') {
+                $rules->orWhere('alpn', '<>', 0);
+            }
+            if ($rules->exists()) {
+                throw new RuntimeException("{$table} 含旧版 IP 规则或 ALPN。请离线备份并确认策略映射后再迁移。");
+            }
+        }
+
         Schema::create('v2_server', function (Blueprint $table) {
             $table->id('id');
             $table->string('type')->comment('Server Type');
@@ -33,7 +75,7 @@ return new class extends Migration {
         });
 
         // Migrate Trojan servers
-        $trojanServers = DB::table('v2_server_trojan')->get();
+        $trojanServers = DB::table('v2_server_trojan')->lazyById(100);
         foreach ($trojanServers as $server) {
             DB::table('v2_server')->insert([
                 'type' => 'trojan',
@@ -61,7 +103,7 @@ return new class extends Migration {
         }
 
         // Migrate VMess servers
-        $vmessServers = DB::table('v2_server_vmess')->get();
+        $vmessServers = DB::table('v2_server_vmess')->lazyById(100);
         foreach ($vmessServers as $server) {
             DB::table('v2_server')->insert([
                 'type' => 'vmess',
@@ -78,9 +120,9 @@ return new class extends Migration {
                 'protocol_settings' => json_encode([
                     'tls' => $server->tls,
                     'network' => $server->network,
-                    'rules' => json_decode($server->rules),
-                    'network_settings' => json_decode($server->networkSettings),
-                    'tls_settings' => json_decode($server->tlsSettings),
+                    'rules' => self::decodeLegacy($server->rules),
+                    'network_settings' => self::decodeLegacy($server->networkSettings),
+                    'tls_settings' => self::decodeLegacy($server->tlsSettings),
                 ]),
                 'show' => $server->show,
                 'sort' => $server->sort,
@@ -90,9 +132,9 @@ return new class extends Migration {
         }
 
         // Migrate VLESS servers
-        $vlessServers = DB::table('v2_server_vless')->get();
+        $vlessServers = DB::table('v2_server_vless')->lazyById(100);
         foreach ($vlessServers as $server) {
-            $tlsSettings = optional(json_decode($server->tls_settings));
+            $tlsSettings = self::decodeLegacy($server->tls_settings);
             DB::table('v2_server')->insert([
                 'type' => 'vless',
                 'code' => (string) $server->id,
@@ -110,13 +152,13 @@ return new class extends Migration {
                     'tls_settings' => $tlsSettings,
                     'flow' => $server->flow,
                     'network' => $server->network,
-                    'network_settings' => json_decode($server->network_settings),
-                    'reality_settings' => ($tlsSettings && $tlsSettings->public_key && $tlsSettings->short_id && $tlsSettings->server_name) ? [
+                    'network_settings' => self::decodeLegacy($server->network_settings),
+                    'reality_settings' => isset($tlsSettings->public_key, $tlsSettings->short_id, $tlsSettings->server_name) ? [
                         'public_key' => $tlsSettings->public_key,
                         'short_id' => $tlsSettings->short_id,
                         'server_name' => $tlsSettings->server_name,
-                        'server_port' => $tlsSettings->server_port,
-                        'private_key' => $tlsSettings->private_key,
+                        'server_port' => $tlsSettings->server_port ?? null,
+                        'private_key' => $tlsSettings->private_key ?? null,
                     ] : null
                 ]),
                 'show' => $server->show,
@@ -127,7 +169,7 @@ return new class extends Migration {
         }
 
         // Migrate Shadowsocks servers
-        $ssServers = DB::table('v2_server_shadowsocks')->get();
+        $ssServers = DB::table('v2_server_shadowsocks')->lazyById(100);
         foreach ($ssServers as $server) {
             DB::table('v2_server')->insert([
                 'type' => 'shadowsocks',
@@ -144,7 +186,7 @@ return new class extends Migration {
                 'protocol_settings' => json_encode([
                     'cipher' => $server->cipher,
                     'obfs' => $server->obfs,
-                    'obfs_settings' => json_decode($server->obfs_settings)
+                    'obfs_settings' => self::decodeLegacy($server->obfs_settings)
                 ]),
                 'show' => (bool) $server->show,
                 'sort' => $server->sort,
@@ -154,7 +196,7 @@ return new class extends Migration {
         }
 
         // Migrate Hysteria servers
-        $hysteriaServers = DB::table(table: 'v2_server_hysteria')->get();
+        $hysteriaServers = DB::table('v2_server_hysteria')->lazyById(100);
         foreach ($hysteriaServers as $server) {
             DB::table('v2_server')->insert([
                 'type' => 'hysteria',
@@ -209,8 +251,8 @@ return new class extends Migration {
     {
         // Get all servers that have a parent_id
         $servers = DB::table('v2_server')
-            ->whereNotNull('parent_id')
-            ->get();
+            ->where('parent_id', '>', 0)
+            ->lazyById(100);
 
         // Update each server's parent_id to reference the new table's id
         foreach ($servers as $server) {
@@ -234,8 +276,8 @@ return new class extends Migration {
     {
         // Get all servers of the specified type that have a parent_id
         $servers = DB::table($table)
-            ->whereNotNull('parent_id')
-            ->get();
+            ->where('parent_id', '>', 0)
+            ->lazyById(100);
 
         // Update each server's parent_id to reference back to the original id
         foreach ($servers as $server) {
@@ -257,6 +299,31 @@ return new class extends Migration {
      */
     public function down(): void
     {
+        if (DB::table('v2_server as child')->where('child.parent_id', '>', 0)
+            ->whereNotExists(function ($query) {
+                $query->from('v2_server as parent')->whereColumn('parent.id', 'child.parent_id')
+                    ->whereColumn('parent.type', 'child.type');
+            })->exists()) {
+            throw new RuntimeException('旧表无法还原失效或跨协议的父节点，请使用配对备份离线恢复。');
+        }
+        foreach (DB::table('v2_server')->select(['type', 'code', 'protocol_settings', 'created_at'])->cursor() as $server) {
+            if (!in_array($server->type, self::LEGACY_TYPES, true)
+                || !preg_match('/^[1-9][0-9]*$/D', (string) $server->code)
+                || (int) $server->code > 2147483647) {
+                throw new RuntimeException('旧版节点表无法表示当前协议或编号，请使用配对备份离线恢复。');
+            }
+            if ($server->type === 'hysteria') {
+                $settings = json_decode($server->protocol_settings, true, 512, JSON_THROW_ON_ERROR);
+                $obfs = $settings['obfs'] ?? [];
+                if (!in_array($settings['version'] ?? null, [1, 2, '1', '2'], true)
+                    || !in_array($obfs['open'] ?? null, [true, false, 0, 1, '0', '1'], true)
+                    || ($obfs['type'] ?? '') !== 'salamander'
+                    || ($obfs['password'] ?? null) !== Helper::getServerKey(strtotime($server->created_at), 16)) {
+                    throw new RuntimeException('旧表无法保留当前 Hysteria 版本或混淆配置，请使用配对备份离线恢复。');
+                }
+            }
+        }
+
         // Recreate old tables
         Schema::create('v2_server_trojan', function (Blueprint $table) {
             $table->integer('id', true)->comment('节点ID');
@@ -368,7 +435,7 @@ return new class extends Migration {
             $table->integer('sort')->nullable();
             $table->tinyInteger('version', false, true)->default(1)->comment('hysteria版本,Version:1\2');
             $table->boolean('is_obfs')->default(true)->comment('是否开启obfs');
-            $table->string('alpn')->nullable();
+            $table->unsignedTinyInteger('alpn')->default(0);
             $table->integer('up_mbps');
             $table->integer('down_mbps');
             $table->string('server_name', 64)->nullable();
@@ -378,9 +445,9 @@ return new class extends Migration {
         });
 
         // Migrate data back to old tables
-        $servers = DB::table('v2_server')->get();
+        $servers = DB::table('v2_server')->lazyById(100);
         foreach ($servers as $server) {
-            $settings = json_decode($server->protocol_settings, true);
+            $settings = json_decode($server->protocol_settings, true, 512, JSON_THROW_ON_ERROR);
             $timestamp = strtotime($server->created_at);
             $updated = strtotime($server->updated_at);
             switch ($server->type) {
@@ -399,7 +466,9 @@ return new class extends Migration {
                         'allow_insecure' => $settings['allow_insecure'],
                         'server_name' => $settings['server_name'],
                         'network' => $settings['network'] ?? null,
-                        'networkSettings' => $settings['network_settings'] ?? null,
+                        'networkSettings' => is_array($settings['network_settings'] ?? null)
+                            ? json_encode($settings['network_settings'], JSON_THROW_ON_ERROR)
+                            : ($settings['network_settings'] ?? null),
                         'show' => $server->show,
                         'sort' => $server->sort,
                         'created_at' => $timestamp,
@@ -433,13 +502,18 @@ return new class extends Migration {
                     // 处理 reality settings
                     $tlsSettings = $settings['tls_settings'] ?? new \stdClass();
                     if (isset($settings['reality_settings'])) {
-                        $tlsSettings = array_merge((array) $tlsSettings, [
-                            'public_key' => $settings['reality_settings']['public_key'],
-                            'short_id' => $settings['reality_settings']['short_id'],
-                            'server_name' => explode(':', $settings['reality_settings']['dest'])[0],
-                            'server_port' => explode(':', $settings['reality_settings']['dest'])[1] ?? null,
-                            'private_key' => $settings['reality_settings']['private_key']
-                        ]);
+                        $reality = $settings['reality_settings'];
+                        if (isset($reality['dest'])) {
+                            $dest = $reality['dest'];
+                            if (preg_match('/^(.+):([0-9]+)$/D', $dest, $parts)) {
+                                $reality['server_name'] = trim($parts[1], '[]');
+                                $reality['server_port'] = $parts[2];
+                            } else {
+                                $reality['server_name'] = $dest;
+                            }
+                            unset($reality['dest']);
+                        }
+                        $tlsSettings = array_merge((array) $tlsSettings, $reality);
                     }
 
                     DB::table('v2_server_vless')->insert([
@@ -499,6 +573,8 @@ return new class extends Migration {
                         'rate' => (string) $server->rate,
                         'show' => $server->show,
                         'sort' => $server->sort,
+                        'version' => (int) $settings['version'],
+                        'is_obfs' => (bool) $settings['obfs']['open'],
                         'up_mbps' => $settings['bandwidth']['up'],
                         'down_mbps' => $settings['bandwidth']['down'],
                         'server_name' => $settings['tls']['server_name'],

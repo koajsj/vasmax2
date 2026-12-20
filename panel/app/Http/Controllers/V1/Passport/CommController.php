@@ -28,20 +28,23 @@ class CommController extends Controller
             return $this->success(true);
         }
         $email = $user->email;
-        if (!Cache::add(CacheKey::get('LAST_SEND_EMAIL_VERIFY_TIMESTAMP', $email), time(), 60)) {
-            return $this->fail([429, __('Email verification code has been sent, please request again later')]);
+        $cooldown = Cache::lock(CacheKey::get('LAST_SEND_EMAIL_VERIFY_TIMESTAMP', $email), 60);
+        if (!$cooldown->get()) {
+            // Keep the send cooldown private, including for disabled and unknown accounts.
+            return $this->success(true);
         }
 
-        $code = random_int(100000, 999999);
-        $subject = admin_setting('app_name', 'XBoard') . __('Email verification code');
-
         $codeKey = CacheKey::get('EMAIL_VERIFY_CODE', $email);
-        abort_unless(Cache::put($codeKey, [
-            'code' => (string) $code,
-            'user_id' => $user->id,
-            'session_version' => $user->web_session_version,
-        ], 300), 503, '邮件验证暂不可用。');
+        $stored = false;
         try {
+            $code = random_int(100000, 999999);
+            $subject = admin_setting('app_name', 'XBoard') . __('Email verification code');
+            $stored = Cache::put($codeKey, [
+                'code' => (string) $code,
+                'user_id' => $user->id,
+                'session_version' => $user->web_session_version,
+            ], 300);
+            abort_unless($stored, 503, '邮件验证暂不可用。');
             SendEmailJob::dispatch([
                 'email' => $email,
                 'subject' => $subject,
@@ -52,8 +55,12 @@ class CommController extends Controller
                     'url' => admin_setting('app_url')
                 ],
             ]);
-        } catch (\Exception $error) {
-            Cache::forget($codeKey);
+        } catch (\Throwable $error) {
+            // Successful enqueue keeps the cooldown until its TTL expires.
+            if ($stored && $cooldown->isOwnedByCurrentProcess()) {
+                Cache::forget($codeKey);
+            }
+            $cooldown->release();
             throw $error;
         }
 

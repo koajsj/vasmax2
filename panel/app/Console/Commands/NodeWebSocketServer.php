@@ -3,7 +3,6 @@
 namespace App\Console\Commands;
 
 use App\Models\Server;
-use App\Services\NodeSyncService;
 use App\Services\NodeRegistry;
 use App\Services\ServerService;
 use Illuminate\Console\Command;
@@ -249,7 +248,7 @@ class NodeWebSocketServer extends Command
 
             $sent = NodeRegistry::send((int) $nodeId, $event, $data);
             if ($sent) {
-                Log::debug("[WS] Pushed {$event} to node#{$nodeId}");
+                Log::debug("[WS] Queued node message", ['node_id' => (int) $nodeId]);
             }
         });
 

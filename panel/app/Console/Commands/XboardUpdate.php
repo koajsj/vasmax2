@@ -4,7 +4,6 @@ namespace App\Console\Commands;
 
 use App\Services\Plugin\PluginManager;
 use App\Services\ThemeService;
-use App\Services\UpdateService;
 use Illuminate\Console\Command;
 
 class XboardUpdate extends Command
@@ -30,7 +29,6 @@ class XboardUpdate extends Command
             return self::FAILURE;
         }
 
-        (new UpdateService())->updateVersionCache();
         app(ThemeService::class)->refreshCurrentTheme();
         $this->info('面板升级命令已完成。使用相同版本重新启动面板、队列和调度。');
         return self::SUCCESS;

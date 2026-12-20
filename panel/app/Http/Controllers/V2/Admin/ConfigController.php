@@ -5,11 +5,13 @@ namespace App\Http\Controllers\V2\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ConfigSave;
 use App\Models\SubscribeTemplate;
+use App\Models\Plan;
 use App\Models\Setting;
 use App\Services\MailService;
 use App\Services\Auth\SecurityCardGuard;
 use App\Services\TelegramService;
 use App\Services\ThemeService;
+use App\Services\TrafficResetService;
 use App\Utils\Dict;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -110,7 +112,7 @@ class ConfigController extends Controller
                 'tos_url' => admin_setting('tos_url'),
             ],
             'subscribe' => [
-                'reset_traffic_method' => (int) admin_setting('reset_traffic_method', 0),
+                'reset_traffic_method' => TrafficResetService::systemResetMethod(),
                 'show_protocol_to_server_enable' => (bool) admin_setting('show_protocol_to_server_enable', 0),
                 'default_remind_expire' => (bool) admin_setting('default_remind_expire', 1),
                 'default_remind_traffic' => (bool) admin_setting('default_remind_traffic', 1),
@@ -171,9 +173,6 @@ class ConfigController extends Controller
                 'recaptcha_v3_score_threshold' => admin_setting('recaptcha_v3_score_threshold', 0.5),
                 'turnstile_secret_key' => admin_setting('turnstile_secret_key', ''),
                 'turnstile_site_key' => admin_setting('turnstile_site_key', ''),
-                'register_limit_by_ip_enable' => (bool) admin_setting('register_limit_by_ip_enable', 0),
-                'register_limit_count' => admin_setting('register_limit_count', 3),
-                'register_limit_expire' => admin_setting('register_limit_expire', 60),
                 'password_limit_enable' => (bool) admin_setting('password_limit_enable', 1),
                 'password_limit_count' => admin_setting('password_limit_count', 5),
                 'password_limit_expire' => admin_setting('password_limit_expire', 60),
@@ -273,6 +272,16 @@ class ConfigController extends Controller
                         || in_array(strtolower((string) $subscribe), $reserved, true), 422,
                         '管理路径和订阅路径必须独立且不能使用系统路由。');
                 }
+                $this->checkCaptchaSettings($settings);
+                if (isset($settings['reset_traffic_method'])) {
+                    $method = (int) $settings['reset_traffic_method'];
+                    if ($method !== TrafficResetService::systemResetMethod()) {
+                        $reset = app(TrafficResetService::class);
+                        foreach (Plan::whereNull('reset_traffic_method')->lockForUpdate()->lazyById(100) as $plan) {
+                            $reset->reschedulePlan($plan, $method);
+                        }
+                    }
+                }
                 if (!empty($settings['security_card_enable'])) {
                     SecurityCardGuard::assertAllAdministratorsEnrolled();
                 }
@@ -307,6 +316,36 @@ class ConfigController extends Controller
         SecurityCardGuard::synchronized($save);
 
         return $this->success(true);
+    }
+
+    private function checkCaptchaSettings(array $settings): void
+    {
+        if (!empty($settings['local_captcha_char_enable']) || !empty($settings['local_captcha_math_enable'])) {
+            abort_unless(function_exists('imagepng'), 422, '启用本地验证码前，请安装支持 PNG 的 PHP GD 扩展。');
+        }
+
+        $providers = [
+            'recaptcha' => ['recaptcha_site_key', 'recaptcha_key'],
+            'recaptcha-v3' => ['recaptcha_v3_site_key', 'recaptcha_v3_secret_key'],
+            'turnstile' => ['turnstile_site_key', 'turnstile_secret_key'],
+        ];
+        $keys = ['captcha_enable', 'captcha_type', ...array_merge(...array_values($providers))];
+        if (!array_intersect($keys, array_keys($settings))) {
+            return;
+        }
+
+        // Check the merged values under the same settings lock, including hidden keys.
+        $current = Setting::whereIn('name', $keys)->get()->keyBy('name');
+        $value = static fn (string $key, mixed $default = null) => array_key_exists($key, $settings)
+            ? $settings[$key] : ($current->get($key)?->value ?? config('v2board.' . $key, $default));
+        if (!(int) $value('captcha_enable', 0)) {
+            return;
+        }
+        $provider = $value('captcha_type', 'recaptcha');
+        abort_unless(isset($providers[$provider]), 422, '请选择支持的验证码服务。');
+        foreach ($providers[$provider] as $key) {
+            abort_if(blank($value($key)), 422, '启用第三方验证码前，请填写对应的站点公钥和密钥。');
+        }
     }
 
     /**

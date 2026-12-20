@@ -18,7 +18,7 @@ final class VasmaXCredentialController
         return $this->metadata(VasmaXNodeCredential::query()->findOrFail($serverId));
     }
 
-    public function provision(Request $request, string $serverId): JsonResponse
+    private function readKey(Request $request): string
     {
         $this->requireSecureRequest($request);
         $body = $request->getContent();
@@ -29,6 +29,22 @@ final class VasmaXCredentialController
             && is_string($secret) && preg_match('/\A[0-9a-f]{64}\z/', $secret), 422,
             'Provide key as 64 lowercase hexadecimal characters');
 
+        return $secret;
+    }
+
+    // A lost response may be checked without ever reapplying a stale key.
+    public function verify(Request $request, string $serverId): JsonResponse
+    {
+        $secret = $this->readKey($request);
+        $active = VasmaXNodeCredential::query()->findOrFail($serverId);
+        abort_unless($active->revoked_at === null && is_string($active->secret)
+            && hash_equals($active->secret, $secret), 409, '有效密钥与本次生成的密钥不匹配。');
+        return $this->metadata($active);
+    }
+
+    public function provision(Request $request, string $serverId): JsonResponse
+    {
+        $secret = $this->readKey($request);
         $credential = DB::transaction(function () use ($serverId, $secret): VasmaXNodeCredential {
             $credential = VasmaXNodeCredential::query()->lockForUpdate()->find($serverId);
             $server = Server::query()->lockForUpdate()->findOrFail($serverId, ['id']);

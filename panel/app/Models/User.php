@@ -2,9 +2,10 @@
 
 namespace App\Models;
 
-use App\Utils\Helper;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Laravel\Sanctum\HasApiTokens;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -129,10 +130,29 @@ class User extends Authenticatable
         return !$this->proxyAccessBlocked() && $this->plan_id !== null;
     }
 
+    public function loginHistory(int $page): array
+    {
+        $events = DB::table('v2_account_security_event')->where('user_id', $this->id)
+            ->whereIn('action', ['login', 'password_changed', 'password_reset_by_admin', 'password_reset_via_email'])
+            ->orderByDesc('created_at')->orderByDesc('id')
+            ->simplePaginate(20, ['id', 'action', 'ip', 'created_at'], 'page', $page);
+        return [
+            'items' => array_map(static fn (object $event) => (array) $event, $events->items()),
+            'has_more' => $events->hasMorePages(),
+        ];
+    }
+
     public function allowsWebLogin(): bool
     {
         return !$this->isAccessDisabled()
             && ($this->is_admin || $this->is_staff || !$this->isExpired());
+    }
+
+    // SQL counterpart of !proxyAccessBlocked(). Plan, quota and node checks belong to the caller.
+    public function scopeProxyEligible(Builder $query): Builder
+    {
+        return $query->where('banned', false)->whereNull('suspended_at')->whereNull('closed_at')
+            ->where(fn (Builder $expiry) => $expiry->whereNull('expired_at')->orWhere('expired_at', '>', time()));
     }
 
     public function proxyAccessBlocked(): bool
@@ -140,12 +160,12 @@ class User extends Authenticatable
         return $this->isAccessDisabled() || $this->isExpired();
     }
 
-    private function isAccessDisabled(): bool
+    public function isAccessDisabled(): bool
     {
         return $this->banned || $this->suspended_at !== null || $this->closed_at !== null;
     }
 
-    private function isExpired(): bool
+    public function isExpired(): bool
     {
         return $this->expired_at !== null && $this->expired_at <= time();
     }

@@ -4,7 +4,7 @@
 
 ## 1. 准备 VPS 和域名
 
-使用带 systemd 和 Git 的 Linux VPS。同机模式需要 Docker Engine 28.3.3 或更新的受维护正式版、Docker Compose 插件，以及 Go 1.21 或更新的正式版引导工具链。准备新节点工件时，向导可在确认后通过系统软件源安装缺少的 Go。源内版本过低时需使用可信来源安装满足要求的版本。 [VPS 安装与维护](../deploy/VPS.md#初次准备) · [Go 工具链](https://go.dev/doc/toolchain)
+使用带 systemd 和 Git 的 Linux VPS。同机模式需要 Docker Engine 28.3.3 或更新的受维护正式版、Docker Compose 插件，以及 Go 1.21 或更新的正式版引导工具链。一键安装可临时下载项目锁定的 Go 官方归档并校验 SHA-256。使用交互向导时，源内版本过低需先从可信来源准备合格的 Go。 [VPS 安装与维护](../deploy/VPS.md#初次准备) · [Go 工具链](https://go.dev/doc/toolchain)
 
 把域名的 A 记录设为 VPS 公网 IPv4。有可用公网 IPv6 时再加 AAAA。使用自动签发时允许 80/tcp 和 443/tcp 到达 VPS，另为选定的 VPN 协议放行对应端口。默认 Hysteria2 使用 8443/udp，可选 AnyTLS 使用 8443/tcp。使用前确认客户端支持所选协议。面板、数据库和 Redis 的内部端口不对外开放。 [网站与 DNS](WEB_ACCESS_SETUP.md) · [sing-box 协议](https://sing-box.sagernet.org/configuration/inbound/)
 

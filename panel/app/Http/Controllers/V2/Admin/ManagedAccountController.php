@@ -4,7 +4,6 @@ namespace App\Http\Controllers\V2\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
-use App\Models\VasmaXDevice;
 use App\Services\Auth\WebCredentials;
 use App\Services\SubscriptionCatalog;
 use App\Services\UserService;
@@ -13,7 +12,6 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class ManagedAccountController extends Controller
@@ -104,7 +102,7 @@ class ManagedAccountController extends Controller
     {
         $data = $request->validate(['id' => ['required', 'integer', 'min:1']]);
         $user = User::findOrFail($data['id']);
-        $current = $catalog->forUser($user, $request);
+        $current = $catalog->preview($user, $request);
 
         return $this->success([
             'status' => $current['status'],
@@ -129,16 +127,7 @@ class ManagedAccountController extends Controller
             $target->closed_at = $data['state'] === 'closed' ? ($target->closed_at ?? time()) : null;
             $revokeProxy = $data['state'] === 'banned' || ($data['state'] === 'closed' && $target->isDirty());
             if ($revokeProxy) {
-                $now = time();
-                $target->token = bin2hex(random_bytes(16));
-                $target->uuid = (string) Str::uuid();
-                $target->subscription_updated_at = $now;
-                VasmaXDevice::query()->where('user_id', $target->id)
-                    ->whereNull('deleted_at')->whereNull('revoked_at')->update([
-                        'credential_uuid' => null,
-                        'credential_version' => DB::raw('credential_version + 1'),
-                        'revoked_at' => $now,
-                    ]);
+                UserService::revokeProxyAccess($target);
             }
             if ($target->isDirty()) {
                 $credentials->revoke($target);

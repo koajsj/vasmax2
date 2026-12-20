@@ -7,25 +7,16 @@ use App\Http\Requests\User\UserChangePassword;
 use App\Http\Requests\User\UserUpdate;
 use App\Models\Plan;
 use App\Models\User;
-use App\Services\Auth\LoginService;
+use App\Services\Auth\MailLinkService;
 use App\Services\Auth\WebCredentials;
 use App\Services\AuthService;
 use App\Services\Plugin\HookManager;
 use App\Services\SubscriptionCatalog;
 use App\Services\UserService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 class UserController extends Controller
 {
-    protected $loginService;
-
-    public function __construct(
-        LoginService $loginService
-    ) {
-        $this->loginService = $loginService;
-    }
-
     public function getActiveSession(Request $request)
     {
         $user = $request->user();
@@ -70,16 +61,8 @@ class UserController extends Controller
     public function loginHistory(Request $request)
     {
         $data = $request->validate(['page' => ['sometimes', 'integer', 'between:1,10000']]);
-        $page = DB::table('v2_account_security_event')
-            ->where('user_id', $request->user()->id)
-            ->whereIn('action', ['login', 'password_changed', 'password_reset_by_admin', 'password_reset_via_email'])
-            ->orderByDesc('created_at')->orderByDesc('id')
-            ->simplePaginate(20, ['id', 'action', 'ip', 'created_at'], 'page', (int) ($data['page'] ?? 1));
-
-        return $this->success([
-            'items' => $page->items(),
-            'has_more' => $page->hasMorePages(),
-        ])->header('Cache-Control', 'no-store, private');
+        return $this->success($request->user()->loginHistory((int) ($data['page'] ?? 1)))
+            ->header('Cache-Control', 'no-store, private');
     }
 
     public function info(Request $request)
@@ -109,8 +92,10 @@ class UserController extends Controller
 
     public function getSubscribe(Request $request, SubscriptionCatalog $catalog)
     {
+        $policyFields = ['id', 'group_id', 'banned', 'closed_at', 'suspended_at', 'daily_quota_bytes', 'monthly_quota_bytes'];
         $user = User::where('id', $request->user()->id)
             ->select([
+                ...$policyFields,
                 'plan_id',
                 'token',
                 'expired_at',
@@ -133,7 +118,12 @@ class UserController extends Controller
                 return $this->fail([400, __('Subscription plan does not exist')]);
             }
         }
-        $user['subscribe_url'] = $catalog->baseUrl($user);
+        $user->makeHidden($policyFields);
+        $user['subscribe_url'] = $catalog->status($user) === 'active' ? $catalog->baseUrl($user) : null;
+        if ($user['subscribe_url'] === null) {
+            $user->token = null;
+            $user->uuid = null;
+        }
         $userService = new UserService();
         $user['reset_day'] = $userService->getResetDay($user);
         $user = HookManager::filter('user.subscribe.response', $user);
@@ -163,12 +153,12 @@ class UserController extends Controller
         return $this->success(true);
     }
 
-    public function getQuickLoginUrl(Request $request)
+    public function getQuickLoginUrl(Request $request, MailLinkService $links)
     {
         $user = $request->user();
 
         $request->validate(['redirect' => 'nullable|string|max:120']);
-        $url = $this->loginService->generateQuickLoginUrl($user, $request->input('redirect'));
+        $url = $links->makeUrl($user, $request->input('redirect'));
         return $this->success($url)->header('Cache-Control', 'no-store');
     }
 }

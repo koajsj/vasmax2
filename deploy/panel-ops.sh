@@ -74,7 +74,30 @@ panel_check_build_environment() {
     check_free_space "$docker_root" 6291456 || return 1
 }
 
+panel_select_resources() {
+    local available min_total=1792 min_available=1408
+    available="$(awk '/^MemAvailable:/ {print int($2/1024); exit}' /proc/meminfo)" &&
+        [[ "$available" =~ ^[0-9]+$ ]] ||
+        { panel_fail '无法读取可用内存，请检查 /proc/meminfo。'; return 1; }
+    if [[ -z "$resource_profile" ]]; then
+        if host_uses_low_resources; then resource_profile=low; else resource_profile=standard; fi
+    fi
+    if [[ "$resource_profile" == standard ]]; then
+        min_total=2816
+        min_available=2304
+        ((host_cpus >= 2)) || { panel_fail 'Standard 需要至少 2 核，请选择 low 或升级 VPS。'; return 1; }
+    fi
+    panel_log "面板档位 $resource_profile，主机 $host_cpus 核，内存 $host_memory_mib MiB，可用 $available MiB。"
+    ((host_memory_mib >= min_total && available >= min_available)) ||
+        { panel_fail "面板首装要求总内存至少 $min_total MiB、可用至少 $min_available MiB。请释放内存、扩容或仅部署节点。"; return 1; }
+}
+
 panel_preflight() {
+    if [[ -f "$candidate/panel/app/Http/Controllers/Portal/RegistrationController.php" ||
+          -f "$candidate/panel/app/Http/Controllers/V2/Admin/AccountInvitationController.php" ]]; then
+        panel_fail '目标版本仍含邀请码注册功能。请使用关闭注册的修订版，当前服务未切换。'
+        return 1
+    fi
     panel_check_build_environment || return 1
     [ -f "$candidate/panel/Dockerfile" ] && [ -f "$candidate/deploy/panel.compose.yaml" ] || { panel_fail '候选源码缺少面板文件。'; return 1; }
     [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { panel_fail '候选版本必须是完整提交哈希。'; return 1; }
@@ -122,16 +145,6 @@ panel_preflight() {
         panel_web_preflight || return 1
         if [[ "$panel_web_mode" == nginx ]]; then
             panel_log '网站在宿主机使用 80/tcp 与 443/tcp。请核对宿主机和云安全组的入站规则。'
-        fi
-        if [[ -z "$resource_profile" ]]; then
-            resource_profile=standard
-            if host_uses_low_resources; then
-                resource_profile=low
-            elif (($? != 1)); then
-                panel_fail '无法读取主机 CPU 和内存，请显式指定资源档位。'
-                return 1
-            fi
-            panel_log "根据本机资源选择 $resource_profile 档。"
         fi
         local listeners
         listeners="$(ss -H -ltn "sport = :$panel_port")" || return 1
@@ -183,13 +196,17 @@ panel_initial_config() {
     secret_db=$(openssl rand -hex 32) && secret_root=$(openssl rand -hex 32) && secret_redis=$(openssl rand -hex 32) && app_key=$(openssl rand -base64 32) || return 1
     app_url="https://$panel_domain"
     [[ "$panel_web_mode" != nginx ]] || hsts=true
-    case "${resource_profile:-standard}" in
-        low) buffer_pool=96M; mysql_connections=32; mysql_temp_memory=32M; redis_memory=96mb ;;
+    local panel_cpu=0.90 mysql_cpu=0.60 redis_cpu=0.25 panel_mem=896m mysql_mem=768m redis_mem=512m
+    case "$resource_profile" in
+        low)
+            buffer_pool=96M; mysql_connections=32; mysql_temp_memory=32M; redis_memory=96mb
+            panel_cpu=0.50; mysql_cpu=0.30; redis_cpu=0.10
+            panel_mem=512m; mysql_mem=512m; redis_mem=256m ;;
         *) buffer_pool=128M; mysql_connections=64; mysql_temp_memory=128M; redis_memory=192mb ;;
     esac
     umask 077
     temp="$workspace/panel.env"
-    cat > "$temp" <<CONFIG
+    cat > "$temp" <<CONFIG || return 1
 APP_NAME=VasmaX2
 APP_ENV=production
 APP_DEBUG=false
@@ -234,6 +251,16 @@ VASMAX_MYSQL_TEMPTABLE_RAM=$mysql_temp_memory
 PANEL_PORT=$panel_port
 PANEL_IMAGE=vasmax2-panel:$revision
 CONFIG
+    if [[ "$resource_profile" != custom ]]; then
+        cat >> "$temp" <<LIMITS || return 1
+VASMAX_PANEL_CPUS=$panel_cpu
+VASMAX_PANEL_MEM_LIMIT=$panel_mem
+VASMAX_MYSQL_CPUS=$mysql_cpu
+VASMAX_MYSQL_MEM_LIMIT=$mysql_mem
+VASMAX_REDIS_CPUS=$redis_cpu
+VASMAX_REDIS_MEM_LIMIT=$redis_mem
+LIMITS
+    fi
     chown root:1000 "$temp" && chmod 0640 "$temp" || return 1
     temp="$workspace/mysql-root.env"
     printf 'MYSQL_ROOT_PASSWORD=%s\n' "$secret_root" > "$temp"
@@ -984,8 +1011,10 @@ panel_activate() {
     panel_set_image || return 1
     if [[ "$init_panel" == 1 ]]; then
         panel_compose up -d --no-recreate --wait --wait-timeout 200 database redis || return 1
-        panel_compose run --rm -T --no-deps --entrypoint php panel -r 'exit(defined("PASSWORD_ARGON2ID") ? 0 : 1);' \
-            >/dev/null 2>&1 || { panel_fail '面板运行环境缺少 Argon2id。'; return 1; }
+        panel_compose run --rm -T --no-deps --entrypoint php panel -r '
+            exit(defined("PASSWORD_ARGON2ID") && function_exists("imagepng") && extension_loaded("openssl")
+                && in_array("mysql", PDO::getAvailableDrivers(), true) ? 0 : 1);' \
+            >/dev/null 2>&1 || { panel_fail '面板镜像预检失败，请核对 Argon2id、GD PNG、OpenSSL 与 PDO MySQL 支持后续装。'; return 1; }
     fi
     if [[ "$init_panel" == 1 ]] && grep -Fxq 'TRUSTED_PROXY_CIDRS=' "$deploy_config/panel/panel.env"; then
         panel_set_host_proxy || { panel_fail '无法确定本机 HTTPS 反代使用的 Compose 网桥网关。'; return 1; }
@@ -1057,12 +1086,13 @@ panel_service() {
     panel_check_owned || return 1
     case "${1:-}" in
         status) panel_compose ps ;;
-        start) panel_check_engine && panel_start_storage && panel_check_traffic_compatibility &&
-            panel_compose up -d --no-deps panel && panel_wait_ready ;;
+        start|restart)
+            panel_check_engine || return 1
+            if [[ "$1" == restart ]]; then panel_compose stop panel || return 1; fi
+            panel_start_storage && panel_check_traffic_compatibility &&
+                panel_compose up -d --no-deps panel && panel_wait_ready ;;
         stop) panel_compose stop ;;
         stop-writers) panel_compose stop panel ;;
-        restart) panel_check_engine && panel_compose stop panel && panel_start_storage && panel_check_traffic_compatibility &&
-            panel_compose up -d --no-deps panel && panel_wait_ready ;;
         logs) panel_compose logs --tail=200 panel ;;
         uninstall) panel_compose stop && panel_compose rm -f panel ;;
         *) panel_fail '不支持的面板服务操作。'; return 1 ;;

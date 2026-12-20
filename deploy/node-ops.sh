@@ -11,6 +11,7 @@ node_runtime_paths=(
 node_include=(etc/vasmax var/log/vasmax usr/local/xray-core/geodata)
 node_config_input=
 node_resume_artifacts=
+node_bootstrap_tool=
 
 node_unit_owned() {
     local index="$1" path executable command
@@ -284,7 +285,7 @@ node_install_go() {
 node_go_bootstrap() {
     local bootstrap bootstrap_version
     bootstrap="$(command -v go)" || { die '请预先安装支持 GOTOOLCHAIN 的 Go 引导工具链。'; return 1; }
-    bootstrap_version="$(env -u GOROOT GOENV=off GOTOOLCHAIN=local "$bootstrap" env GOVERSION)" || return 1
+    bootstrap_version="$(env -u GOROOT GOENV=off GOWORK=off GOTOOLCHAIN=local "$bootstrap" env GOVERSION)" || return 1
     if [[ ! "$bootstrap_version" =~ ^go([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]] ||
         ((10#${BASH_REMATCH[1]} < 1 || (10#${BASH_REMATCH[1]} == 1 && 10#${BASH_REMATCH[2]} < 21))); then
         die "Go 引导工具链需要 1.21 以上的正式版，当前为 $bootstrap_version。请使用官方发行版或受信任的软件源。"
@@ -293,13 +294,40 @@ node_go_bootstrap() {
     printf '%s\n' "$bootstrap"
 }
 
+node_prepare_quick_go() {
+    if node_bootstrap_tool="$(node_go_bootstrap 2>/dev/null)"; then return 0; fi
+
+    local version archive digest destination="$stage/go-bootstrap"
+    version="$(awk '$1 == "go" {print $2}' "$candidate/go.mod")" || return 1
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$ARCH" =~ ^(amd64|arm64)$ ]] ||
+        { die '无法确定当前源码的 Go 引导版本或架构。'; return 1; }
+    archive="go$version.linux-$ARCH.tar.gz"
+    digest="$(awk -v archive="$archive" '$2 == archive {print $1}' "$candidate/deploy/go-bootstrap.sha256")" &&
+        [[ "$digest" =~ ^[0-9a-f]{64}$ ]] ||
+        { die "Go 引导归档缺少唯一有效的固定摘要：$archive。"; return 1; }
+
+    message "准备仅供本次构建使用的 Go $version 引导工具链。"
+    mkdir -- "$destination" || return 1
+    curl --disable --fail --silent --show-error --proto '=https' \
+        --connect-timeout 15 --max-time 300 --max-filesize 104857600 \
+        --output "$destination/$archive" "https://dl.google.com/go/$archive" ||
+        { die '无法下载固定版本的 Go 引导归档，请检查网络。'; return 1; }
+    (cd -- "$destination" && printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --status) ||
+        { die 'Go 引导归档 SHA-256 校验失败。'; return 1; }
+    tar --no-same-owner --no-same-permissions -xzf "$destination/$archive" -C "$destination" || return 1
+    local tool="$destination/go/bin/go"
+    [[ "$(env -u GOROOT GOENV=off GOWORK=off GOTOOLCHAIN=local "$tool" version)" == "go version go$version linux/$ARCH" ]] ||
+        { die 'Go 引导归档的工具链版本或架构不匹配。'; return 1; }
+    node_bootstrap_tool="$tool"
+}
+
 node_go() {
-    local version="$1" bootstrap goroot
+    local version="$1" bootstrap="$node_bootstrap_tool" goroot
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
-    bootstrap="$(node_go_bootstrap)" || return 1
-    goroot="$(env -u GOROOT -u GOFLAGS -u GOWORK -u GOPRIVATE -u GONOSUMDB -u GONOPROXY \
-        GOTOOLCHAIN="go$version" GOENV=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org "$bootstrap" env GOROOT)" || return 1
-    [[ "$goroot" == /* && "$(env -u GOROOT GOENV=off GOTOOLCHAIN=local "$goroot/bin/go" env GOVERSION)" == "go$version" ]] || return 1
+    if [[ -z "$bootstrap" ]]; then bootstrap="$(node_go_bootstrap)" || return 1; fi
+    goroot="$(env -u GOROOT -u GOFLAGS -u GOPRIVATE -u GONOSUMDB -u GONOPROXY \
+        GOTOOLCHAIN="go$version" GOENV=off GOWORK=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org "$bootstrap" env GOROOT)" || return 1
+    [[ "$goroot" == /* && "$(env -u GOROOT GOENV=off GOWORK=off GOTOOLCHAIN=local "$goroot/bin/go" env GOVERSION)" == "go$version" ]] || return 1
     printf '%s\n' "$goroot/bin/go"
 }
 
@@ -449,7 +477,7 @@ node_prepare() {
     local dir="$candidate/node-artifacts" output tool toolchain type version build_jobs
     if [[ ! -e "$dir" && ! -L "$dir" ]]; then
         [[ "$operation" != rollback ]] || die '历史提交缺少已安装的节点工件。'
-        node_install_go
+        if [[ -z "$node_bootstrap_tool" ]]; then node_install_go; fi
         output="$(mktemp -d "$stage/.node-artifacts.XXXXXXXX")"
         toolchain="$(awk '$1=="go" {print $2}' "$candidate/go.mod")"
         tool="$(node_go "$toolchain")" || die "无法取得 Go $toolchain。"
@@ -457,15 +485,12 @@ node_prepare() {
         build_jobs=2
         if [[ "$resource_profile" == low ]] || host_uses_low_resources; then
             build_jobs=1
-        elif (($? != 1)); then
-            die '无法读取主机 CPU 和内存，请显式选择 Low 档。'
-            return 1
         fi
         message "准备 Go 节点 $version。"
         (
             cd -- "$candidate"
-            env -u GOROOT -u GOFLAGS -u GOWORK -u GOPRIVATE -u GONOSUMDB -u GONOPROXY \
-                GOENV=off GOTOOLCHAIN=local GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
+            env -u GOROOT -u GOFLAGS -u GOPRIVATE -u GONOSUMDB -u GONOPROXY \
+                GOENV=off GOWORK=off GOTOOLCHAIN=local GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
                 GOMAXPROCS="$build_jobs" CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" "$tool" build -mod=readonly -trimpath -buildvcs=false \
                 -ldflags "-X main.version=$version+${revision:0:12}" -o "$output/VasmaX_linux_$ARCH" ./cmd/vasmax
         ) > "$stage/node-build.log" 2>&1 || die 'Go 节点准备失败。'
@@ -474,8 +499,8 @@ node_prepare() {
             toolchain="$(awk -F '\t' -v core="$type" '$1==core {print $5}' "$candidate/cores/versions.tsv")"
             tool="$(node_go "$toolchain")" || die "无法取得 $type 所需的 Go $toolchain。"
             message "准备锁定版本的 $type 核心。"
-            env -u GOROOT -u GOFLAGS -u GOWORK -u GOPRIVATE -u GONOSUMDB -u GONOPROXY \
-                PATH="${tool%/*}:$PATH" GOMAXPROCS="$build_jobs" GOENV=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
+            env -u GOROOT -u GOFLAGS -u GOPRIVATE -u GONOSUMDB -u GONOPROXY \
+                PATH="${tool%/*}:$PATH" GOMAXPROCS="$build_jobs" GOENV=off GOWORK=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
                 bash "$candidate/scripts/build-flow-core.sh" "$type" "$ARCH" "$output" \
                 > "$stage/$type-build.log" 2>&1 || die "$type 核心准备失败。"
         done

@@ -6,17 +6,17 @@
 
 | 环节 | 源码行为 | 用户需完成 |
 | --- | --- | --- |
-| 选部署模式 | `sudo bash ./install.sh vps` 推荐同机，支持仅节点、仅面板、同机。预检检查系统、架构、内存、CPU、磁盘、端口、已安装程序和服务。 | 准备受支持的 systemd Linux。面板需要预先安装受支持的 Docker Engine 和 Compose。 |
-| 获取源码 | 支持单仓库 HTTPS 只读令牌或 SSH Deploy Key，稳定标签或完整提交锁定源码。系统工具在用户授权后从系统软件源安装。 | 从有权限的 GitHub 账号取得审阅过的源码入口，选择只读凭据和目标版本。令牌若需组织审批，由仓库所有者完成。 |
+| 选部署模式 | `sudo bash ./install.sh vps` 推荐同机，支持仅节点、仅面板、同机。预检检查系统、架构、内存、CPU、磁盘、端口、已安装程序和服务。 | 准备受支持的 systemd Linux。面板需具备受支持的 Docker Engine 和 Compose，符合条件的全新主机可通过一键入口安装。 |
+| 获取源码 | 支持单仓库 HTTPS 只读令牌或 SSH Deploy Key，稳定标签或完整提交锁定源码。系统工具在用户授权后从系统软件源安装。 | 公开仓库的一键安装使用 HTTPS 拉取，无需令牌。私有仓库选择只读凭据和目标版本。令牌若需组织审批，由仓库所有者完成。 |
 | 配置网站 | 复用系统 Nginx 和 Compose。用 DNS 与本机地址核对 IPv4/IPv6，生成 HTTPS、同源 API 和站点配置，设置 ACME 续期。受保护的自备证书和外部反代仍有入口。 | 设置域名 DNS 和云安全组。NAT 环境提供云控制台的公网地址。完成公网浏览器核验。 |
 | 启用 VPN | 全新托管同机默认 Hysteria2 8443/udp，可选 AnyTLS 8443/tcp。自动登记签名节点并建立「个人 VPN」访问策略，默认 50 GiB 和 3 台设备。经确认可添加独立 UFW 应用档案。 | 选择客户端支持的协议。确认 UFW 授权或自行在其他宿主机防火墙放行所需端口。 |
-| 首次登录 | CLI 创建首位管理员。React 首次设置复用当前权限控制、建号表单和签名节点回执。Blade 用户中心完成初始改密、设备管理和订阅二维码。 | 提供管理员用户名及密码，从私有终端领取一次性代码。创建使用者、用其账号登录、改密和添加设备。 |
+| 首次登录 | CLI 创建首位管理员。React 首次设置复用当前权限控制、建号表单和签名节点回执。Blade 用户中心完成初始改密、设备管理和订阅二维码。 | 一键安装后用终端显示的临时凭据到管理域名的 /account?login=admin 设置密码，再登录 /admin/。在私有终端领取独立的首次设置代码。创建使用者、用其账号登录、改密和添加设备。 |
 
 首次设置代码为 32 字节随机数据，数据库保存 SHA-256，60 分钟失效。领取后绑定管理员、当前 Sanctum 令牌及来源 IP。写请求需要同源 JSON，并按管理员限速。审计只记录操作元数据。设备凭证应用、初始改密和签名策略就绪后可完成设置。终端可在完成前撤销旧代码并重新签发。仅新装同机自动登记的部署有待完成状态。 [操作步骤](PERSONAL_VPN_SETUP.md) · [生产网站](WEB_ACCESS_SETUP.md)
 
 ## 更新、备份和恢复
 
-- `versions` 列出稳定标签。更新比对远端广告引用、拉取对象及解析后的提交，记录源文件、核心依赖补丁和工件的摘要。在候选目录准备后使用本地版本指针切换。源码摘要用于本地完整性校验，来源信任依赖私有 GitHub 仓库及经过审阅的引用。
+- `versions` 列出稳定标签。更新比对远端广告引用、拉取对象及解析后的提交，记录源文件、核心依赖补丁和工件的摘要。在候选目录准备后使用本地版本指针切换。源码摘要用于本地完整性校验，来源信任依赖核对仓库身份和经过审阅的固定提交。
 - 候选提交没有稳定标签时，用 `--commit` 选定完整提交 SHA。有旧稳定标签的仓库默认仍选择最新稳定标签。
 - `backup` 在托管停写窗口封存 MySQL、Redis、面板配置、密钥、适用的节点 WAL 和核心版本。托管 Nginx 站点、证书及续期文件纳入校验。外部节点、外置存储、外部代理和自定义路径仍需按同一时间点另行备份。备份含凭证，使用受控加密存储。
 - `backup-list` 列出封存状态，`backup-check` 与 `restore` 使用 `--manifest-sha256` 核对独立摘要。未验证来源默认不能暂存。按[固定新版入口](../deploy/VPS.md#更新及日常操作)运维，暂存后仍需核对来源和数据。导入须在隔离环境先核对 MySQL 版本、迁移、核心、节点签名及 WAL 水位。代码回滚只能选择兼容且存在于本机的受控版本。升级越过迁移或新 WAL 写入边界后，恢复流程保留事务并要求确认兼容性。
@@ -45,7 +45,7 @@
 
 ## 敏感信息、许可证与发布门槛
 
-- 当前树没有旧密保卡截图及该图片引用。图片仍可从历史提交 `83228e863cb434a360ccfc0d0938ef759a8db839` 的 `panel/docs/images/verification-code-security-card.png` 检索，SHA-256 为 `ee801f462103ef09d0e1b03ba228e37157b357ec2bf25573f2bed6974e397a16`。如果部署仍用该卡，应把它视为已暴露并作废。用全权管理员进入「管理员密保卡」，输入当前密码并生成新卡，私下保存新卡，销毁旧副本。线上卡状态未核实，Git 历史未改写。
+- 当前树没有旧密保卡截图及该图片引用。图片仍可从历史提交 `83228e863cb434a360ccfc0d0938ef759a8db839` 的 `panel/docs/images/verification-code-security-card.png` 检索，SHA-256 为 `ee801f462103ef09d0e1b03ba228e37157b357ec2bf25573f2bed6974e397a16`。如果部署仍用该卡，应把它视为已暴露并作废。用全权管理员进入「管理员密保卡」，输入当前密码并生成新卡，私下保存新卡，销毁旧副本。所有者还须检查管理员登录和密保卡操作记录，撤销可疑会话并轮换可能一同泄露的密码与密钥。线上卡状态未核实，Git 历史未改写。
 - 当前树和本地可达 Git 历史扫描覆盖常见私钥块、GitHub／云访问令牌、Laravel 应用密钥和带密码的数据库 URL，没有匹配到成品凭据。图片风险来自内容审查，普通文本扫描无法识别卡片。扫描范围为本地可见数据。
 - 托管模式使用 HTTPS、严格 Host 和实际 Docker 网桥网关，保持私网数据库和 Redis。管理员敏感接口由后端校验，Blade 表单使用会话和 CSRF。Web 密码变更撤销 Web 凭证，设备、代理 UUID 和订阅凭证按自身生命周期管理。节点密钥与证书留在宿主私有路径，GitHub helper 仅向项目的 HTTPS 仓库提交凭据。 [生产访问边界](WEB_ACCESS_SETUP.md)
 - 账号、访问策略、设备订阅和公告是当前面向使用者的功能。商业交易入口、Vue 用户端、工单和知识库仍处于退役状态。历史数据和兼容迁移保留。Alpine CSP 继续使用锁定的 `@vue/reactivity` 与 `@vue/shared`。 [非商业化范围](NON_COMMERCIAL_ARCHITECTURE.md) · [前端依赖边界](FRONTEND_ARCHITECTURE.md)
@@ -58,11 +58,11 @@
 候选源码审查未执行测试、构建、服务启动、迁移、VPS 操作、部署、浏览器验收、真实 VPN 连接、故障恢复演练或性能测量。版本标签、部署镜像和 Release 工件不在本次源码交付范围。
 
 
-## 私有候选制品核对
+## 候选制品核对
 
 节点、两套核心和面板的手动工作流输出相同提交、对应架构的候选制品，以及 SPDX JSON、`candidate-provenance.txt` 和 `candidate-sha256.txt`。构建前和生成清单时都核对检出的提交，并拒绝修改过的文件、未跟踪文件和忽略文件进入候选工作区。产品版本取自 `VERSION`。来源清单记录完整提交、核心锁、功能和依赖补丁、对应锁文件和工作流运行编号。在可信私有工作流下载后，先核对运行编号及源码提交，再按 `sha256sum -c --strict candidate-sha256.txt` 校验制品。核心另核对各自原有 provenance 和源码包。制品摘要绑定文件内容，签名证明需要独立可信来源。私有仓库的 GitHub 托管证明依赖 Enterprise Cloud 权限。 [GitHub 制品证明](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
 
-PR 与 `main` 触发只读静态检查，范围包括语法、格式、TypeScript 无输出类型检查和 Composer 锁一致性。候选构建由维护者在私有工作流手动触发。正式 Release 由维护者审核和发布。发布验证工作流一次取得两个架构的 `VasmaX_linux_*` 原始节点二进制及其 `.sha256`，以及受控核心、源码归档和 provenance。它检查标签对应的源码提交、Go 版本、架构和制品摘要。候选 SBOM 及构建证明由维护者在发布前另行核对。GoReleaser 归档和私有 Actions 制品下载链接无此安装契约。私人部署优先使用已审阅的完整源码提交及只读凭据，旧独立安装命令只在确有匹配的 Release 附件或已核对的本地原始制品时可用。 [源码安装](../deploy/VPS.md)
+PR 与 `main` 触发只读静态检查，范围包括语法、格式、TypeScript 无输出类型检查和 Composer 锁一致性。候选构建由维护者手动触发。公开仓库执行三个候选构建前需要勾选 confirm_public_artifacts，确认构建日志、制品和 SBOM 可以公开。候选制品保留 7 天，需要保密时使用受限的私有仓库。正式 Release 由维护者审核和发布。发布验证工作流一次取得两个架构的 `VasmaX_linux_*` 原始节点二进制及其 `.sha256`，以及受控核心、源码归档和 provenance。它检查标签对应的源码提交、Go 版本、架构和制品摘要。候选 SBOM 及构建证明由维护者在发布前另行核对。GoReleaser 归档和私有 Actions 制品下载链接无此安装契约。私人部署优先使用已审阅的完整源码提交及只读凭据，旧独立安装命令只在确有匹配的 Release 附件或已核对的本地原始制品时可用。 [源码安装](../deploy/VPS.md)
 
 
-私有仓库可在 GitHub 当前计划支持的情况下为 `main` 启用分支保护或 Ruleset。先确认新静态工作流正常产生两个检查，再将 `syntax` 和 `panel-dependencies` 设为由 GitHub Actions 报告的必需检查。禁止强推和删除主分支，并保留团队实际能完成的 PR 审查要求。 [GitHub 分支保护](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
+建议在 GitHub 当前计划支持的情况下为 `main` 启用分支保护或 Ruleset。先确认新静态工作流正常产生两个检查，再将 `syntax` 和 `panel-dependencies` 设为由 GitHub Actions 报告的必需检查。禁止强推和删除主分支，并保留团队实际能完成的 PR 审查要求。 [GitHub 分支保护](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)

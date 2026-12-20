@@ -5,6 +5,7 @@ namespace App\Observers;
 use App\Models\Server;
 use App\Models\ServerRoute;
 use App\Services\NodeSyncService;
+use Illuminate\Support\Facades\DB;
 
 class ServerRouteObserver
 {
@@ -20,12 +21,13 @@ class ServerRouteObserver
 
     private function notifyAffectedNodes(int $routeId): void
     {
-        $servers = Server::where('show', 1)->get()->filter(
-            fn ($s) => in_array($routeId, $s->route_ids ?? [])
-        );
-
-        foreach ($servers as $server) {
-            NodeSyncService::notifyConfigUpdated($server->id);
-        }
+        DB::afterCommit(static function () use ($routeId): void {
+            $nodes = Server::where('show', true)->select(['id', 'route_ids'])->lazyById(100);
+            foreach ($nodes as $node) {
+                if (in_array($routeId, $node->route_ids ?? [])) {
+                    NodeSyncService::notifyConfigUpdated($node->id);
+                }
+            }
+        });
     }
 }

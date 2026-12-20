@@ -112,8 +112,8 @@ class SubscriptionCatalog
     public function status(User $user, ?array $periodTraffic = null): string
     {
         return match (true) {
-            $user->banned || $user->suspended_at !== null || $user->closed_at !== null => 'account_blocked',
-            $user->expired_at !== null && $user->expired_at <= time() => 'expired',
+            $user->isAccessDisabled() => 'account_blocked',
+            $user->isExpired() => 'expired',
             !$user->group_id || $user->transfer_enable <= 0 => 'no_subscription',
             $user->getRemainingTraffic() <= 0 => 'quota_exhausted',
             default => app(TrafficLedger::class)->subscriptionBlockReason($user, $periodTraffic) ?? 'active',
@@ -123,10 +123,8 @@ class SubscriptionCatalog
     public function forUser(User $user, Request $request): array
     {
         $selection = $request->validate(self::selectionRules());
-        $device = isset($selection['device']) ? $this->device($user, $selection['device']) : null;
         $periodTraffic = app(TrafficLedger::class)->summary($user);
-        $status = $this->status($user, $periodTraffic);
-        $metadata = [
+        return [
             'account' => ['id' => $user->id, 'username' => $user->username, 'email' => $user->email],
             'expired_at' => $user->expired_at,
             'used_bytes' => $user->getTotalUsedTraffic(),
@@ -136,13 +134,39 @@ class SubscriptionCatalog
             'subscription_updated_at' => $user->subscription_updated_at,
             'last_login_at' => $user->last_login_at,
             'period_traffic' => $periodTraffic,
-        ];
+        ] + $this->directory($user, $request, $selection, $periodTraffic);
+    }
+
+    // Blade and the admin refresh endpoint need availability, never a list of secret URLs.
+    public function preview(User $user, Request $request): array
+    {
+        return $this->directory($user, $request, $request->validate(self::selectionRules()), includeLinks: false);
+    }
+
+    public function requestedUrl(User $user, Request $request): ?string
+    {
+        $selection = $request->validate(self::selectionRules());
+        // Explicit links and QR codes only need the chosen serializer. Auto detection still needs the full set.
+        $directory = $this->directory($user, $request, $selection, onlyFormat: $selection['format'] ?? null);
+        return $this->selectedUrl($directory, $selection);
+    }
+
+    private function directory(
+        User $user,
+        Request $request,
+        array $selection,
+        ?array $periodTraffic = null,
+        bool $includeLinks = true,
+        ?string $onlyFormat = null,
+    ): array {
+        $device = isset($selection['device']) ? $this->device($user, $selection['device']) : null;
+        $status = $this->status($user, $periodTraffic);
         $url = $status === 'active' ? ($device ? $this->deviceUrl($user, $device) : $this->baseUrl($user)) : null;
         if ($status === 'active' && $url === null) {
             $status = 'https_required';
         }
         if ($status !== 'active') {
-            return $metadata + [
+            return [
                 'status' => $status,
                 'subscribe_url' => null,
                 'node_count' => 0,
@@ -155,18 +179,18 @@ class SubscriptionCatalog
         if ($device) {
             $servers = $this->forDeviceServers($user, $device, $servers);
             if ($servers === []) {
-                return $metadata + ['status' => 'device_pending', 'device_id' => $device->id,
+                return ['status' => 'device_pending', 'device_id' => $device->id,
                     'subscribe_url' => null, 'node_count' => 0, 'formats' => [], 'groups' => []];
             }
             $user = clone $user;
             $user->uuid = $device->credential_uuid;
         }
-        $summary = $this->summarize($user, $servers, $url);
+        $summary = $this->summarize($user, $servers, $includeLinks ? $url : null, $onlyFormat);
         if ($summary['node_count'] === 0) {
             $status = 'no_nodes';
             $summary['subscribe_url'] = null;
         }
-        return $metadata + ['status' => $status, 'device_id' => $device?->id] + $summary;
+        return ['status' => $status, 'device_id' => $device?->id] + $summary;
     }
 
     public function serversFor(User $user, Request $request, bool $forDevice = false): array
@@ -202,14 +226,15 @@ class SubscriptionCatalog
         return array_values($servers);
     }
 
-    public function summarize(User $user, array $servers, string $subscribeUrl): array
+    public function summarize(User $user, array $servers, ?string $subscribeUrl, ?string $onlyFormat = null): array
     {
         $groups = [];
         $formats = [];
         $includedNodes = [];
         $shareable = [];
 
-        foreach (self::FORMATS as $format => $definition) {
+        $formatsToCheck = $onlyFormat === null ? self::FORMATS : [$onlyFormat => self::FORMATS[$onlyFormat]];
+        foreach ($formatsToCheck as $format => $definition) {
             $formatServers = $this->makeProtocol($format, $user, $servers)->getExportableServers();
             $formatGroups = [];
 
@@ -238,7 +263,7 @@ class SubscriptionCatalog
             $formats[] = [
                 'id' => $format,
                 'name' => $definition['name'],
-                'url' => $this->link($subscribeUrl, $format),
+                'url' => $subscribeUrl === null ? null : $this->link($subscribeUrl, $format),
                 'node_count' => array_sum(array_map('count', $formatGroups)),
             ];
 
@@ -246,7 +271,7 @@ class SubscriptionCatalog
                 $groups[$protocol]['formats'][] = [
                     'id' => $format,
                     'name' => $definition['name'],
-                    'url' => $this->link($subscribeUrl, $format, $protocol),
+                    'url' => $subscribeUrl === null ? null : $this->link($subscribeUrl, $format, $protocol),
                     'node_count' => count($nodes),
                 ];
             }
