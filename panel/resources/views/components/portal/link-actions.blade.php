@@ -5,9 +5,9 @@
     @if ($format)<input type="hidden" name="format" value="{{ $format }}">@endif
     @if ($protocol)<input type="hidden" name="protocol" value="{{ $protocol }}">@endif
     @if ($node)<input type="hidden" name="node_id" value="{{ $node }}">@endif
-    <button type="submit" class="portal-control" value="view" x-bind:aria-disabled="busy">查看链接</button>
-    <button type="submit" class="portal-control" value="copy" x-bind:aria-disabled="busy">复制链接</button>
-    <button type="submit" class="portal-control" value="qr" x-bind:aria-disabled="busy">二维码</button>
-    <button type="submit" class="portal-control" value="download" x-bind:aria-disabled="busy">下载 PNG</button>
+    <button type="submit" class="portal-control" value="view" x-bind:disabled="busy">查看链接</button>
+    <button type="submit" class="portal-control" value="copy" x-bind:disabled="busy">复制链接</button>
+    <button type="submit" class="portal-control" value="qr" x-bind:disabled="busy">二维码</button>
+    <button type="submit" class="portal-control" value="download" x-bind:disabled="busy">下载 PNG</button>
     <output class="portal-action-status portal-muted basis-full text-sm" role="status"></output>
 </form>

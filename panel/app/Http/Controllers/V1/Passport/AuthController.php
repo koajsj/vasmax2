@@ -12,7 +12,6 @@ use App\Services\Auth\LoginService;
 use App\Services\Auth\MailLinkService;
 use App\Services\AuthService;
 use App\Services\CaptchaService;
-use App\Services\Plugin\HookManager;
 use Illuminate\Http\Request;
 use Laravel\Sanctum\PersonalAccessToken;
 
@@ -64,16 +63,14 @@ class AuthController extends Controller
                 $answers = $request->input('security_card_answers', []);
                 return $challengeId && $answers && SecurityCardGuard::verifyChallengeForUser($challengeId, $answers, $user->id);
             },
+            $request->ip(),
         );
         if (!$success) {
             logger()->notice('Web login denied', ['ip' => $request->ip(), 'status' => $result[0]]);
             return $this->fail($result);
         }
 
-        $data = (new AuthService($result))->generateAuthData($request->ip());
-        HookManager::call('user.login.after', $result);
-
-        return $this->success($data)->header('Cache-Control', 'no-store');
+        return $this->success($result)->header('Cache-Control', 'no-store');
     }
 
     public function logout(Request $request)
@@ -114,12 +111,12 @@ class AuthController extends Controller
 
     private function exchangeMailToken(string $verify, Request $request)
     {
-        $user = $verify === '' ? null : $this->mailLinkService->handleTokenLogin($verify);
-        if (!$user) {
+        $data = $verify === '' ? null : $this->mailLinkService->exchange($verify, $request->ip());
+        if (!$data) {
             return $this->fail([400, __('Token error')]);
         }
 
-        return response()->json(['data' => (new AuthService($user))->generateAuthData($request->ip())])
+        return response()->json(['data' => $data])
             ->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
     }
 

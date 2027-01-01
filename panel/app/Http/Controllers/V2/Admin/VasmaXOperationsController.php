@@ -73,6 +73,7 @@ final class VasmaXOperationsController extends Controller
             default => 'active',
         };
         $data['quota_summary'] = $ledger->summary($user);
+        $data['can_reset_traffic'] = app(TrafficResetService::class)->canReset($user);
         $data['node_operations'] = $this->accountOperations($user);
         $data['online_connections'] = null;
         return $this->secure($data);
@@ -101,6 +102,7 @@ final class VasmaXOperationsController extends Controller
                 $plan = isset($data['plan_id'])
                     ? Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($data['plan_id'])
                     : null;
+                WebCredentials::lockSessionUser($request->user());
                 $user = User::query()->lockForUpdate()->findOrFail($id);
                 abort_if($user->closed_at || $user->is_admin || $user->is_staff, 403);
                 $user->fill($data);
@@ -112,7 +114,7 @@ final class VasmaXOperationsController extends Controller
                     }
                 }
                 if ($user->isDirty()) {
-                    if ($user->isDirty(['username', 'email'])) {
+                    if ($user->isDirty(['username', 'email', 'expired_at'])) {
                         app(WebCredentials::class)->revoke($user);
                     } else {
                         $user->saveOrFail();
@@ -136,10 +138,9 @@ final class VasmaXOperationsController extends Controller
         $target = User::findOrFail($id);
         abort_if($target->is_admin || $target->is_staff || $target->closed_at, 403);
         abort_unless($service->manualReset($target, [
-            'admin_id' => $request->user()->id,
             'expected_reset_count' => (int) $data['expected_reset_count'],
             'reason' => $data['reason'] ?? null,
-        ]), 409, '流量状态已变化或该账号无法重置，请刷新后重试。');
+        ], $request->user()), 409, '流量状态已变化或该账号无法重置，请刷新后重试。');
         return $this->secure(['user_id' => $target->id, 'reset_count' => $target->reset_count]);
     }
 

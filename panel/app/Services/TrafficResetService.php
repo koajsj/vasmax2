@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Models\Plan;
 use App\Models\Setting;
 use App\Models\TrafficResetLog;
+use App\Services\Auth\WebCredentials;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -39,22 +40,25 @@ class TrafficResetService
   /**
    * Perform the traffic reset for a user.
    */
-  public function performReset(User $user, string $triggerSource = TrafficResetLog::SOURCE_MANUAL, array $metadata = []): bool
+  public function performReset(User $user, string $triggerSource = TrafficResetLog::SOURCE_MANUAL, array $metadata = [], ?User $actor = null): bool
   {
     try {
-      $performed = DB::transaction(function () use ($user, $triggerSource, $metadata): bool {
+      $snapshot = DB::transaction(function () use ($user, $triggerSource, $metadata, $actor): ?array {
+        if ($actor !== null) {
+          $metadata['admin_id'] = WebCredentials::lockSessionUser($actor)->id;
+        }
         $user = User::lockForUpdate()->findOrFail($user->id);
         $scheduled = in_array($triggerSource, [
           TrafficResetLog::SOURCE_AUTO, TrafficResetLog::SOURCE_CRON, TrafficResetLog::SOURCE_USER_ACCESS,
         ], true);
         if ($scheduled && !$user->shouldResetTraffic()) {
-          return false;
+          return null;
         }
         if ($triggerSource === TrafficResetLog::SOURCE_MANUAL && !$this->canReset($user)) {
-          return false;
+          return null;
         }
         if (isset($metadata['expected_reset_count']) && (int) $user->reset_count !== $metadata['expected_reset_count']) {
-          return false;
+          return null;
         }
         $oldUpload = $user->u ?? 0;
         $oldDownload = $user->d ?? 0;
@@ -64,16 +68,18 @@ class TrafficResetService
         $nextResetTime = $this->nextForMethod($user, $method);
         if ($scheduled && $nextResetTime === null) {
           $user->update(['next_reset_at' => null]);
-          return false;
+          return null;
         }
 
-        $user->update([
+        if (!$user->update([
           'u' => 0,
           'd' => 0,
           'last_reset_at' => time(),
           'reset_count' => $user->reset_count + 1,
           'next_reset_at' => $nextResetTime ? $nextResetTime->timestamp : null,
-        ]);
+        ])) {
+          return null;
+        }
 
         $this->recordResetLog($user, [
           'reset_type' => $this->resetType($method),
@@ -95,13 +101,18 @@ class TrafficResetService
             Log::warning('Post-reset cache or hook failed', ['user_id' => $user->id]);
           }
         });
-        return true;
+        // Capture this generation while locked. A post-commit read could fail or see another reset.
+        return $user->getAttributes();
       });
-      if ($performed && $triggerSource !== TrafficResetLog::SOURCE_CRON) {
-        $user->refresh();
+      if ($snapshot !== null && $triggerSource !== TrafficResetLog::SOURCE_CRON) {
+        $user->unsetRelations()->setRawAttributes($snapshot, true);
       }
-      return $performed;
+      return $snapshot !== null;
     } catch (\Exception $e) {
+      if ($actor !== null) {
+        // Preserve authentication errors and distinguish DB failures from a stale generation.
+        throw $e;
+      }
       Log::error(__('traffic_reset.reset_failed'), [
         'user_id' => $user->id,
         'exception' => $e::class,
@@ -306,8 +317,8 @@ class TrafficResetService
   /**
    * Manually reset a user's traffic (Admin function).
    */
-  public function manualReset(User $user, array $metadata = []): bool
+  public function manualReset(User $user, array $metadata = [], ?User $actor = null): bool
   {
-    return $this->performReset($user, TrafficResetLog::SOURCE_MANUAL, $metadata);
+    return $this->performReset($user, TrafficResetLog::SOURCE_MANUAL, $metadata, $actor);
   }
 }

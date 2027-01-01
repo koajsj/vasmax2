@@ -2,7 +2,9 @@
 
 namespace App\Services\Auth;
 
+use App\Exceptions\ApiException;
 use App\Models\User;
+use App\Services\AuthService;
 use App\Utils\Helper;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -31,20 +33,43 @@ class WebCredentials
         return Helper::multiPasswordVerify($user->password_algo, $user->password_salt, $password, $user->password);
     }
 
+    // Password checks run before the account lock. Bind them to the exact credentials verified.
+    public static function stillValid(User $current, User $verified): bool
+    {
+        return $current->allowsWebLogin()
+            && $current->web_session_version === $verified->web_session_version
+            && $current->is_admin === $verified->is_admin
+            && $current->administrator_role === $verified->administrator_role
+            && $current->is_staff === $verified->is_staff
+            && $current->password_algo === $verified->password_algo
+            && $current->password_salt === $verified->password_salt
+            && hash_equals($current->password, $verified->password);
+    }
+
     public static function requiresPasswordChange(User $user, PersonalAccessToken $token): bool
     {
         return $user->must_change_password || in_array('password:change', $token->abilities ?? [], true);
     }
 
+    // Lock the account before its token and hold both until the sensitive write commits.
+    public static function lockSessionUser(User $actor, bool $forPasswordChange = false): User
+    {
+        $current = User::lockForUpdate()->findOrFail($actor->id);
+        if (!self::stillValid($current, $actor)
+            || !AuthService::hasActiveSession($current, $actor->currentAccessToken()->getKey(), $forPasswordChange)) {
+            throw new ApiException('登录状态已变化，请重新登录。', 401);
+        }
+        return $current;
+    }
+
     public function change(User $user, #[\SensitiveParameter] string $oldPassword, #[\SensitiveParameter] string $newPassword, ?string $ip): bool
     {
-        return DB::transaction(function () use ($user, $oldPassword, $newPassword, $ip): bool {
-            $current = User::lockForUpdate()->findOrFail($user->id);
-            if (!$current->allowsWebLogin() || $current->web_session_version !== $user->web_session_version
-                || !self::verifies($oldPassword, $current) || self::verifies($newPassword, $current)) {
-                return false;
-            }
+        if (!self::verifies($oldPassword, $user) || self::verifies($newPassword, $user)) {
+            return false;
+        }
 
+        return DB::transaction(function () use ($user, $newPassword, $ip): bool {
+            $current = self::lockSessionUser($user, forPasswordChange: true);
             $this->replace($current, $newPassword, false);
             self::record($current, $current->id, 'password_changed', $ip);
             return true;

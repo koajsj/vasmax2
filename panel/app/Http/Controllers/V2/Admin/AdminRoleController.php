@@ -59,6 +59,7 @@ final class AdminRoleController extends Controller
             'role' => ['present', 'nullable', Rule::in(array_keys(AdminAccess::ROLES))],
         ]);
         SecurityCardGuard::synchronized(fn () => DB::transaction(function () use ($id, $data, $actor, $request, $credentials): void {
+            WebCredentials::lockSessionUser($actor);
             $target = User::lockForUpdate()->findOrFail($id);
             abort_if(AdminAccess::isFull($target) || $target->is_staff, 403);
             abort_if($data['role'] !== null && (!$target->allowsWebLogin() || $target->must_change_password), 422,

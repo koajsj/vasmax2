@@ -5,28 +5,37 @@
         <div>
             <p class="portal-kicker">ACCOUNT / SECURITY</p>
             <h1 class="portal-title">账户安全</h1>
-            <p class="portal-muted mt-2 text-sm">管理登录密码，查看账户安全记录。</p>
+            <p class="portal-muted mt-2 break-all text-sm">当前账号为 {{ $user->username ?: $user->email }}</p>
         </div>
     </header>
     <x-portal.feedback />
-    @if ($passwordOnly)
-        <p class="portal-feedback" role="status">首次登录后请先修改初始密码。完成后重新登录即可管理设备和订阅。</p>
-    @endif
-    <section class="portal-card grid gap-4" aria-labelledby="password-change">
-        <h2 id="password-change" class="text-lg font-semibold">修改密码</h2>
-        <form class="grid max-w-md gap-4" method="POST" action="{{ route('portal.password', [], false) }}"
+    @if ($switchAccount)
+        <form class="portal-card grid gap-4" method="POST" action="{{ route('portal.logout', ['login' => 'admin'], false) }}"
               x-data="portalForm" x-on:submit="submit">
             @csrf
-            <x-portal.password name="old_password" label="当前密码" maxlength="1024" />
-            <x-portal.password name="new_password" label="新密码" autocomplete="new-password" minlength="12" maxlength="128"
-                               aria-describedby="password-rule" />
-            <p id="password-rule" class="portal-muted text-sm">使用 12–128 个字符，包含大写字母、小写字母、数字和符号。</p>
-            <x-portal.password name="new_password_confirmation" label="确认新密码" autocomplete="new-password" minlength="12" maxlength="128" />
-            <button type="submit" class="portal-control portal-primary w-fit" x-bind:disabled="busy" x-text="busy ? '正在修改…' : '修改密码'">修改密码</button>
+            <p role="status">当前登录的是普通账号。请先退出，再使用管理员账号修改密码。</p>
+            <button type="submit" class="portal-control portal-primary w-fit" x-bind:disabled="busy">退出并切换到管理员登录</button>
         </form>
-        <p class="portal-muted text-sm">改密成功会撤销已有 Web 会话。代理凭证和订阅令牌独立保留。</p>
-    </section>
-    @unless ($passwordOnly)
+    @else
+        @if ($passwordOnly)
+            <p class="portal-feedback" role="status">首次登录后请先修改初始密码。完成后请用新密码登录{{ $user->is_admin ? '管理后台' : '个人中心' }}。</p>
+        @endif
+        <section class="portal-card grid gap-4" aria-labelledby="password-change">
+            <h2 id="password-change" class="text-lg font-semibold">修改密码</h2>
+            <form class="grid max-w-md gap-4" method="POST" action="{{ route('portal.password', [], false) }}"
+                  x-data="portalForm" x-on:submit="submit">
+                @csrf
+                <x-portal.password name="old_password" label="当前密码" maxlength="1024" />
+                <x-portal.password name="new_password" label="新密码" autocomplete="new-password" minlength="12" maxlength="128"
+                                   aria-describedby="password-rule" />
+                <p id="password-rule" class="portal-muted text-sm">使用 12–128 个字符，包含大写字母、小写字母、数字和符号。</p>
+                <x-portal.password name="new_password_confirmation" label="确认新密码" autocomplete="new-password" minlength="12" maxlength="128" />
+                <button type="submit" class="portal-control portal-primary w-fit" x-bind:disabled="busy" x-text="busy ? '正在修改…' : '修改密码'">修改密码</button>
+            </form>
+            <p class="portal-muted text-sm">改密成功会撤销已有 Web 会话。代理凭证和订阅令牌独立保留。</p>
+        </section>
+    @endif
+    @unless ($passwordOnly || $switchAccount)
         <section class="portal-card grid gap-3" aria-labelledby="login-history">
             <h2 id="login-history" class="text-lg font-semibold">登录与安全记录</h2>
             <ul class="portal-list">

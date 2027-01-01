@@ -6,6 +6,7 @@ use App\Models\Server;
 use App\Models\User;
 use App\Models\VasmaXDevice;
 use App\Models\VasmaXNodeCredential;
+use App\Services\Auth\WebCredentials;
 use App\Services\VasmaX\AccountPolicy;
 use App\Services\VasmaX\SignedNodeRequest;
 use Illuminate\Http\JsonResponse;
@@ -21,7 +22,10 @@ final class VasmaXConnectionController
     private const LIVE = 'v2_vasmax_live_connections';
     private const JOBS = 'v2_vasmax_disconnects';
     private const FRESH_SECONDS = 40;
+    private const STOCK_MAX_ROWS = 300;
     private const MAX_FLOW_ROWS = 4096;
+    // Two cores can each report 2048 complete rows, including DNS names and IPv6 addresses.
+    private const MAX_REPORT_BYTES = 4 * 1024 * 1024;
     private const DOMAIN = 'regex:/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\z/';
     private const UUID = 'regex:/\A[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\z/';
     private const DEVICE_ID = 'regex:/\A[a-f0-9]{32}\z/';
@@ -29,7 +33,7 @@ final class VasmaXConnectionController
 
     public function poll(Request $request, SignedNodeRequest $signed): JsonResponse
     {
-        return $signed->executeForJson($request, 2097152, function (VasmaXNodeCredential $credential, string $body, int $now): array {
+        return $signed->executeForJson($request, self::MAX_REPORT_BYTES, function (VasmaXNodeCredential $credential, string $body, int $now): array {
             $server = Server::query()->findOrFail($credential->server_id);
             abort_unless(self::supports($server), 422);
             $payload = json_decode($body, true, 8);
@@ -39,20 +43,6 @@ final class VasmaXConnectionController
                 'source' => ['sometimes', Rule::in(['flowcore', 'stock'])],
                 'count' => ['required', 'integer', 'min:0', 'max:250000'],
                 'connections' => ['present', 'array', 'list', 'max:' . self::MAX_FLOW_ROWS],
-                'connections.*' => ['required', 'array:connection_id,user_id,device_id,network,core_type,destination,destination_ip,peer_ip,start_time,last_seen,connection_status,upload_bytes,download_bytes'],
-                'connections.*.connection_id' => ['required', self::UUID, 'distinct:strict'],
-                'connections.*.user_id' => ['required', 'integer', 'min:1', 'max:9999999999'],
-                'connections.*.device_id' => ['sometimes', 'string', self::DEVICE_ID],
-                'connections.*.network' => ['required', Rule::in(['tcp', 'udp'])],
-                'connections.*.core_type' => ['sometimes', Rule::in(['xray', 'sing-box'])],
-                'connections.*.destination' => ['sometimes', 'string', 'max:253', self::DOMAIN],
-                'connections.*.destination_ip' => ['sometimes', 'ip'],
-                'connections.*.peer_ip' => ['sometimes', 'ip'],
-                'connections.*.start_time' => ['sometimes', 'integer', 'min:1'],
-                'connections.*.last_seen' => ['sometimes', 'integer', 'min:1'],
-                'connections.*.connection_status' => ['sometimes', Rule::in(['active', 'closing'])],
-                'connections.*.upload_bytes' => ['sometimes', 'integer', 'min:0', 'max:9007199254740991'],
-                'connections.*.download_bytes' => ['sometimes', 'integer', 'min:0', 'max:9007199254740991'],
                 'receipt' => ['sometimes', 'required', 'array:id,status,matched,confirmed,remaining'],
                 'receipt.id' => ['required_with:receipt', self::UUID],
                 'receipt.status' => ['required_with:receipt', Rule::in(self::RECEIPT_STATUSES)],
@@ -62,20 +52,14 @@ final class VasmaXConnectionController
             ])->validate();
 
             $source = $report['source'] ?? 'stock';
-            $maxRows = $source === 'flowcore' ? self::MAX_FLOW_ROWS : 300;
-            abort_unless(count($report['connections']) === min($maxRows, (int) $report['count'])
-                && ($report['available'] || (int) $report['count'] === 0), 422);
+            $count = (int) $report['count'];
+            $expected = $source === 'flowcore' ? $count : min(self::STOCK_MAX_ROWS, $count);
+            abort_unless(count($report['connections']) === $expected && ($report['available'] || $count === 0), 422);
+            abort_unless($source === 'flowcore' || self::stockSupports($server), 422);
+            $this->validateConnections($report['connections'], $source, $now);
             if ($source === 'flowcore') {
-                abort_unless(count($report['connections']) === (int) $report['count'], 422);
-                foreach ($report['connections'] as $flow) {
-                    abort_unless(isset($flow['core_type'], $flow['start_time'], $flow['last_seen'], $flow['connection_status'],
-                        $flow['upload_bytes'], $flow['download_bytes'])
-                        && $flow['start_time'] <= $flow['last_seen'] && $flow['last_seen'] <= $now + 300, 422);
-                }
                 $this->assertFlowOwnership((int) $credential->server_id, $report['connections']);
                 $this->recordDevicePeers($report['connections'], $now);
-            } else {
-                abort_unless(self::stockSupports($server), 422);
             }
             $connections = array_map(static function (array $flow): array {
                 unset($flow['peer_ip']);
@@ -136,8 +120,8 @@ final class VasmaXConnectionController
 
     public function inventory(): array
     {
-        $now = time();
         $live = $this->currentSnapshots();
+        $now = time();
         $observedUsers = [];
         $observedDevices = [];
         $nodes = Server::query()->orderBy('id')->get(['id', 'name', 'type', 'protocol_settings'])->map(function (Server $server) use ($now, $live, &$observedUsers, &$observedDevices): array {
@@ -186,15 +170,15 @@ final class VasmaXConnectionController
 
     public function connections(Request $request, int $id): JsonResponse
     {
-        $server = Server::query()->findOrFail($id);
-        $key = VasmaXNodeCredential::query()->whereKey($id)->whereNull('revoked_at')->value('key_id');
-        $snapshot = DB::table(self::LIVE)->where('server_id', $id)->where('key_id', $key)->first();
+        $server = Server::query()->findOrFail($id, ['id', 'type', 'protocol_settings']);
+        $snapshot = $this->currentSnapshots([$id])->get($id);
         abort_unless(self::supports($server) && $this->isReady($snapshot, time()), 409, '节点暂无新鲜的连接记录。');
         $selector = $this->selector($request);
         $items = $this->matchingRows($snapshot, $selector);
         return $this->response([
             'items' => $items,
             'count' => $selector === [] ? (int) $snapshot->connection_count : count($items),
+            'snapshot_truncated' => $this->snapshotTruncated($snapshot),
             'reported_at' => (int) $snapshot->reported_at,
             'source' => $snapshot->source,
         ]);
@@ -207,7 +191,6 @@ final class VasmaXConnectionController
 
     public function summaryFor(User $user): array
     {
-        $now = time();
         $nodes = Server::query()
             ->where(function ($query) use ($user): void {
                 $query->whereIn('id', DB::table('v2_vasmax_node_authorized_users')
@@ -220,6 +203,7 @@ final class VasmaXConnectionController
             ->get(['id', 'type', 'protocol_settings'])
             ->filter(fn (Server $node) => AccountPolicy::permits($user, $node));
         $snapshots = $this->currentSnapshots($nodes->modelKeys());
+        $now = time();
         $devices = [];
         $count = $covered = 0;
 
@@ -256,12 +240,13 @@ final class VasmaXConnectionController
     {
         $selector = $this->selector($request);
         abort_if($selector === [], 422, '请选择账号或设备。');
-        $now = time();
         $snapshots = $this->currentSnapshots();
+        $now = time();
         $items = [];
         $count = 0;
         $covered = 0;
-        $nodes = Server::query()->orderBy('id')->get();
+        $snapshotTruncated = false;
+        $nodes = Server::query()->orderBy('id')->get(['id', 'name', 'type', 'protocol_settings']);
         foreach ($nodes as $node) {
             $snapshot = $snapshots->get($node->id);
             if (!self::supports($node) || !$this->isReady($snapshot, $now)) {
@@ -270,6 +255,7 @@ final class VasmaXConnectionController
             if ($snapshot->source === 'flowcore') {
                 $covered++;
             }
+            $snapshotTruncated = $snapshotTruncated || $this->snapshotTruncated($snapshot);
             foreach ($this->matchingRows($snapshot, $selector) as $row) {
                 $count++;
                 if (count($items) < 500) {
@@ -278,6 +264,7 @@ final class VasmaXConnectionController
             }
         }
         return $this->response(['items' => $items, 'count' => $count, 'truncated' => $count > count($items),
+            'snapshot_truncated' => $snapshotTruncated,
             'covered_nodes' => $covered, 'total_nodes' => $nodes->count()]);
     }
 
@@ -297,22 +284,32 @@ final class VasmaXConnectionController
             'account' => (int) User::query()->findOrFail($input['user_id'])->id,
             'connection' => null,
         };
-        $actor = (int) $request->user()->id;
+        $actor = $request->user();
         $requestId = (string) Str::uuid();
         $serverId = $input['server_id'] ?? null;
         $connectionId = $input['connection_id'] ?? null;
 
-        $data = DB::transaction(function () use ($actor, $requestId, $scope, $userId, $deviceId, $serverId, $connectionId): array {
-            $now = time();
+        [$data, $userId, $deviceId] = DB::transaction(function () use ($actor, $requestId, $scope, $userId, $deviceId, $serverId, $connectionId): array {
+            // Take the same lock as signed polls before opening a repeatable-read snapshot.
+            $credentials = VasmaXNodeCredential::query()->when($serverId !== null, fn ($query) => $query->whereKey($serverId))
+                ->whereNull('revoked_at')->orderBy('server_id')->lockForUpdate()->pluck('key_id', 'server_id');
+            // Signed policy issuance locks node credentials before user rows too.
+            $admin = WebCredentials::lockSessionUser($actor);
             $servers = Server::query()->when($serverId !== null, fn ($query) => $query->whereKey($serverId))
-                ->orderBy('id')->get();
+                ->orderBy('id')->get(['id', 'type', 'protocol_settings']);
             if ($serverId !== null) {
                 abort_if($servers->isEmpty(), 404);
             }
             $supported = $servers->filter(self::supports(...));
-            $credentials = VasmaXNodeCredential::query()->whereIn('server_id', $supported->pluck('id'))
-                ->whereNull('revoked_at')->orderBy('server_id')->lockForUpdate()->pluck('key_id', 'server_id');
-            $snapshots = DB::table(self::LIVE)->whereIn('server_id', $credentials->keys())->get()->keyBy('server_id');
+            $fields = ['server_id', 'key_id', 'available', 'reported_at'];
+            if ($scope === 'connection') {
+                $fields[] = 'connections';
+            }
+            $snapshots = DB::table(self::LIVE)->whereIn('server_id', $credentials->keys())->get($fields)->keyBy('server_id');
+            $now = time();
+            $busy = DB::table(self::JOBS)->whereIn('server_id', $credentials->keys())
+                ->whereIn('status', ['queued', 'dispatched'])->where('expires_at', '>', $now)
+                ->pluck('key_id', 'key_id');
             $unavailable = [];
             $count = 0;
             foreach ($supported as $server) {
@@ -323,31 +320,29 @@ final class VasmaXConnectionController
                     $unavailable[] = ['server_id' => $id, 'status' => 'unavailable'];
                     continue;
                 }
-                $busy = DB::table(self::JOBS)->where('server_id', $id)->where('key_id', $key)
-                    ->whereIn('status', ['queued', 'dispatched'])->where('expires_at', '>', $now)->exists();
-                if ($busy) {
+                if ($busy->has($key)) {
                     $unavailable[] = ['server_id' => $id, 'status' => 'busy'];
                     continue;
                 }
                 if ($scope === 'connection') {
-                    $item = collect(json_decode($snapshot->connections, true, 8, JSON_THROW_ON_ERROR))
+                    $item = collect($this->rows($snapshot))
                         ->firstWhere('connection_id', $connectionId);
                     abort_if($item === null, 409, '连接已不在最新清单中，请刷新。');
                     $userId = (int) $item['user_id'];
                     $deviceId = $item['device_id'] ?? null;
                 }
                 DB::table(self::JOBS)->insert([
-                    'id' => (string) Str::uuid(), 'request_id' => $requestId, 'admin_id' => $actor,
+                    'id' => (string) Str::uuid(), 'request_id' => $requestId, 'admin_id' => $admin->id,
                     'server_id' => $id, 'key_id' => $key, 'scope' => $scope, 'user_id' => $userId,
                     'device_id' => $deviceId, 'connection_id' => $connectionId, 'status' => 'queued',
                     'expires_at' => $now + 90,
                 ]);
                 $count++;
             }
-            return [
+            return [[
                 'id' => $count > 0 ? $requestId : null, 'queued' => $count, 'unavailable' => $unavailable,
                 'unsupported' => $servers->count() - $supported->count(),
-            ];
+            ], $userId, $deviceId];
         }, 3);
 
         $request->attributes->set('vasmax_disconnect_audit', [
@@ -405,9 +400,48 @@ final class VasmaXConnectionController
             ->get(['live.*'])->keyBy('server_id');
     }
 
+    private function snapshotTruncated(object $snapshot): bool
+    {
+        return $snapshot->source === 'stock' && $snapshot->connection_count > self::STOCK_MAX_ROWS;
+    }
+
     private function rows(object $snapshot): array
     {
         return json_decode($snapshot->connections, true, 8, JSON_THROW_ON_ERROR);
+    }
+
+    private function validateConnections(array $connections, string $source, int $now): void
+    {
+        // Bound wildcard expansion, but enforce uniqueness across the entire signed snapshot.
+        $seen = [];
+        foreach (array_chunk($connections, 64, true) as $batch) {
+            Validator::make(['connections' => $batch], [
+                'connections.*' => ['required', 'array:connection_id,user_id,device_id,network,core_type,destination,destination_ip,peer_ip,start_time,last_seen,connection_status,upload_bytes,download_bytes'],
+                'connections.*.connection_id' => ['required', self::UUID],
+                'connections.*.user_id' => ['required', 'integer', 'min:1', 'max:9999999999'],
+                'connections.*.device_id' => ['sometimes', 'string', self::DEVICE_ID],
+                'connections.*.network' => ['required', Rule::in(['tcp', 'udp'])],
+                'connections.*.core_type' => ['sometimes', Rule::in(['xray', 'sing-box'])],
+                'connections.*.destination' => ['sometimes', 'string', 'max:253', self::DOMAIN],
+                'connections.*.destination_ip' => ['sometimes', 'ip'],
+                'connections.*.peer_ip' => ['sometimes', 'ip'],
+                'connections.*.start_time' => ['sometimes', 'integer', 'min:1'],
+                'connections.*.last_seen' => ['sometimes', 'integer', 'min:1'],
+                'connections.*.connection_status' => ['sometimes', Rule::in(['active', 'closing'])],
+                'connections.*.upload_bytes' => ['sometimes', 'integer', 'min:0', 'max:9007199254740991'],
+                'connections.*.download_bytes' => ['sometimes', 'integer', 'min:0', 'max:9007199254740991'],
+            ])->stopOnFirstFailure()->validate();
+            foreach ($batch as $flow) {
+                $id = $flow['connection_id'];
+                abort_if(isset($seen[$id]), 422, 'Duplicate connection ID.');
+                $seen[$id] = true;
+                if ($source === 'flowcore') {
+                    abort_unless(isset($flow['core_type'], $flow['start_time'], $flow['last_seen'], $flow['connection_status'],
+                        $flow['upload_bytes'], $flow['download_bytes'])
+                        && $flow['start_time'] <= $flow['last_seen'] && $flow['last_seen'] <= $now + 300, 422);
+                }
+            }
+        }
     }
 
     private function recordDevicePeers(array $flows, int $now): void
@@ -483,7 +517,8 @@ final class VasmaXConnectionController
 
     private function isReady(?object $snapshot, int $now): bool
     {
-        return $snapshot !== null && $snapshot->available && $snapshot->reported_at >= $now - self::FRESH_SECONDS;
+        return $snapshot !== null && $snapshot->available
+            && $snapshot->reported_at >= $now - self::FRESH_SECONDS && $snapshot->reported_at <= $now;
     }
 
     private function response(array $data, int $status = 200): JsonResponse

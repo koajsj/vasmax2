@@ -80,11 +80,11 @@ class AdminRoute
                 'prefix' => 'user'
             ], function ($router) {
                 $router->any('/fetch', [UserController::class, 'fetch']);
-                $router->post('/update', [UserController::class, 'update']);
+                $router->post('/update', [UserController::class, 'update'])->middleware('throttle:managed-password');
                 $router->get('/getUserInfoById', [UserController::class, 'getUserInfoById']);
                 $router->post('/generate', [UserController::class, 'generate'])->middleware('throttle:5,1,account-create');
                 $router->post('/create', [ManagedAccountController::class, 'store'])->middleware('throttle:20,1,account-create');
-                $router->post('/resetPassword', [ManagedAccountController::class, 'resetPassword'])->middleware('throttle:5,1,password-reset');
+                $router->post('/resetPassword', [ManagedAccountController::class, 'resetPassword'])->middleware('throttle:managed-password');
                 $router->post('/state', [ManagedAccountController::class, 'state'])->middleware('throttle:30,1,account-state');
                 $router->post('/resetSubscription', [ManagedAccountController::class, 'resetSubscription'])->middleware('throttle:5,1,admin-subscription-reset');
                 $router->post('/refreshSubscription', [ManagedAccountController::class, 'refreshSubscription'])->middleware('throttle:20,1,admin-subscription-refresh');

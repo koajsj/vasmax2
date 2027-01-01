@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\V2\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Services\Auth\SecurityCardGuard;
 use App\Services\Auth\WebCredentials;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -28,23 +30,18 @@ class SecurityCardController extends Controller
      */
     public function generate(Request $request): JsonResponse
     {
-        $this->confirmPassword($request);
-        $user = $request->user();
-        $card = $this->generateCard();
-
-        // 加密存储
-        $encrypted = encrypt(json_encode($card));
-
-        SecurityCardGuard::synchronized(function () use ($user, $encrypted): void {
+        $card = $this->withConfirmedAdmin($request, function (User $user): array {
+            $card = $this->generateCard();
             DB::table('v2_security_cards')->updateOrInsert(
                 ['user_id' => $user->id],
                 [
-                    'card_data' => $encrypted,
+                    'card_data' => encrypt(json_encode($card)),
                     'is_enabled' => true,
                     'created_at' => now(),
                     'updated_at' => now(),
                 ]
             );
+            return $card;
         });
 
         return response()->json([
@@ -66,7 +63,7 @@ class SecurityCardController extends Controller
         $user = $request->user();
         $record = DB::table('v2_security_cards')
             ->where('user_id', $user->id)
-            ->first();
+            ->first(['is_enabled', 'created_at']);
 
         return response()->json([
             'data' => [
@@ -83,12 +80,10 @@ class SecurityCardController extends Controller
      */
     public function view(Request $request): JsonResponse
     {
-        $this->confirmPassword($request);
-        $user = $request->user();
-        $record = DB::table('v2_security_cards')
+        $record = $this->withConfirmedAdmin($request, fn (User $user) => DB::table('v2_security_cards')
             ->where('user_id', $user->id)
             ->where('is_enabled', true)
-            ->first();
+            ->first(['card_data', 'created_at']));
 
         if (!$record) {
             return response()->json(['message' => '未找到已启用的密保卡'], 404)->header('Cache-Control', 'no-store');
@@ -112,10 +107,7 @@ class SecurityCardController extends Controller
      */
     public function disable(Request $request): JsonResponse
     {
-        $this->confirmPassword($request);
-        $user = $request->user();
-
-        SecurityCardGuard::synchronized(function () use ($user): void {
+        $this->withConfirmedAdmin($request, function (User $user): void {
             abort_if(SecurityCardGuard::required(), 409, '全局密保卡验证开启时不能停用密保卡。');
             DB::table('v2_security_cards')
                 ->where('user_id', $user->id)
@@ -125,10 +117,16 @@ class SecurityCardController extends Controller
         return response()->json(['data' => true]);
     }
 
-    private function confirmPassword(Request $request): void
+    private function withConfirmedAdmin(Request $request, Closure $action): mixed
     {
         $data = $request->validate(['current_password' => ['required', 'string', 'max:1024']]);
-        abort_unless(WebCredentials::verifies($data['current_password'], $request->user()), 422, '当前密码错误。');
+        $actor = $request->user();
+        abort_unless(WebCredentials::verifies($data['current_password'], $actor), 422, '当前密码错误。');
+
+        // Hash verification is expensive. Recheck its binding after waiting for the policy lock.
+        return SecurityCardGuard::synchronized(fn () => DB::transaction(function () use ($actor, $action) {
+            return $action(WebCredentials::lockSessionUser($actor));
+        }, 3));
     }
 
     // Keep a clear response for old clients. Only the normal login flow issues tokens.

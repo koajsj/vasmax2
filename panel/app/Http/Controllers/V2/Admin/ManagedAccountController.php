@@ -40,6 +40,7 @@ class ManagedAccountController extends Controller
         try {
             $user = DB::transaction(function () use ($request, $data, $users): User {
                 $user = $users->createUser($data + ['email' => null]);
+                WebCredentials::lockSessionUser($request->user());
                 $user->username = $data['username'];
                 $user->fill(array_intersect_key($data, array_flip([
                     'transfer_enable', 'expired_at', 'speed_limit', 'upload_mbps', 'download_mbps', 'device_limit', 'remarks',
@@ -69,10 +70,10 @@ class ManagedAccountController extends Controller
         ]);
 
         DB::transaction(function () use ($request, $data, $credentials): void {
+            $actor = WebCredentials::lockSessionUser($request->user());
             $target = User::lockForUpdate()->findOrFail($data['id']);
-            Gate::forUser($request->user())->authorize('reset-managed-account-password', $target);
-            $credentials->replace($target, $data['password'], !$target->is_admin && !$target->is_staff
-                && (bool) ($data['force_password_change'] ?? true));
+            Gate::forUser($actor)->authorize('reset-managed-account-password', $target);
+            $credentials->replace($target, $data['password'], (bool) ($data['force_password_change'] ?? true));
             WebCredentials::record($target, $request->user()->id, 'password_reset_by_admin', $request->ip());
         });
 
@@ -87,6 +88,7 @@ class ManagedAccountController extends Controller
         ]);
 
         DB::transaction(function () use ($data, $request): void {
+            WebCredentials::lockSessionUser($request->user());
             $user = User::lockForUpdate()->findOrFail($data['id']);
             abort_if($user->closed_at !== null || $user->is_admin || $user->is_staff, 403);
             $user->token = bin2hex(random_bytes(16));
@@ -119,6 +121,7 @@ class ManagedAccountController extends Controller
         ]);
 
         $revoked = DB::transaction(function () use ($request, $data, $credentials): bool {
+            WebCredentials::lockSessionUser($request->user());
             $target = User::lockForUpdate()->findOrFail($data['id']);
             abort_if($target->is_admin || $target->is_staff, 403);
             abort_if($target->closed_at !== null && $data['state'] !== 'closed', 409);

@@ -2,7 +2,10 @@
 
 namespace App\Providers;
 
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Support\Providers\RouteServiceProvider as ServiceProvider;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 
 class RouteServiceProvider extends ServiceProvider
@@ -23,7 +26,17 @@ class RouteServiceProvider extends ServiceProvider
      */
     public function boot()
     {
-        //
+        // The legacy account editor can also set passwords. Share the limit across both routes.
+        RateLimiter::for('managed-password', static function (Request $request) {
+            if ($request->route()->getActionMethod() === 'update'
+                && !$request->filled('password') && !$request->filled('current_password')) {
+                return Limit::none();
+            }
+            // ThrottleRequests may run before Admin selects the Sanctum guard.
+            $id = $request->user('sanctum')?->id;
+            return Limit::perMinute(5)->by($id === null ? 'ip:' . $request->ip() : 'user:' . $id);
+        });
+
         if (admin_setting('force_https')) {
             resolve(\Illuminate\Routing\UrlGenerator::class)->forceScheme('https');
         }

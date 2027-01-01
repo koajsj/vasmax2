@@ -6,6 +6,7 @@ use App\Models\Plan;
 use App\Models\Server;
 use App\Models\User;
 use App\Models\VasmaXDevice;
+use App\Services\Auth\WebCredentials;
 use App\Services\SubscriptionCatalog;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
@@ -44,11 +45,14 @@ final class InitialSetup
         return $this->pending()->exists();
     }
 
-    public function redeem(Request $request, string $code): void
+    public function redeem(Request $request, #[\SensitiveParameter] string $code): void
     {
-        $updated = $this->pending()->where('expires_at', '>', time())
-            ->where('code_hash', hash('sha256', $code))->whereNull('token_id')
-            ->update($this->browser($request) + ['code_hash' => null]);
+        $updated = DB::transaction(function () use ($request, $code): int {
+            WebCredentials::lockSessionUser($request->user());
+            return $this->pending()->where('expires_at', '>', time())
+                ->where('code_hash', hash('sha256', $code))->whereNull('token_id')
+                ->update($this->browser($request) + ['code_hash' => null]);
+        });
         abort_unless($updated === 1, 403, '设置代码无效、已使用或过期。请从服务器终端获取新代码。');
     }
 
@@ -66,9 +70,14 @@ final class InitialSetup
 
         $server = Server::find($state->server_id);
         $plan = Plan::whereNull('archived_at')->find($state->plan_id);
-        $receipt = DB::table('v2_vasmax_node_apply_state')->where('server_id', $state->server_id)->first();
-        $nodeReady = $server?->show && $receipt?->status === 'applied' && $receipt->offered_managed_flow && $receipt->offered_version
-            && $receipt->offered_version === $receipt->applied_version && FlowPolicy::hasCurrentReceipt($server, time());
+        $now = time();
+        $receipt = DB::table('v2_vasmax_node_apply_state as state')
+            ->join('v2_vasmax_node_credentials as node', 'node.server_id', '=', 'state.server_id')
+            ->where('state.server_id', $state->server_id)->whereNull('node.revoked_at')
+            ->whereBetween('node.last_seen_at', [$now - 180, $now])->first(['state.*']);
+        $nodeReady = $server?->show && $server->vasmax_drained_at === null
+            && $receipt?->status === 'applied' && $receipt->offered_managed_flow && $receipt->offered_version
+            && $receipt->offered_version === $receipt->applied_version && FlowPolicy::hasCurrentReceipt($server, $now);
         $user = null;
         $deviceCount = 0;
         $subscriptionReady = false;
@@ -81,7 +90,7 @@ final class InitialSetup
             $devices = VasmaXDevice::where('user_id', $candidate->id)->whereNull('deleted_at')->whereNull('revoked_at');
             $count = $devices->count();
             $ready = false;
-            if ($nodeReady && $count > 0) {
+            if ($nodeReady && !$candidate->must_change_password && $count > 0) {
                 $servers = array_values(array_filter(
                     $catalog->serversFor($candidate, $request, forDevice: true),
                     fn (array $item): bool => (int) ($item['id'] ?? 0) === (int) $state->server_id,
@@ -93,16 +102,15 @@ final class InitialSetup
                     }
                 }
             }
-            if ($ready && !$candidate->must_change_password) {
+            if ($ready) {
                 $user = $candidate;
                 $deviceCount = $count;
                 $subscriptionReady = true;
                 break;
             }
-            if ($user === null || (!$subscriptionReady && ($ready || ($deviceCount === 0 && $count > 0)))) {
+            if ($user === null || ($deviceCount === 0 && $count > 0)) {
                 $user = $candidate;
                 $deviceCount = $count;
-                $subscriptionReady = $ready;
             }
         }
 
@@ -122,11 +130,14 @@ final class InitialSetup
         $status = $this->status($request, $catalog);
         abort_unless(($status['subscription_ready'] ?? false) && $status['plan'] !== null
             && !$status['user']['must_change_password'], 409, '请先完成初始改密和设备订阅确认。');
-        $updated = $this->pending()->where($this->browser($request))->where('expires_at', '>', time())
-            ->update([
-                'completed_at' => time(), 'admin_id' => null, 'token_id' => null,
-                'source_ip' => null, 'expires_at' => null, 'code_hash' => null,
-            ]);
+        $updated = DB::transaction(function () use ($request): int {
+            WebCredentials::lockSessionUser($request->user());
+            return $this->pending()->where($this->browser($request))->where('expires_at', '>', time())
+                ->update([
+                    'completed_at' => time(), 'admin_id' => null, 'token_id' => null,
+                    'source_ip' => null, 'expires_at' => null, 'code_hash' => null,
+                ]);
+        });
         abort_unless($updated === 1, 409, '设置会话已失效或已完成。');
     }
 

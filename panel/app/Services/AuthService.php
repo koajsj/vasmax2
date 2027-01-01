@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\User;
 use App\Services\Auth\WebCredentials;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -14,16 +15,15 @@ class AuthService
     {
     }
 
-    public function generateAuthData(?string $ip = null): array
+    public function generateAuthData(?string $ip = null, ?int $issuerSessionId = null): ?array
     {
-        return DB::transaction(function () use ($ip): array {
+        return DB::transaction(function () use ($ip, $issuerSessionId): ?array {
             $current = User::lockForUpdate()->findOrFail($this->user->id);
-            abort_unless($current->allowsWebLogin()
-                && $current->web_session_version === $this->user->web_session_version
-                && $current->is_admin === $this->user->is_admin
-                && $current->is_staff === $this->user->is_staff
-                && hash_equals($current->password, $this->user->password), 403);
+            abort_unless(WebCredentials::stillValid($current, $this->user), 403);
 
+            if ($issuerSessionId !== null && !self::hasActiveSession($current, $issuerSessionId)) {
+                return null;
+            }
             $setup = $current->must_change_password;
             $token = $current->createToken(
                 Str::random(20),
@@ -45,17 +45,36 @@ class AuthService
         });
     }
 
+    private static function sessionExpired(PersonalAccessToken $session): bool
+    {
+        $now = now();
+        $expiration = config('sanctum.expiration');
+        return $session->expires_at?->lte($now)
+            || ($expiration && $session->created_at->lte($now->subMinutes($expiration)));
+    }
+
+    // Call after locking the account, so logout and issuance have a definite order.
+    public static function hasActiveSession(User $user, int $sessionId, bool $forPasswordChange = false): bool
+    {
+        $session = $user->tokens()->whereKey($sessionId)->lockForUpdate()->first(['id', 'abilities', 'created_at', 'expires_at']);
+        return $session && !self::sessionExpired($session)
+            && ($forPasswordChange || !WebCredentials::requiresPasswordChange($user, $session));
+    }
+
     public function getSessions(): array
     {
+        $now = now();
         return $this->user->tokens()
+            ->where(fn (Builder $query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', $now))
+            ->when(config('sanctum.expiration'), fn ($query, $minutes) => $query->where('created_at', '>', $now->copy()->subMinutes($minutes)))
+            ->orderByDesc('id')
             ->get(['id', 'name', 'last_used_at', 'expires_at', 'created_at'])
             ->toArray();
     }
 
     public function removeSession(string $sessionId): bool
     {
-        $this->user->tokens()->where('id', $sessionId)->delete();
-        return true;
+        return $this->user->tokens()->where('id', $sessionId)->delete() === 1;
     }
 
     public function removeAllSessions(): bool
@@ -72,11 +91,7 @@ class AuthService
         }
 
         $accessToken = PersonalAccessToken::findToken($token);
-        if (!$accessToken || $accessToken->expires_at?->isPast()) {
-            return null;
-        }
-        $expiration = config('sanctum.expiration');
-        if ($expiration && $accessToken->created_at->lte(now()->subMinutes($expiration))) {
+        if (!$accessToken || self::sessionExpired($accessToken)) {
             return null;
         }
 
@@ -91,7 +106,7 @@ class AuthService
             return null;
         }
 
-        return $accessToken->tokenable;
+        return $accessToken->tokenable->withAccessToken($accessToken);
     }
 
     public static function decryptAuthData(string $authorization): ?array

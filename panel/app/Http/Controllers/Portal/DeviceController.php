@@ -65,6 +65,9 @@ final class DeviceController
         }
 
         $device = $response->getData(true)['data'];
+        if ($request->routeIs('portal.devices.store') && $device['status'] !== 'enabled') {
+            return $back->withErrors(['portal' => '此前登记的设备已停用或撤销，本次没有新建设备。请核对列表。']);
+        }
         if (!$device['node_sync_confirmed']) {
             $message = $device['status'] === 'enabled'
                 ? '设备记录已保存，尚未收到全部节点确认。请查看节点同步状态。'

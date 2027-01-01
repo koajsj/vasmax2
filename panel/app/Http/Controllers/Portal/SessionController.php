@@ -39,7 +39,7 @@ final class SessionController
         $this->deleteToken($request);
         $request->session()->invalidate();
         $request->session()->regenerateToken();
-        return redirect()->route('portal.account');
+        return redirect()->route('portal.account', $request->query('login') === 'admin' ? ['login' => 'admin'] : []);
     }
 
     public function password(Request $request, UserController $controller, WebCredentials $credentials): RedirectResponse
@@ -74,6 +74,9 @@ final class SessionController
         $this->deleteToken($request);
         $request->session()->regenerate(true);
         $request->session()->put(PortalSession::TOKEN_KEY, $authorization);
+        if ($adminLogin) {
+            return redirect()->route('portal.account', ['login' => 'admin']);
+        }
         return redirect()->route('portal.account', $section === null ? [] : ['section' => $section]);
     }
 

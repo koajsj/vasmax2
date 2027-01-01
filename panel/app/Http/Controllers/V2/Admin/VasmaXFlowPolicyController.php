@@ -5,6 +5,7 @@ namespace App\Http\Controllers\V2\Admin;
 use App\Models\AdminAuditLog;
 use App\Models\User;
 use App\Models\VasmaXDevice;
+use App\Services\Auth\WebCredentials;
 use App\Services\VasmaX\FlowPolicy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -35,6 +36,7 @@ final class VasmaXFlowPolicyController
         abort_if($data === [], 422, '未指定设备限速字段');
 
         $device = DB::transaction(function () use ($request, $deviceId, $data): VasmaXDevice {
+            WebCredentials::lockSessionUser($request->user());
             $ownerId = VasmaXDevice::query()->whereNull('deleted_at')->findOrFail($deviceId, ['user_id'])->user_id;
             $owner = User::query()->lockForUpdate()->findOrFail($ownerId);
             abort_if($owner->is_admin || $owner->is_staff || $owner->closed_at !== null, 403);

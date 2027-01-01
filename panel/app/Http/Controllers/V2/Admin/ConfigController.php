@@ -9,6 +9,7 @@ use App\Models\Plan;
 use App\Models\Setting;
 use App\Services\MailService;
 use App\Services\Auth\SecurityCardGuard;
+use App\Services\Auth\WebCredentials;
 use App\Services\TelegramService;
 use App\Services\ThemeService;
 use App\Services\TrafficResetService;
@@ -257,8 +258,8 @@ class ConfigController extends Controller
             abort_unless(is_array($yaml) && !array_is_list($yaml), 422, '订阅 YAML 模板需要顶层映射。');
         }
         $settings = array_diff_key($data, $templateKeys);
-        $save = function () use ($settings, $templateData, $templateKeys): void {
-            DB::transaction(function () use ($settings, $templateData, $templateKeys): void {
+        $save = function () use ($request, $settings, $templateData, $templateKeys): void {
+            DB::transaction(function () use ($request, $settings, $templateData, $templateKeys): void {
                 if (array_key_exists('secure_path', $settings) || array_key_exists('subscribe_path', $settings)) {
                     $paths = Setting::query()->whereIn('name', ['secure_path', 'frontend_admin_path', 'subscribe_path'])
                         ->pluck('value', 'name');
@@ -282,6 +283,7 @@ class ConfigController extends Controller
                         }
                     }
                 }
+                WebCredentials::lockSessionUser($request->user());
                 if (!empty($settings['security_card_enable'])) {
                     SecurityCardGuard::assertAllAdministratorsEnrolled();
                 }

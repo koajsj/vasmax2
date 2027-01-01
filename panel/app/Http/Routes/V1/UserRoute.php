@@ -26,7 +26,7 @@ class UserRoute
             $router->post('/update', [UserController::class, 'update']);
             $router->get('/getSubscribe', [UserController::class, 'getSubscribe']);
             $router->get('/checkLogin', [UserController::class, 'checkLogin']);
-            $router->post('/getQuickLoginUrl', [UserController::class, 'getQuickLoginUrl']);
+            $router->post('/getQuickLoginUrl', [UserController::class, 'getQuickLoginUrl'])->middleware('throttle:15,1,passport-quick-login');
             $router->get('/getActiveSession', [UserController::class, 'getActiveSession']);
             $router->post('/removeActiveSession', [UserController::class, 'removeActiveSession']);
             // Notice

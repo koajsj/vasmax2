@@ -83,7 +83,7 @@ class Setting
             $key = strtolower($isNumericIndex ? $item : $index);
             $default = $isNumericIndex ? config('v2board.' . $item) : (config('v2board.' . $key) ?? $item);
             
-            $result[$item] = Arr::get($this->loadedSettings, $key, $default);
+            $result[$isNumericIndex ? $item : $index] = Arr::get($this->loadedSettings, $key, $default);
         }
         
         return $result;

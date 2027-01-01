@@ -113,6 +113,15 @@ const sectionDescriptions: Record<Section, string> = {
     settings: "配置审计记录与汇总的保留期。",
 };
 
+async function responsePayload(response: Response) {
+    try {
+        return await response.json();
+    } catch (error) {
+        if (error instanceof SyntaxError) return null;
+        throw error;
+    }
+}
+
 async function fetchResponse(
     path: string,
     init: RequestInit = {},
@@ -132,23 +141,23 @@ async function fetchResponse(
         referrerPolicy: "no-referrer",
     });
     if (!response.ok) {
-        const payload = await response.json().catch(() => ({}));
+        const payload = await responsePayload(response);
         if (auth && token && sessionStorage.getItem(sessionKey) === token && path.startsWith(`${prefix}/`) &&
-            (response.status === 401 || (response.status === 403 && payload.message === "Unauthorized"))) {
+            (response.status === 401 || (response.status === 403 && payload?.message === "Unauthorized"))) {
             sessionStorage.removeItem(sessionKey);
             localStorage.removeItem("XBOARD_ACCESS_TOKEN");
             sessionStorage.setItem(sessionExpiredKey, "1");
             window.location.reload();
         }
-        const details = Object.values(payload.errors || {}).flat().join("，");
-        throw new Error(details || payload.message || `请求失败 (${response.status})`);
+        const details = Object.values(payload?.errors || {}).flat().join("，");
+        throw new Error(details || payload?.message || `请求失败 (${response.status})`);
     }
     return response;
 }
 
 async function request(path: string, init?: RequestInit, auth = true): Promise<any> {
     const response = await fetchResponse(path, init, auth);
-    const payload = await response.json().catch(() => ({}));
+    const payload = await responsePayload(response);
     if (!payload || !Object.hasOwn(payload, "data")) throw new Error("服务端响应格式无效");
     return payload.data;
 }
@@ -202,25 +211,15 @@ type SecurityCard = {
 
 function AdminSecurityCard() {
     const endpoint = `${prefix}/security-card`;
-    const [status, setStatus] = useState<{
+    const { data: status, error: statusError, pending, retry } = useScopedRead<{
         enabled: boolean;
         required: boolean;
-    } | null>(null);
+    }>(`${endpoint}/status`, request);
     const [card, setCard] = useState<SecurityCard | null>(null);
     const [currentPassword, setCurrentPassword] = useState("");
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
-
-    useEffect(() => {
-        const controller = new AbortController();
-        void request(`${endpoint}/status`, { signal: controller.signal })
-            .then(setStatus)
-            .catch((e: Error) => {
-                if (!controller.signal.aborted) setError(e.message);
-            });
-        return () => controller.abort();
-    }, [endpoint]);
 
     async function change(action: "generate" | "view" | "disable") {
         if (
@@ -245,19 +244,30 @@ function AdminSecurityCard() {
         setMessage("");
         setCard(null);
         try {
-            const response = await send(`${endpoint}/${action}`, { current_password: currentPassword });
-            if (action !== "disable") setCard(response);
+            const response = await request(`${endpoint}/${action}`, {
+                method: "POST", body: JSON.stringify({ current_password: currentPassword }), signal: AbortSignal.timeout(30000),
+            });
+            if (action === "disable") {
+                if (response !== true) throw new Error("未收到停用确认。");
+            } else {
+                if (!response?.card || !Array.isArray(response.cols) || !Array.isArray(response.rows)) {
+                    throw new Error("未收到完整的密保卡，请重新查看。");
+                }
+                setCard(response);
+            }
             if (action !== "view") {
                 setMessage(
                     action === "generate"
                         ? "密保卡已生成，请妥善保存。"
                         : "密保卡已停用。",
                 );
-                setStatus(await request(`${endpoint}/status`));
             }
         } catch (e) {
-            setError((e as Error).message);
+            setError(e instanceof DOMException && e.name === "TimeoutError"
+                ? "请求超时。请先核对密保卡状态，若已启用可查看当前卡片。" : (e as Error).message);
         } finally {
+            // A lost mutation response does not tell us whether the card changed.
+            if (action !== "view") retry();
             setCurrentPassword("");
             setBusy(false);
         }
@@ -273,7 +283,7 @@ function AdminSecurityCard() {
                             ? status.enabled
                                 ? "已启用"
                                 : "未启用"
-                            : "状态暂不可用"}
+                            : pending ? "正在读取状态…" : "状态暂不可用"}
                         {status?.required && " · 全局验证开启时可重新生成密保卡。"}
                     </p>
                 </div>
@@ -287,7 +297,7 @@ function AdminSecurityCard() {
                     </Button>
                     <Button
                         variant="outline"
-                        disabled={busy || !status?.enabled}
+                        disabled={busy || (!card && !status?.enabled)}
                         onClick={() =>
                             card ? setCard(null) : void change("view")
                         }
@@ -303,6 +313,10 @@ function AdminSecurityCard() {
                     </Button>
                 </div>
             </div>
+            {statusError && <div className="alert error" role="alert">
+                密保卡状态读取失败。{statusError}{" "}
+                <Button variant="outline" onClick={retry}>重新读取</Button>
+            </div>}
             <label>
                 当前密码
                 <input
@@ -482,7 +496,11 @@ function Login({ onLogin }: { onLogin: () => void }) {
                     client.render(captchaHost.current, {
                         sitekey: siteKey,
                         size: captchaWidgetSize(captchaHost.current),
-                        callback: (value: string) => { if (active) setExternalToken(value); },
+                        callback: (value: string) => {
+                            if (!active) return;
+                            setCaptchaError("");
+                            setExternalToken(value);
+                        },
                         "expired-callback": () => { if (active) setExternalToken(""); },
                         "error-callback": () => {
                             if (active) {
@@ -499,6 +517,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
         })();
         return () => {
             active = false;
+            providerRef.current = null;
         };
     }, [external, provider, siteKey]);
     async function submit(e: React.FormEvent) {
@@ -540,21 +559,25 @@ function Login({ onLogin }: { onLogin: () => void }) {
                           : "recaptcha_data"
                 ] = token;
             }
-            const data = await request("/api/v1/passport/auth/login", { method: "POST", body: JSON.stringify(form) }, false);
+            const data = await request("/api/v1/passport/auth/login", {
+                method: "POST", body: JSON.stringify(form), signal: AbortSignal.timeout(30000),
+            }, false);
             if (!data?.auth_data) throw new Error("登录响应缺少认证信息");
             if (!data.is_admin || data.must_change_password) {
-                await request("/api/v1/passport/auth/logout", {
-                    method: "POST", headers: { Authorization: data.auth_data },
-                }, false).catch(() => undefined);
-                setPasswordSetup(Boolean(data.must_change_password));
-                throw new Error(data.must_change_password ? "请先到个人中心修改初始密码。" : "此账号没有管理权限。");
+                const revoked = await request("/api/v1/passport/auth/logout", {
+                    method: "POST", headers: { Authorization: data.auth_data }, signal: AbortSignal.timeout(8000),
+                }, false).catch(() => false);
+                setPasswordSetup(Boolean(data.is_admin && data.must_change_password));
+                const reason = data.is_admin ? "请先到个人中心修改初始密码。" : "此账号没有管理权限。";
+                throw new Error(revoked === true ? reason : reason + "本机未保存凭据，服务端会话撤销未确认。");
             }
             sessionStorage.setItem(sessionKey, data.auth_data);
             setPassword("");
             onLogin();
         } catch (error) {
             setPassword("");
-            setError((error as Error).message);
+            setError(error instanceof DOMException && error.name === "TimeoutError"
+                ? "登录请求超时，请重新验证后再试。" : (error as Error).message);
             await refresh();
         } finally {
             setBusy(false);
@@ -710,6 +733,7 @@ type ConnectionSnapshot = {
     covered_nodes?: number;
     total_nodes?: number;
     truncated?: boolean;
+    snapshot_truncated?: boolean;
 };
 type DisconnectResult = {
     server_id: number;
@@ -738,6 +762,16 @@ const connectionStatus: Record<string, string> = {
     unknown: "已下发，结果未知",
     not_sent: "命令未下发",
 };
+
+async function readConnections(path: string, signal: AbortSignal) {
+    try {
+        return await request(path, { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
+    } catch (error) {
+        if (error instanceof DOMException && error.name === "TimeoutError")
+            throw new Error("读取节点数据超时，请稍后重试。");
+        throw error;
+    }
+}
 
 function OnlineConnections({
     initialAccount,
@@ -787,7 +821,7 @@ function OnlineConnections({
         setError("");
         const params = new URLSearchParams({ [scope === "account" ? "user_id" : "device_id"]: selection });
         try {
-            const data = await request(`${endpoint}/lookup?${params}`, { signal });
+            const data = await readConnections(`${endpoint}/lookup?${params}`, signal);
             if (!signal.aborted) setLookup(data);
         } catch (err) {
             if (!signal.aborted) setError((err as Error).message);
@@ -804,7 +838,7 @@ function OnlineConnections({
             setError("");
             let hasInventory = false;
             try {
-                const inventory = await request(endpoint, { signal });
+                const inventory = await readConnections(endpoint, signal);
                 if (signal.aborted) return;
                 hasInventory = true;
                 setNodes(inventory.items);
@@ -816,9 +850,7 @@ function OnlineConnections({
                             node.status === "ready",
                     )
                 ) {
-                    const data = await request(`${endpoint}/nodes/${server}`, {
-                        signal,
-                    });
+                    const data = await readConnections(`${endpoint}/nodes/${server}`, signal);
                     if (!signal.aborted) setSnapshot(data);
                 } else {
                     setSnapshot(null);
@@ -852,10 +884,7 @@ function OnlineConnections({
         setReceiptTimedOut(false);
         async function poll() {
             try {
-                const response = await request(
-                    `${endpoint}/disconnect/${id}`,
-                    { signal: controller.signal },
-                );
+                const response = await readConnections(`${endpoint}/disconnect/${id}`, controller.signal);
                 if (controller.signal.aborted) return;
                 setStatusError("");
                 setResults(response.items);
@@ -889,13 +918,17 @@ function OnlineConnections({
         setError("");
         setStatusError("");
         try {
-            const data = await send(`${endpoint}/disconnect`, body);
+            const data = await request(`${endpoint}/disconnect`, {
+                method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(30000),
+            });
             clearLookup();
             setResults([]);
             setReceiptTimedOut(false);
             setBatch(data);
         } catch (e) {
-            setError((e as Error).message);
+            setError(e instanceof DOMException && e.name === "TimeoutError"
+                ? "提交超时，断连命令可能已排队。请先刷新连接状态，避免重复断连。"
+                : (e as Error).message);
         } finally {
             disconnectPending.current = false;
             setSubmitting(false);
@@ -913,7 +946,10 @@ function OnlineConnections({
                 <Button
                     variant="outline"
                     disabled={inventoryLoading}
-                    onClick={() => setRefreshCount((value) => value + 1)}
+                    onClick={() => {
+                        clearLookup();
+                        setRefreshCount((value) => value + 1);
+                    }}
                 >
                     刷新
                 </Button>
@@ -1060,7 +1096,10 @@ function OnlineConnections({
                                 · 显示 {view.items.length} / {view.count} 条
                                 {view.truncated ? "，结果已截断" : ""}
                             </p>
-                            {view.items.length === 0 ? <p className="empty">当前快照没有匹配的连接。</p> : <div><ResponsiveTable label="连接快照结果">
+                            {view.snapshot_truncated && (
+                                <p role="status">兼容节点仅上报部分连接明细，筛选结果可能不完整。</p>
+                            )}
+                            {view.items.length === 0 ? <p className="empty">已上报的明细中没有匹配的连接。</p> : <div><ResponsiveTable label="连接快照结果">
                                 <table>
                                     <thead>
                                         <tr>
@@ -1297,7 +1336,8 @@ function App() {
     const policyRead = useScopedRead<RecordValue>(detail ? `vasmax/users/${detail.id}/flow-policy` : null, adminRequest, detailRevision);
     const accountPolicy = policyRead.data;
     const devicesRead = useScopedRead<{ items: RecordValue[]; page: number; has_more: boolean }>(
-        detail ? `user/${detail.id}/devices?page=${detailDevicePage}&per_page=20` : null, adminRequest, detailRevision,
+        detail && !detail.is_admin && !detail.is_staff
+            ? `user/${detail.id}/devices?page=${detailDevicePage}&per_page=20` : null, adminRequest, detailRevision,
     );
     const devices = devicesRead.data?.items ?? [];
     const deviceParams = new URLSearchParams();
@@ -1313,7 +1353,7 @@ function App() {
             setDetailDevicePage(devicesRead.data.page - 1);
         }
     }, [devicesRead.data]);
-    const directorySection = section === "devices" || section === "security" ? section : null;
+    const directorySection = fullAccess && (section === "devices" || section === "security") ? section : null;
     const directoryQuery = directorySection ? String(new URLSearchParams({ page: String(directoryPage), ...(directoryUser ? { user_id: directoryUser } : {}) })) : "";
     const directoryRead = useScopedRead<RecordValue>(
         logged && directorySection ? `vasmax/${directorySection}?${directoryQuery}` : null, adminRequest, readRevision,
@@ -2132,7 +2172,7 @@ function App() {
                     </section>
                 )}
                 {section === "security" && <AdminSecurityCard />}
-                {(section === "devices" || section === "security") && (
+                {directorySection && (
                     <section className="panel">
                         <div className="panel-head">
                             <div>

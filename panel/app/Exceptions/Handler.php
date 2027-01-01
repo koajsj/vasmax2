@@ -86,6 +86,10 @@ class Handler extends ExceptionHandler
     public function render($request, Throwable $exception)
     {
         if ($request->routeIs('portal.*') && !$request->expectsJson()) {
+            if ($exception instanceof ApiException && $exception->getCode() === 401) {
+                return redirect()->route('portal.account')->withErrors(['portal' => $exception->getMessage()])
+                    ->header('Cache-Control', 'no-store');
+            }
             if ($exception instanceof TokenMismatchException) {
                 return redirect()->route('portal.account')->withErrors(['portal' => '登录状态或页面已过期，请重新打开后再操作。'])
                     ->header('Cache-Control', 'no-store');

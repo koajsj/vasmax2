@@ -81,7 +81,8 @@ Alpine.data("loginForm", () => ({
                 "response-field": false,
                 callback: (token: string) => {
                     input.value = token;
-                    this.ready = true;
+                    this.error = "";
+                    this.ready = Boolean(token);
                 },
                 "expired-callback": reset,
                 "error-callback": () => {
@@ -101,6 +102,7 @@ Alpine.data("loginForm", () => ({
         this.busy = true;
         if (this.provider !== "recaptcha-v3") return;
         event.preventDefault();
+        this.error = "";
         const form = event.currentTarget as HTMLFormElement;
         try {
             const input = form.querySelector<HTMLInputElement>("[data-external-token]")!;

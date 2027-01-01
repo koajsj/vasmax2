@@ -38,7 +38,7 @@ final class SubscriptionController
         }
         $back = redirect()->route('portal.account', ['section' => 'subscription']);
         try {
-            $this->subscriptions->reset($request);
+            $this->subscriptions->reset($request, includeCatalog: false);
         } catch (ValidationException $error) {
             return $back->withErrors($error->errors());
         } catch (ApiException $error) {

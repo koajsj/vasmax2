@@ -5,6 +5,7 @@ namespace App\Services\VasmaX;
 use App\Exceptions\ApiException;
 use App\Models\User;
 use App\Models\VasmaXDevice;
+use App\Services\Auth\WebCredentials;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\Paginator;
@@ -128,12 +129,16 @@ final class DeviceRegistry
             throw new ApiException('无权管理此设备', 403);
         }
 
-        $query = User::query();
         if ($lock) {
-            // All registry mutations for one account use this same row lock.
-            $query->lockForUpdate();
+            // Authenticate the writer again before locking the device owner's account.
+            $current = WebCredentials::lockSessionUser($actor);
+            if ($targetId === null) {
+                return $current;
+            }
+            $account = User::lockForUpdate()->findOrFail($targetId);
+        } else {
+            $account = User::findOrFail($targetId ?? $actor->id);
         }
-        $account = $query->findOrFail($targetId ?? $actor->id);
 
         if ($targetId === null && (!$account->allowsWebLogin() || $account->must_change_password
             || $account->web_session_version !== $actor->web_session_version)) {

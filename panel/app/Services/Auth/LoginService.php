@@ -3,6 +3,7 @@
 namespace App\Services\Auth;
 
 use App\Models\User;
+use App\Services\AuthService;
 use App\Services\Plugin\HookManager;
 use App\Utils\CacheKey;
 use Illuminate\Support\Facades\Cache;
@@ -15,7 +16,13 @@ class LoginService
      * @param callable(string): array $verifyCaptcha
      * @param callable(User): bool $verifySecondFactor
      */
-    public function login(string $identifier, #[\SensitiveParameter] string $password, callable $verifyCaptcha, callable $verifySecondFactor): array
+    public function login(
+        string $identifier,
+        #[\SensitiveParameter] string $password,
+        callable $verifyCaptcha,
+        callable $verifySecondFactor,
+        ?string $ip,
+    ): array
     {
         $identifier = trim($identifier);
         $user = str_contains($identifier, '@')
@@ -50,13 +57,18 @@ class LoginService
             return [false, [400, '无法登录，请核对凭据或联系管理员。']];
         }
 
-        if (!$verifySecondFactor($user)) {
+        // A policy change or card rotation cannot intervene between verification and token issuance.
+        $issue = static fn (): ?array => $verifySecondFactor($user)
+            ? (new AuthService($user))->generateAuthData($ip) : null;
+        $data = $user->is_admin ? SecurityCardGuard::synchronized($issue) : $issue();
+        if ($data === null) {
             return [false, [400, '登录验证失败']];
         }
         if ($limited) {
             RateLimiter::clear($key);
         }
-        return [true, $user];
+        HookManager::call('user.login.after', $user);
+        return [true, $data];
     }
 
     private function loginThrottled(string $key): array

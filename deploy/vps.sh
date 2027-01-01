@@ -662,6 +662,10 @@ publish_transaction() (
     local dir
     dir="$(mktemp -d "$deploy_state/.pending.XXXXXXXX")" || return 1
     trap 'if [[ -d "$dir" ]]; then rm -rf -- "$dir"; fi' EXIT
+    # Quick install requires a browser password change even if interrupted before admin creation.
+    if ((quick_install)); then
+        atomic_file "$backup_dir/mode" "$dir/admin-browser-setup" 0600 || return 1
+    fi
     if [[ "$node_config_intent" == explicit ]]; then
         node_import_digest "$node_config" >/dev/null ||
             { die '显式节点配置权限不安全、为空或超过 1 MiB。'; return 1; }

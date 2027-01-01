@@ -33,8 +33,8 @@ final class DashboardController extends Controller
         abort_if(app()->environment('production') && Vite::isRunningHot(), 503, '生产环境无法使用开发资源。');
 
         $user = $request->user();
+        $adminLogin = $request->query('login') === 'admin';
         if (!$user) {
-            $adminLogin = $request->query('login') === 'admin';
             $key = 'portal-captcha:' . $request->ip();
             $captcha = RateLimiter::attempt($key, 30,
                 static fn () => app(CaptchaService::class)->bundle($adminLogin ? 'admin' : 'frontend'));
@@ -54,7 +54,7 @@ final class DashboardController extends Controller
             'current' => ['sometimes', 'integer', 'between:1,10000'],
             'device' => ['nullable', 'string', 'regex:/\A[0-9a-f]{32}\z/'],
         ]);
-        $section = $passwordOnly ? 'security' : ($input['section'] ?? 'dashboard');
+        $section = $passwordOnly || $adminLogin ? 'security' : ($input['section'] ?? 'dashboard');
         $data = compact('user', 'section', 'passwordOnly');
         $page = (int) ($input['page'] ?? 1);
 
@@ -93,9 +93,11 @@ final class DashboardController extends Controller
             $data['trafficTimezone'] = $traffic['timezone'];
             $data['registrationKey'] = (string) Str::uuid();
         } elseif ($section === 'security') {
-            $data['history'] = $passwordOnly ? ['items' => [], 'has_more' => false]
-                : $user->loginHistory($page);
-            $data['historyPage'] = $page;
+            $data['switchAccount'] = $adminLogin && !$user->is_admin;
+            if (!$passwordOnly && !$data['switchAccount']) {
+                $data['history'] = $user->loginHistory($page);
+                $data['historyPage'] = $page;
+            }
         } else {
             $current = (int) ($input['current'] ?? 1);
             $notices = Notice::publishedPage($current);

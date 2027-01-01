@@ -19,7 +19,7 @@ class PassportRoute
             $router->post('/auth/logout', [AuthController::class, 'logout'])->middleware('throttle:60,1,passport-logout');
             $router->get('/auth/token2Login', [AuthController::class, 'token2Login'])->middleware('throttle:15,1,passport-exchange');
             $router->post('/auth/forget', [AuthController::class, 'forget'])->middleware('throttle:5,1,passport-recovery');
-            $router->post('/auth/getQuickLoginUrl', [AuthController::class, 'getQuickLoginUrl']);
+            $router->post('/auth/getQuickLoginUrl', [AuthController::class, 'getQuickLoginUrl'])->middleware('throttle:15,1,passport-quick-login');
             $router->post('/auth/loginWithMailLink', [AuthController::class, 'loginWithMailLink'])->middleware('throttle:5,1,passport-recovery');
             // Comm
             $router->post('/comm/sendEmailVerify', [CommController::class, 'sendEmailVerify'])->middleware('throttle:5,1,passport-recovery');

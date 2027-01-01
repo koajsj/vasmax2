@@ -38,6 +38,7 @@ class UserController extends Controller
     {
         $data = $request->validate(['id' => ['required', 'integer', 'min:1']]);
         DB::transaction(function () use ($data, $request): void {
+            WebCredentials::lockSessionUser($request->user());
             $user = User::lockForUpdate()->findOrFail($data['id']);
             abort_if($user->is_admin || $user->is_staff || $user->closed_at !== null, 403);
             $user->token = bin2hex(random_bytes(16));
@@ -240,20 +241,29 @@ class UserController extends Controller
         $password = $params['password'] ?? null;
         unset($params['id'], $params['password'], $params['password_confirmation']);
 
+        $actor = $request->user();
+        if ((int) $id === (int) $actor->id
+            && ((array_key_exists('email', $params) && $params['email'] !== $actor->email)
+                || (isset($params['username']) && strtolower($params['username']) !== $actor->username))) {
+            $confirmation = $request->validate(['current_password' => ['required', 'string', 'max:1024']]);
+            abort_unless(WebCredentials::verifies($confirmation['current_password'], $actor), 403, '当前密码错误。');
+        }
+
         try {
             DB::transaction(function () use ($id, $params, $password, $credentials, $request): void {
                 $plan = isset($params['plan_id'])
                     ? Plan::whereNull('archived_at')->lockForUpdate()->findOrFail($params['plan_id'])
                     : null;
-                $user = User::lockForUpdate()->findOrFail($id);
+                $actor = WebCredentials::lockSessionUser($request->user());
+                $user = (int) $id === (int) $actor->id ? $actor : User::lockForUpdate()->findOrFail($id);
                 abort_if($user->closed_at !== null, 409);
-                abort_if(($user->is_admin || $user->is_staff) && !$user->is($request->user()), 403);
+                abort_if(($user->is_admin || $user->is_staff) && $user !== $actor, 403);
 
                 if (array_key_exists('banned', $params) && $params['banned'] && ($user->is_admin || $user->is_staff)) {
                     abort(403);
                 }
                 if ($password !== null) {
-                    Gate::forUser($request->user())->authorize('reset-managed-account-password', $user);
+                    Gate::forUser($actor)->authorize('reset-managed-account-password', $user);
                 }
                 if (array_key_exists('email', $params) && $params['email'] === null
                     && (!$user->username || $user->is_admin || $user->is_staff)) {
@@ -274,7 +284,7 @@ class UserController extends Controller
                     }
                 }
                 if ($password !== null) {
-                    $credentials->replace($user, $password, !$user->is_admin && !$user->is_staff);
+                    $credentials->replace($user, $password, true);
                     WebCredentials::record($user, $request->user()->id, 'password_reset_by_admin', $request->ip());
                 } elseif ($user->isDirty(['banned', 'email', 'username', 'is_admin', 'is_staff', 'expired_at'])) {
                     $credentials->revoke($user);
@@ -393,6 +403,8 @@ class UserController extends Controller
                     WebCredentials::record($user, $request->user()->id, 'account_created', $request->ip());
                     $accounts[] = ['email' => $user->email, 'id' => $user->id];
                 }
+                // Hashing a batch may outlive the issuing session. Recheck before commit.
+                WebCredentials::lockSessionUser($request->user());
                 return $accounts;
             });
         } catch (\Illuminate\Database\UniqueConstraintViolationException) {
@@ -452,6 +464,7 @@ class UserController extends Controller
         ]);
 
         $count = DB::transaction(function () use ($request, $data, $credentials): int {
+            WebCredentials::lockSessionUser($request->user());
             $users = User::where('is_admin', false)->where('is_staff', false)
                 ->where('banned', false)->whereNull('closed_at');
             if (isset($data['ids'])) {

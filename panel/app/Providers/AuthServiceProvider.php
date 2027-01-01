@@ -27,8 +27,7 @@ class AuthServiceProvider extends ServiceProvider
 
         Gate::define('reset-managed-account-password', function (User $actor, User $target): bool {
             return AdminAccess::isFull($actor) && $actor->allowsWebLogin() && !$actor->must_change_password
-                && $target->closed_at === null
-                && ((!$target->is_admin && !$target->is_staff) || $actor->is($target));
+                && $target->closed_at === null && !$target->is_admin && !$target->is_staff;
         });
     }
 }

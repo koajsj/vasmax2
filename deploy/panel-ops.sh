@@ -186,13 +186,14 @@ panel_valid_admin_account() {
         [[ "$1" =~ ^[a-z0-9][a-z0-9_.-]{2,63}$ || "$1" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]
 }
 
-panel_initial_config() {
+panel_initial_config() (
     local secret_db secret_root secret_redis app_key app_url hsts=false config_dir state_dir temp workspace buffer_pool mysql_connections mysql_temp_memory redis_memory
     config_dir="$deploy_config/panel"; state_dir="$deploy_state/panel"
     [ ! -e "$config_dir/panel.env" ] && [ ! -e "$state_dir/.owner" ] || { panel_fail '检测到已有面板配置，拒绝覆盖。'; return 1; }
     private_directory "$config_dir" && private_directory "$state_dir" || return 1
     install -d -m 0750 -o 1000 -g 1000 "$state_dir/storage" "$state_dir/storage/app/public" "$state_dir/storage/framework/cache/data" "$state_dir/storage/framework/sessions" "$state_dir/storage/framework/views" "$state_dir/storage/logs/supervisor" "$state_dir/storage/theme" || return 1
     workspace="$(mktemp -d "$deploy_config/.initial-panel.XXXXXXXX")" || return 1
+    trap 'if [[ -d "$workspace" ]]; then rm -rf -- "$workspace"; fi' EXIT
     secret_db=$(openssl rand -hex 32) && secret_root=$(openssl rand -hex 32) && secret_redis=$(openssl rand -hex 32) && app_key=$(openssl rand -base64 32) || return 1
     app_url="https://$panel_domain"
     [[ "$panel_web_mode" != nginx ]] || hsts=true
@@ -263,13 +264,13 @@ LIMITS
     fi
     chown root:1000 "$temp" && chmod 0640 "$temp" || return 1
     temp="$workspace/mysql-root.env"
-    printf 'MYSQL_ROOT_PASSWORD=%s\n' "$secret_root" > "$temp"
+    printf 'MYSQL_ROOT_PASSWORD=%s\n' "$secret_root" > "$temp" || return 1
     chmod 0600 "$temp" || return 1
     temp="$workspace/redis.conf"
-    printf 'bind 0.0.0.0\nprotected-mode yes\nrequirepass %s\nappendonly yes\nmaxmemory %s\nmaxmemory-policy noeviction\ndir /data\n' "$secret_redis" "$redis_memory" > "$temp"
+    printf 'bind 0.0.0.0\nprotected-mode yes\nrequirepass %s\nappendonly yes\nmaxmemory %s\nmaxmemory-policy noeviction\ndir /data\n' "$secret_redis" "$redis_memory" > "$temp" || return 1
     chmod 0644 "$temp" && sync -f "$workspace" && mv -T -- "$workspace" "$config_dir" &&
         sync "$deploy_config" && panel_write_owner
-}
+)
 
 panel_write_owner() {
     local owner
@@ -758,20 +759,17 @@ panel_install_admin() {
     local setup_intent="$pending/admin-browser-setup"
     local LC_ALL=C
     login="$admin_account"
-    if ((resume_initialization)) && [[ -e "$setup_intent" || -L "$setup_intent" ]]; then
+    if ((quick_install)) || { ((resume_initialization)) && [[ -e "$setup_intent" || -L "$setup_intent" ]]; }; then
         secret_file "$setup_intent" && cmp -s -- "$backup_dir/mode" "$setup_intent" ||
             { panel_fail '首装网页改密记录无法核对。请保留待恢复目录。'; return 1; }
-        browser_setup=1
-    elif ((quick_install)); then
         browser_setup=1
     elif ((wizard)) && [[ -t 1 ]]; then
         printf '在网站里设置正式管理员密码？临时登录凭据只显示在此终端。[y/N]：' >&2
         IFS= read -r choice || return 1
-        if [[ "$choice" == [yY] ]]; then browser_setup=1; fi
-    fi
-    if ((browser_setup && !resume_initialization)); then
-        # Persist the choice before reading or displaying credentials.
-        atomic_file "$backup_dir/mode" "$setup_intent" 0600 || return 1
+        if [[ "$choice" == [yY] ]]; then
+            atomic_file "$backup_dir/mode" "$setup_intent" 0600 || return 1
+            browser_setup=1
+        fi
     fi
     if [[ -n "$admin_password_file" ]]; then
         admin_password="$(cat -- "$admin_password_file")" || return 1
@@ -853,12 +851,12 @@ panel_wait_ready() {
     local attempt host port status
     host="$(panel_web_primary_host)" && port="$(panel_env PANEL_PORT)" || return 1
     for ((attempt=0; attempt < 40; attempt++)); do
-        if status="$(curl --fail --silent --max-time 3 --noproxy '*' -H "Host: $host" \
+        if panel_compose exec -T panel /usr/bin/supervisorctl -c /etc/supervisor/conf.d/supervisord.conf \
+                status 'octane:*' 'horizon:*' scheduler >/dev/null 2>&1 &&
+            status="$(curl --fail --silent --max-time 3 --noproxy '*' -H "Host: $host" \
                 -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Port: 443' \
                 --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:${port:-7001}/account")" &&
-            [[ "$status" == 200 ]] &&
-            panel_compose exec -T panel /usr/bin/supervisorctl -c /etc/supervisor/conf.d/supervisord.conf \
-                status 'octane:*' 'horizon:*' scheduler >/dev/null 2>&1; then
+            [[ "$status" == 200 ]]; then
             panel_log '面板本机 HTTP 与工作进程检查通过。'
             return 0
         fi

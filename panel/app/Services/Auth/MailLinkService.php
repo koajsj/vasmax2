@@ -4,6 +4,7 @@ namespace App\Services\Auth;
 
 use App\Jobs\SendEmailJob;
 use App\Models\User;
+use App\Services\AuthService;
 use App\Utils\CacheKey;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
@@ -28,7 +29,7 @@ class MailLinkService
 
         $code = Str::random(48);
         try {
-            $link = $this->issue($user, $code, $redirect, 300);
+            $link = $this->issue($user, $code, $redirect, 300, null);
             SendEmailJob::dispatch([
                 'email' => $user->email,
                 'subject' => __('Login to :name', ['name' => admin_setting('app_name', 'XBoard')]),
@@ -48,9 +49,11 @@ class MailLinkService
         return [true, true];
     }
 
-    public function makeUrl(User $user, ?string $redirect, int $ttl = 60): ?string
+    public function makeUrl(User $user, ?string $redirect, int $ttl = 60): string
     {
-        return self::eligible($user) ? $this->issue($user, Str::random(48), $redirect, $ttl) : null;
+        $session = $user->currentAccessToken();
+        abort_unless(self::eligible($user) && $session, 403, '此账号不能使用快捷登录。');
+        return $this->issue($user, Str::random(48), $redirect, $ttl, $session->getKey());
     }
 
     private static function eligible(User $user): bool
@@ -58,11 +61,12 @@ class MailLinkService
         return $user->exists && !$user->is_admin && $user->allowsWebLogin() && !$user->must_change_password;
     }
 
-    private function issue(User $user, #[\SensitiveParameter] string $code, ?string $redirect, int $ttl): string
+    private function issue(User $user, #[\SensitiveParameter] string $code, ?string $redirect, int $ttl, ?int $issuerSessionId): string
     {
         abort_unless(Cache::put(CacheKey::get('TEMP_TOKEN', $code), [
             'user_id' => $user->id,
             'version' => (int) $user->web_session_version,
+            'issuer_session_id' => $issuerSessionId,
         ], $ttl), 503, '登录链接暂不可用。');
 
         return $this->loginUrl($code, $redirect);
@@ -82,14 +86,23 @@ class MailLinkService
             ? $redirect : 'dashboard';
     }
 
-    public function handleTokenLogin(#[\SensitiveParameter] string $token): ?User
+    public function exchange(#[\SensitiveParameter] string $token, ?string $ip): ?array
     {
         $key = CacheKey::get('TEMP_TOKEN', $token);
         $data = WebCredentials::consumeChallenge($key);
-        $id = is_array($data) ? ($data['user_id'] ?? null) : $data;
-        $version = is_array($data) ? ($data['version'] ?? null) : 0;
-        $user = $id ? User::find($id) : null;
+        // Older tickets do not distinguish emailed links from session-issued links.
+        if (!is_array($data) || !array_key_exists('issuer_session_id', $data)) {
+            return null;
+        }
+        $issuer = $data['issuer_session_id'];
+        if ($issuer === null && !(int) admin_setting('login_with_mail_link_enable')) {
+            return null;
+        }
+        $user = User::find($data['user_id']);
+        if (!$user || !self::eligible($user) || $user->web_session_version !== $data['version']) {
+            return null;
+        }
 
-        return $user && self::eligible($user) && $user->web_session_version === $version ? $user : null;
+        return (new AuthService($user))->generateAuthData($ip, $issuer);
     }
 }

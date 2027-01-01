@@ -135,11 +135,10 @@ class UserService
      */
     public function getUserTrafficInfo(User $user): array
     {
-        // 检查是否需要重置流量
-        app(TrafficResetService::class)->checkAndReset($user, TrafficResetLog::SOURCE_USER_ACCESS);
-
-        // 重新获取用户数据（可能已被重置）
-        $user->refresh();
+        // A successful reset already returned the locked account snapshot.
+        if (!app(TrafficResetService::class)->checkAndReset($user, TrafficResetLog::SOURCE_USER_ACCESS)) {
+            $user->refresh();
+        }
 
         return [
             'upload' => $user->u ?? 0,

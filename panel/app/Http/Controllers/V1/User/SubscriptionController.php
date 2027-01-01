@@ -4,7 +4,6 @@ namespace App\Http\Controllers\V1\User;
 
 use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
-use App\Models\User;
 use App\Services\Auth\WebCredentials;
 use App\Services\SubscriptionCatalog;
 use BaconQrCode\Common\ErrorCorrectionLevel;
@@ -26,30 +25,25 @@ class SubscriptionController extends Controller
         return $this->success($this->catalog->forUser($request->user('sanctum'), $request));
     }
 
-    public function reset(Request $request): JsonResponse
+    public function reset(Request $request, bool $includeCatalog = true): JsonResponse
     {
         $data = $request->validate(['current_password' => ['required', 'string', 'max:4096']]);
         $user = $request->user('sanctum');
-        $catalog = DB::transaction(function () use ($request, $user, $data): array {
-            $locked = User::lockForUpdate()->findOrFail($user->id);
-            if (!$locked->allowsWebLogin() || $locked->must_change_password
-                || $locked->web_session_version !== $user->web_session_version) {
-                throw new ApiException('账户目前无法重置订阅链接', 403);
-            }
-            if (!WebCredentials::verifies($data['current_password'], $locked)) {
-                throw new ApiException('当前密码错误', 403);
-            }
-
+        if (!WebCredentials::verifies($data['current_password'], $user)) {
+            throw new ApiException('当前密码错误', 403);
+        }
+        $result = DB::transaction(function () use ($request, $user, $includeCatalog): array|bool {
+            $locked = WebCredentials::lockSessionUser($user);
             $locked->token = bin2hex(random_bytes(16));
             $locked->subscription_updated_at = time();
             if (!$locked->save()) {
                 throw new ApiException('重置订阅链接失败', 500);
             }
             WebCredentials::record($locked, $locked->id, 'subscription_token_rotated', $request->ip());
-            return $this->catalog->forUser($locked, $request);
+            return $includeCatalog ? $this->catalog->forUser($locked, $request) : true;
         });
 
-        return $this->success($catalog);
+        return $this->success($result);
     }
 
     public function share(Request $request): JsonResponse

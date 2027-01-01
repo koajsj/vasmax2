@@ -80,7 +80,8 @@ export function InitialSetup({ request, onCreateUser, onNodes }: {
                     pattern="[0-9a-f]{64}" value={code} onChange={(event) => setCode(event.target.value)} />
             </label>
             <Button disabled={busy} type="submit">开始设置</Button>
-            <p className="subtle">代码用过或过期后，可在服务器终端运行 <code>install.sh vps setup-code</code> 获取新代码。</p>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => void load()}>重新检查设置状态</Button>
+            <p className="subtle">提交后没收到结果，先重新检查。若仍需代码，在 VPS 终端运行 <code>sudo bash /var/lib/vasmax2/current/install.sh vps setup-code</code> 获取新代码。</p>
         </form>}
         {state?.status === "open" && <>
             <h2>第 {shownStep} 步，共 4 步</h2>
@@ -89,7 +90,7 @@ export function InitialSetup({ request, onCreateUser, onNodes }: {
                 <p>{state.node_name ?? "节点资料不可用"} · {state.protocol ?? "协议未知"} · {
                     state.node_status === "applied" ? "节点已确认" : state.node_status === "failed" ? "节点报告应用失败" : "等待节点确认"
                 }</p>
-                <p>{state.plan ? `${state.plan.name} · ${state.plan.transfer_enable} GiB · ${state.plan.device_limit ?? "不限"} 台设备` : "访问策略不可用"}</p>
+                <p>{state.plan ? `${state.plan.name} · ${state.plan.transfer_enable} GiB · ${state.plan.device_limit ? `${state.plan.device_limit} 台设备` : "设备数不限"}` : "访问策略不可用"}</p>
                 {activeStep === 1 && <Button variant="outline" onClick={onNodes}>查看节点</Button>}
             </>}
             {shownStep === 2 && <>

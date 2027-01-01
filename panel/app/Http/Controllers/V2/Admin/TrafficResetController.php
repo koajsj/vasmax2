@@ -147,6 +147,7 @@ class TrafficResetController extends Controller
     $data = $request->validate([
       'user_id' => 'required|integer|exists:v2_user,id',
       'confirm' => 'required|accepted',
+      'expected_reset_count' => 'sometimes|integer|min:0',
       'reason' => 'nullable|string|max:255',
     ]);
 
@@ -157,10 +158,9 @@ class TrafficResetController extends Controller
     }
 
     $success = $this->trafficResetService->manualReset($user, [
-      'admin_id' => $request->user()->id,
-      'expected_reset_count' => (int) $user->reset_count,
+      'expected_reset_count' => (int) ($data['expected_reset_count'] ?? $user->reset_count),
       'reason' => $data['reason'] ?? null,
-    ]);
+    ], $request->user());
     if (!$success) {
       return response()->json(['message' => __('traffic_reset.reset_failed')], 409);
     }
@@ -170,6 +170,7 @@ class TrafficResetController extends Controller
       'data' => [
         'user_id' => $user->id,
         'email' => $user->email,
+        'reset_count' => (int) $user->reset_count,
         'reset_time' => CarbonImmutable::createFromTimestamp($user->last_reset_at, config('app.timezone')),
         'next_reset_at' => $user->next_reset_at,
       ],

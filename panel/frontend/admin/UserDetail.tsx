@@ -39,6 +39,9 @@ export function UserDetail({
     onAudit, onChanged, onDevicePolicy, onMessage,
 }: UserDetailProps) {
     const registration = React.useRef<{ intent: string; key: string } | null>(null);
+    const privileged = detail.is_admin || detail.is_staff;
+    const editable = !privileged && detail.state !== "closed";
+    const canIssueCredentials = editable && detail.state === "active";
     return <>
         <div className="toolbar wrap">
             <Button
@@ -55,12 +58,7 @@ export function UserDetail({
             <span className="status">
                 {stateLabel(detail.state)}
             </span>
-            <Button
-                variant="outline"
-                onClick={onEdit}
-            >
-                编辑
-            </Button>
+            {editable && <Button variant="outline" onClick={onEdit}>编辑</Button>}
             <Button
                 variant="outline"
                 onClick={onConnections}
@@ -193,13 +191,10 @@ export function UserDetail({
             </section>
             <section className="panel">
                 <h2>账号操作</h2>
+                {privileged && <p>请由账号本人在个人中心的「账户安全」中验证当前密码后改密。</p>}
+                {detail.state === "closed" && <p>账号已关闭，不能恢复。历史记录仍可查阅。</p>}
                 <div className="actions">
-                    <Button
-                        variant="outline"
-                        onClick={onResetPassword}
-                    >
-                        重置登录密码
-                    </Button>
+                    {editable && <Button variant="outline" onClick={onResetPassword}>重置登录密码</Button>}
                     <Button
                         variant="outline"
                         onClick={() =>
@@ -224,7 +219,7 @@ export function UserDetail({
                     >
                         检查订阅状态
                     </Button>
-                    <Button
+                    {editable && <Button
                         variant="outline"
                         onClick={() =>
                             void action(
@@ -239,8 +234,8 @@ export function UserDetail({
                         }
                     >
                         重置订阅令牌
-                    </Button>
-                    <Button
+                    </Button>}
+                    {detail.can_reset_traffic && <Button
                         variant="outline"
                         onClick={() =>
                             void action(
@@ -250,25 +245,25 @@ export function UserDetail({
                                     expected_reset_count:
                                         detail.reset_count,
                                 },
-                                "重置当前账号流量统计？历史审计记录将保留。",
-                                "流量重置请求已完成。",
+                                "清零账号的累计上传和下载？日、月配额用量和历史记录会保留。",
+                                "累计用量已清零，节点同步状态请另行确认。",
                             )
                         }
                     >
                         重置流量
-                    </Button>
+                    </Button>}
                     <Button
                         variant="outline"
                         onClick={onAudit}
                     >
                         查看访问记录
                     </Button>
-                    {[
+                    {editable && [
                         "active",
                         "suspended",
                         "banned",
                         "closed",
-                    ].map((s) => (
+                    ].filter((s) => s !== detail.state && !(s === "active" && detail.state === "expired")).map((s) => (
                         <Button
                             key={s}
                             variant={
@@ -298,7 +293,9 @@ export function UserDetail({
                                     },
                                     s === "banned"
                                         ? "封锁账号并撤权？旧会话和订阅会立即失效，旧代理凭据等节点应用后失效。恢复账号不会恢复旧凭据。"
-                                        : `确认将账号设为${stateLabel(s)}？节点可能仍在同步。`,
+                                        : s === "closed"
+                                            ? "永久关闭账号并撤销凭证？关闭后不能恢复，历史记录会保留。"
+                                            : `确认将账号设为${stateLabel(s)}？节点可能仍在同步。`,
                                     s === "banned"
                                         ? "面板已封锁并撤销旧凭据。节点等待同步，已有连接尚未确认断开。"
                                         : "账号状态已保存，等待节点确认。",
@@ -409,7 +406,7 @@ export function UserDetail({
                 </div>
             </section>
         )}
-        <section className="panel">
+        {!privileged && <section className="panel">
             <div className="panel-head">
                 <div>
                     <h2>设备</h2>
@@ -417,6 +414,7 @@ export function UserDetail({
                 </div>
                 <Button
                     variant="outline"
+                    disabled={!canIssueCredentials}
                     onClick={() => {
                         const name =
                             window.prompt("设备名称（上次结果不明时请重填相同名称和类型）");
@@ -431,7 +429,7 @@ export function UserDetail({
                             if (registration.current?.intent !== intent) {
                                 registration.current = { intent, key: crypto.randomUUID() };
                             }
-                            await send(
+                            const device = await send(
                                 `${prefix}/user/${detail.id}/devices`,
                                 { name, type },
                                 "POST",
@@ -439,9 +437,14 @@ export function UserDetail({
                                     "Idempotency-Key": registration.current.key,
                                 },
                             );
+                            if (!device?.id) throw new Error("未收到设备编号，请先核对列表再重试。");
                             registration.current = null;
                             onChanged();
-                        }, "设备已登记，等待节点同步。");
+                            if (device.status !== "enabled") {
+                                throw new Error("此前登记的设备已停用或撤销，本次没有新建设备。请核对列表。");
+                            }
+                            onMessage(device.node_sync_confirmed ? "设备已登记，节点已确认。" : "设备已登记，等待节点同步。");
+                        });
                     }}
                 >
                     添加设备
@@ -484,7 +487,7 @@ export function UserDetail({
                                         {d.type} · {d.id}
                                     </small>
                                 </td>
-                                <td>{d.status}</td>
+                                <td>{d.status === "enabled" ? "已启用" : "已停用"}</td>
                                 <td>
                                     {d.status !== "enabled" && !d.node_sync_confirmed && "撤销待确认 · "}
                                     {rateStatus(d.node_sync_status)}
@@ -565,6 +568,7 @@ export function UserDetail({
                                 <td>
                                     <div className="inline-actions">
                                         <button
+                                            disabled={!editable}
                                             onClick={() =>
                                                 void run(
                                                     async () =>
@@ -600,6 +604,7 @@ export function UserDetail({
                                             改名
                                         </button>
                                         <button
+                                            disabled={!canIssueCredentials && d.status !== "enabled"}
                                             onClick={() =>
                                                 void action(
                                                     `${prefix}/user/${detail.id}/devices/${d.id}/state`,
@@ -625,10 +630,7 @@ export function UserDetail({
                                                 : "恢复"}
                                         </button>
                                         <button
-                                            disabled={
-                                                d.status !==
-                                                "enabled"
-                                            }
+                                            disabled={!canIssueCredentials || d.status !== "enabled"}
                                             onClick={() =>
                                                 void action(
                                                     `${prefix}/user/${detail.id}/devices/${d.id}/rotate`,
@@ -672,7 +674,7 @@ export function UserDetail({
             </>}
             {devicesRead.error && detailDevicePage > 1 &&
                 <Button variant="ghost" onClick={() => setDetailDevicePage((n) => n - 1)}>返回上一页</Button>}
-        </section>
+        </section>}
 
     </>;
 }
