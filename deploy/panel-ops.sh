@@ -815,6 +815,7 @@ panel_install_admin() {
         if ((clone $admins)->exists()) {
             $existing = $admins->where($email === null ? "username" : "email", $account)->first();
             if (getenv("RESUME_INITIALIZATION") !== "1" || $existing === null
+                || !App\Services\Auth\AdminAccess::isFull($existing) || !$existing->allowsWebLogin()
                 || !App\Services\Auth\WebCredentials::verifies($password, $existing)) {
                 fwrite(STDERR, "已存在管理员，停止初始化。\n"); exit(1);
             }
@@ -1022,7 +1023,7 @@ panel_activate() {
         if [[ "$init_panel" == 1 ]]; then
             panel_compose run --rm -T --no-deps --entrypoint php panel /www/artisan migrate --force \
                 >/dev/null 2>&1 || { panel_fail '首次迁移未完成。'; return 1; }
-            panel_install_admin || { panel_fail '初始化管理员或插件失败。'; return 1; }
+            panel_install_admin || { panel_fail '管理员或插件初始化未完成。续装时请使用可登录的完整权限管理员及其当前密码，保留原配置。'; return 1; }
             temp="$(mktemp "$deploy_config/panel/.panel.env.XXXXXX")" || return 1
             sed 's/^INSTALLED=false$/INSTALLED=true/' "$deploy_config/panel/panel.env" >"$temp" &&
                 panel_commit_env "$temp" "$deploy_config/panel/panel.env" || return 1

@@ -65,20 +65,23 @@ class TrafficResetService
         $oldTotal = $oldUpload + $oldDownload;
 
         $method = $this->methodFor($user->plan);
-        $nextResetTime = $this->nextForMethod($user, $method);
+        $resetAt = Carbon::now(config('app.timezone'));
+        $nextResetTime = $this->nextForMethod($user, $method, $resetAt);
         if ($scheduled && $nextResetTime === null) {
-          $user->update(['next_reset_at' => null]);
+          if (!$user->update(['next_reset_at' => null])) {
+            throw new \RuntimeException('Traffic reset schedule was not cleared');
+          }
           return null;
         }
 
         if (!$user->update([
           'u' => 0,
           'd' => 0,
-          'last_reset_at' => time(),
+          'last_reset_at' => $resetAt->timestamp,
           'reset_count' => $user->reset_count + 1,
           'next_reset_at' => $nextResetTime ? $nextResetTime->timestamp : null,
         ])) {
-          return null;
+          throw new \RuntimeException('Traffic reset was not saved');
         }
 
         $this->recordResetLog($user, [
@@ -148,22 +151,27 @@ class TrafficResetService
     }
   }
 
-  public function rescheduleUser(User $user, ?int $method = null): void
+  public function rescheduleUser(User $user, ?int $method = null): bool
   {
     $method ??= $this->methodFor($user->plan);
-    // A policy or expiry edit must not consume a due reset without recording it.
-    if ($method !== Plan::RESET_TRAFFIC_NEVER && $user->next_reset_at !== null && $user->next_reset_at <= time()) {
-      return;
+    // Recalculation must not consume a due reset without recording it.
+    $now = Carbon::now(config('app.timezone'));
+    if ($method !== Plan::RESET_TRAFFIC_NEVER && $user->next_reset_at !== null && $user->next_reset_at <= $now->timestamp) {
+      return false;
     }
-    $user->next_reset_at = $this->nextForMethod($user, $method)?->timestamp;
-    if ($user->isDirty('next_reset_at')) {
-      $user->saveOrFail();
+    $user->next_reset_at = $this->nextForMethod($user, $method, $now)?->timestamp;
+    if (!$user->isDirty('next_reset_at')) {
+      return false;
     }
+    if (!$user->saveOrFail()) {
+      throw new \RuntimeException('Traffic reset schedule was not saved');
+    }
+    return true;
   }
 
-  private function nextForMethod(User $user, int $resetMethod): ?Carbon
+  private function nextForMethod(User $user, int $resetMethod, ?Carbon $now = null): ?Carbon
   {
-    $now = Carbon::now(config('app.timezone'));
+    $now ??= Carbon::now(config('app.timezone'));
 
     return match ($resetMethod) {
       Plan::RESET_TRAFFIC_FIRST_DAY_MONTH => $this->getNextMonthFirstDay($now),
@@ -252,10 +260,10 @@ class TrafficResetService
    */
   private function recordResetLog(User $user, array $data): void
   {
-    TrafficResetLog::create([
+    $log = new TrafficResetLog([
       'user_id' => $user->id,
       'reset_type' => $data['reset_type'],
-      'reset_time' => now(),
+      'reset_time' => $user->last_reset_at,
       'old_upload' => $data['old_upload'],
       'old_download' => $data['old_download'],
       'old_total' => $data['old_total'],
@@ -265,6 +273,9 @@ class TrafficResetService
       'trigger_source' => $data['trigger_source'],
       'metadata' => $data['metadata'] ?? null,
     ]);
+    if (!$log->save()) {
+      throw new \RuntimeException('Traffic reset log was not saved');
+    }
   }
 
   private function resetType(int $resetMethod): string

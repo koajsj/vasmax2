@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Server;
 use App\Models\StatServer;
 use App\Models\VasmaXNodeCredential;
+use App\Services\Auth\WebCredentials;
+use App\Services\ServerService;
 use App\Services\VasmaX\AccountPolicy;
 use App\Services\VasmaX\FlowPolicy;
 use App\Services\VasmaX\TrafficCutover;
@@ -13,7 +15,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rule;
 
 final class VasmaXMaintenanceController extends Controller
 {
@@ -43,7 +44,7 @@ final class VasmaXMaintenanceController extends Controller
             'managed' => $managed,
             'mode' => FlowPolicy::enforcementMode($credential, $state),
             'online' => $managed ? $credential->last_seen_at >= $now - 180 && $credential->last_seen_at <= $now : null,
-            'flow_accounting' => $this->usesFlowAccounting($credential),
+            'flow_accounting' => ServerService::usesFlowAccounting($credential),
             'traffic_cutover_pending' => $managed && TrafficCutover::pending($credential, $node),
             'maintenance_available' => $managed && $core !== null && (bool) config('vasmax.require_flow_core'),
             'drained' => $node->vasmax_drained_at !== null,
@@ -69,25 +70,27 @@ final class VasmaXMaintenanceController extends Controller
         $data = $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:100', 'regex:/\A[^\p{Cc}]+\z/u'],
             'show' => ['sometimes', 'boolean'],
-            'rate' => ['sometimes', 'required', 'numeric', 'between:0,1000'],
+            'rate' => ['sometimes', 'required', 'numeric', 'between:0,' . Server::MAX_TRAFFIC_RATE],
             'group_ids' => ['sometimes', 'list', 'max:100'],
-            'group_ids.*' => ['integer', 'distinct', Rule::exists('v2_server_group', 'id')],
+            'group_ids.*' => ['integer', 'distinct', 'min:1'],
             'route_ids' => ['sometimes', 'list', 'max:100'],
-            'route_ids.*' => ['integer', 'distinct', Rule::exists('v2_server_route', 'id')],
+            'route_ids.*' => ['integer', 'distinct', 'min:1'],
         ]);
         if (isset($data['group_ids'])) {
             $data['group_ids'] = array_map('strval', $data['group_ids']);
         }
-        DB::transaction(function () use ($id, $data): void {
+        DB::transaction(function () use ($request, $id, $data): void {
+            ServerService::lockNodeReferences($data);
             // Signed flow ingestion and key rotation also lock credentials before the node.
             $credential = isset($data['rate'])
                 ? VasmaXNodeCredential::whereKey($id)->lockForUpdate()->first(['server_id', 'flow_journal_from'])
                 : null;
             $node = Server::lockForUpdate()->findOrFail($id);
+            WebCredentials::lockSessionUser($request->user());
             if (isset($data['rate']) && (float) $data['rate'] !== (float) $node->rate) {
-                abort_if($this->usesFlowAccounting($credential), 422, '托管核心使用自身计量口径扣减额度，旧节点倍率不可在此模式下修改。');
+                abort_if(ServerService::usesFlowAccounting($credential), 422, '托管核心使用自身计量口径扣减额度，旧节点倍率不可在此模式下修改。');
             }
-            $node->update($data);
+            abort_unless($node->update($data), 500, '节点配置保存失败。');
         });
         return $this->show($id);
     }
@@ -95,8 +98,9 @@ final class VasmaXMaintenanceController extends Controller
     public function maintenance(Request $request, int $id): JsonResponse
     {
         $data = $request->validate(['drained' => ['required', 'boolean']]);
-        DB::transaction(function () use ($id, $data): void {
+        DB::transaction(function () use ($request, $id, $data): void {
             $node = Server::lockForUpdate()->findOrFail($id);
+            WebCredentials::lockSessionUser($request->user());
             abort_unless(config('vasmax.require_flow_core') && FlowPolicy::requiredCore($node) !== null
                 && VasmaXNodeCredential::whereKey($id)->whereNull('revoked_at')->exists(),
                 409, '节点维护需要启用强制托管核心并配置签名身份。');
@@ -111,10 +115,5 @@ final class VasmaXMaintenanceController extends Controller
             }
         });
         return $this->show($id);
-    }
-
-    private function usesFlowAccounting(?VasmaXNodeCredential $credential): bool
-    {
-        return (bool) config('vasmax.require_flow_core') || $credential?->flow_journal_from !== null;
     }
 }

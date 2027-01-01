@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Server;
+use App\Models\ServerGroup;
 use App\Models\ServerRoute;
 use App\Models\User;
 use App\Models\VasmaXNodeCredential;
@@ -17,6 +18,23 @@ use Illuminate\Support\Facades\Log;
 
 class ServerService
 {
+    // JSON references have no foreign keys. Hold their rows through the node write.
+    public static function lockNodeReferences(array $data): void
+    {
+        foreach (['group_ids' => ServerGroup::class, 'route_ids' => ServerRoute::class] as $key => $model) {
+            $ids = $data[$key] ?? [];
+            if ($ids === []) {
+                continue;
+            }
+            $rows = $model::whereIntegerInRaw('id', $ids)->orderBy('id')->sharedLock()->get(['id']);
+            abort_unless($rows->count() === count($ids), 409, '权限组或路由已变化，请刷新后再保存。');
+        }
+    }
+
+    public static function usesFlowAccounting(?VasmaXNodeCredential $credential): bool
+    {
+        return (bool) config('vasmax.require_flow_core') || $credential?->flow_journal_from !== null;
+    }
 
     /**
      * 获取所有服务器列表

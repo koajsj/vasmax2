@@ -4,6 +4,7 @@ namespace App\Http\Controllers\V2\Admin\Server;
 
 use App\Models\Server;
 use App\Models\VasmaXNodeCredential;
+use App\Services\Auth\WebCredentials;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -45,17 +46,18 @@ final class VasmaXCredentialController
     public function provision(Request $request, string $serverId): JsonResponse
     {
         $secret = $this->readKey($request);
-        $credential = DB::transaction(function () use ($serverId, $secret): VasmaXNodeCredential {
+        $credential = DB::transaction(function () use ($request, $serverId, $secret): VasmaXNodeCredential {
             $credential = VasmaXNodeCredential::query()->lockForUpdate()->find($serverId);
             $server = Server::query()->lockForUpdate()->findOrFail($serverId, ['id']);
             $credential ??= VasmaXNodeCredential::query()->lockForUpdate()->find($server->id) ?? new VasmaXNodeCredential();
+            WebCredentials::lockSessionUser($request->user());
             $credential->server_id = $server->id;
             $credential->key_id = Str::uuid()->toString();
             $credential->secret = $secret;
             $credential->revoked_at = null;
             $credential->last_seen_at = null;
             $credential->capabilities = null;
-            $credential->save();
+            abort_unless($credential->save(), 500, '节点凭据变更未保存。');
             DB::table('v2_vasmax_node_nonces')->where('server_id', $server->id)->delete();
             DB::table('v2_vasmax_node_apply_state')->where('server_id', $server->id)->delete();
             DB::table('v2_vasmax_node_account_apply')->where('server_id', $server->id)
@@ -73,12 +75,13 @@ final class VasmaXCredentialController
     public function revoke(Request $request, string $serverId): JsonResponse
     {
         $this->requireSecureRequest($request);
-        $credential = DB::transaction(function () use ($serverId): VasmaXNodeCredential {
+        $credential = DB::transaction(function () use ($request, $serverId): VasmaXNodeCredential {
             $credential = VasmaXNodeCredential::query()->lockForUpdate()->findOrFail($serverId);
             $server = Server::query()->lockForUpdate()->findOrFail($serverId, ['id']);
+            WebCredentials::lockSessionUser($request->user());
             $credential->secret = null;
             $credential->revoked_at ??= now()->timestamp;
-            $credential->save();
+            abort_unless($credential->save(), 500, '节点凭据变更未保存。');
             DB::table('v2_vasmax_node_nonces')->where('server_id', $server->id)->delete();
             DB::table('v2_vasmax_node_apply_state')->where('server_id', $server->id)->delete();
             DB::table('v2_vasmax_node_account_apply')->where('server_id', $server->id)

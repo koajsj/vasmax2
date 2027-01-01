@@ -1450,10 +1450,15 @@ function App() {
     ) {
         if (!window.confirm(confirmation)) return;
         await run(async () => {
-            await send(url, body, method);
-            setMessage(success);
+            const result = await send(url, body, method);
             setReadRevision((n) => n + 1);
             if (detail) loadDetail(detail.id);
+            if (result?.node_sync_failed) {
+                throw new Error(result.status === "enabled"
+                    ? "设备已保存，有节点报告应用失败。请检查节点配置。"
+                    : "有节点报告撤销失败，旧凭证可能仍有效。请检查节点。");
+            }
+            setMessage(success);
         });
     }
     async function saveAccount(action: AccountAction, data: RecordValue) {

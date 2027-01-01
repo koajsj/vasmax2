@@ -29,7 +29,7 @@ class PlanSave extends FormRequest
             'content' => ['nullable', 'string', 'max:16000'],
             'reset_traffic_method' => ['nullable', Rule::in([0, 1, 2, 3, 4])],
             'transfer_enable' => 'integer|required|between:1,8388607',
-            'group_id' => ['required', 'integer', Rule::exists('v2_server_group', 'id')],
+            'group_id' => ['required', 'integer', 'min:1'],
             'speed_limit' => 'integer|nullable|between:0,100000',
             'upload_mbps' => 'integer|nullable|between:0,100000',
             'download_mbps' => 'integer|nullable|between:0,100000',

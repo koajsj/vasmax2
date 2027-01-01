@@ -61,11 +61,11 @@ final class DeviceTelemetry
                     && (!$enabled || (int) $receipt->credential_version === $device->credential_version);
                 $status = match (true) {
                     !$node => 'unavailable',
+                    $matches && $receipt->status === 'failed' => 'failed',
                     $node->last_seen_at < $now - 180 || $node->last_seen_at > $now => 'pending',
                     $enabled && $managed && ($subjects?->get('') !== $serverCores[$serverId]
                         || $subjects?->get($device->id) !== $serverCores[$serverId]) => 'pending',
                     $matches && $receipt->status === 'applied' => 'applied',
-                    $matches && $receipt->status === 'failed' => 'failed',
                     default => 'pending',
                 };
                 $statuses[] = [
@@ -78,18 +78,20 @@ final class DeviceTelemetry
 
             $states = array_column($statuses, 'status');
             $applied = count(array_filter($states, fn ($s) => $s === 'applied'));
+            $failed = in_array('failed', $states, true);
             $status = match (true) {
                 !$states || !array_diff($states, ['unavailable']) => 'unavailable',
                 $allowed && $applied === count($states) && !in_array(true, array_column($statuses, 'desired_enabled'), true) => 'unavailable',
                 $applied === count($states) => 'applied',
                 $applied > 0 => 'partial',
-                in_array('failed', $states, true) => 'failed',
+                $failed => 'failed',
                 default => 'pending',
             };
             $sample = $traffic->get($device->id);
             $lastFlow = $flow->get($device->id)?->last_observed_at;
             return array_replace($device->registryData(), [
                 'node_sync_status' => $status,
+                'node_sync_failed' => $failed,
                 'node_sync_confirmed' => $status === 'applied',
                 'last_seen_at' => $lastFlow !== null || $sample
                     ? max((int) $lastFlow, (int) $sample?->last_traffic_at) : null,

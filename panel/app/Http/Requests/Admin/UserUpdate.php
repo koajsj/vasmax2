@@ -26,6 +26,7 @@ class UserUpdate extends FormRequest
             'plan_id' => 'nullable|integer',
             'is_admin' => 'missing',
             'is_staff' => 'missing',
+            'reset_count' => ['sometimes', 'integer', 'min:0'],
             'u' => ['integer', 'between:0,9007199254740991'],
             'd' => ['integer', 'between:0,9007199254740991'],
             'remarks' => 'nullable|string|max:1000',

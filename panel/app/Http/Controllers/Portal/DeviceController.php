@@ -68,6 +68,11 @@ final class DeviceController
         if ($request->routeIs('portal.devices.store') && $device['status'] !== 'enabled') {
             return $back->withErrors(['portal' => '此前登记的设备已停用或撤销，本次没有新建设备。请核对列表。']);
         }
+        if ($device['node_sync_failed']) {
+            return $back->withErrors(['portal' => $device['status'] === 'enabled'
+                ? '设备已保存，有节点报告应用失败。请联系管理员检查节点配置。'
+                : '面板已停止发放凭证，有节点报告撤销失败。旧凭证可能仍然有效，请联系管理员。']);
+        }
         if (!$device['node_sync_confirmed']) {
             $message = $device['status'] === 'enabled'
                 ? '设备记录已保存，尚未收到全部节点确认。请查看节点同步状态。'

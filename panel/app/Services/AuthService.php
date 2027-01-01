@@ -74,7 +74,10 @@ class AuthService
 
     public function removeSession(string $sessionId): bool
     {
-        return $this->user->tokens()->where('id', $sessionId)->delete() === 1;
+        return DB::transaction(function () use ($sessionId): bool {
+            $current = WebCredentials::lockSessionUser($this->user);
+            return $current->tokens()->whereKey($sessionId)->delete() === 1;
+        });
     }
 
     public function removeAllSessions(): bool

@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Log;
 
 class ResetTraffic extends Command
 {
-  protected $signature = 'reset:traffic {--fix-null : 修正模式，重新计算next_reset_at为null的用户} {--force : 强制模式，重新计算所有用户的重置时间}';
+  protected $signature = 'reset:traffic {--fix-null : 修正模式，重新计算next_reset_at为null的用户} {--force : 重算有效账号的计划，保留待执行的到期重置}';
 
   protected $description = '流量重置 - 处理所有需要重置的用户';
 
@@ -80,8 +80,7 @@ class ResetTraffic extends Command
       if (!$target || !$target->isActive() || ($onlyMissing && $target->next_reset_at !== null)) {
         return false;
       }
-      $next = $this->trafficResetService->calculateNextResetTime($target)?->timestamp;
-      return $target->next_reset_at !== $next && $target->update(['next_reset_at' => $next]);
+      return $this->trafficResetService->rescheduleUser($target);
     }, 3);
   }
 }

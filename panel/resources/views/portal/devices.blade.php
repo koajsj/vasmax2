@@ -46,7 +46,15 @@
             </header>
             <dl class="portal-metrics">
                 <div><dt>设备类型</dt><dd>{{ $deviceType }}</dd></div>
-                <div><dt>节点同步</dt><dd>{{ !$enabled && !$device['node_sync_confirmed'] ? '撤销待确认' : App\Support\PortalDisplay::status($device['node_sync_status']) }}</dd></div>
+                <div><dt>节点同步</dt><dd>
+                    @if ($device['node_sync_failed'])
+                        {{ $enabled ? '有节点应用失败，请联系管理员' : '有节点撤销失败，旧凭证可能仍然有效' }}
+                    @elseif (!$enabled && !$device['node_sync_confirmed'])
+                        撤销待确认
+                    @else
+                        {{ App\Support\PortalDisplay::status($device['node_sync_status']) }}
+                    @endif
+                </dd></div>
                 <div><dt>最近代理活动</dt><dd>{{ App\Support\PortalDisplay::timestamp($device['last_seen_at'] ?? null) }}</dd></div>
                 <div><dt>最近来源 IP · 24 小时</dt><dd>{{ $device['recent_peer_ip'] ?? '未知' }}</dd></div>
             </dl>

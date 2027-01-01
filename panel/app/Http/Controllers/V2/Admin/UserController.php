@@ -259,6 +259,12 @@ class UserController extends Controller
                 abort_if($user->closed_at !== null, 409);
                 abort_if(($user->is_admin || $user->is_staff) && $user !== $actor, 403);
 
+                // A legacy edit form may echo counters read before the last reset.
+                if (isset($params['reset_count']) && (isset($params['u']) || isset($params['d']))) {
+                    abort_if((int) $params['reset_count'] !== (int) $user->reset_count, 409, '流量已重置，请刷新账号后再调整用量。');
+                }
+                unset($params['reset_count']);
+
                 if (array_key_exists('banned', $params) && $params['banned'] && ($user->is_admin || $user->is_staff)) {
                     abort(403);
                 }

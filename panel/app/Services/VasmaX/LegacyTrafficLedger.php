@@ -183,7 +183,7 @@ final class LegacyTrafficLedger
 
     private function validateRate(float $rate): void
     {
-        abort_if(!is_finite($rate) || $rate < 0 || $rate > 1000, 409, 'Invalid node traffic multiplier');
+        abort_if(!is_finite($rate) || $rate < 0 || $rate > Server::MAX_TRAFFIC_RATE, 409, 'Invalid node traffic multiplier');
     }
 
     public function lockTrafficNode(Server $node): array

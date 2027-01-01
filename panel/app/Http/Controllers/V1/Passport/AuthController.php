@@ -76,8 +76,12 @@ class AuthController extends Controller
     public function logout(Request $request)
     {
         $token = $request->bearerToken();
-        if (is_string($token) && $token !== '' && strlen($token) <= 255) {
-            PersonalAccessToken::findToken($token)?->delete();
+        abort_if(app()->environment('production') && !$request->isSecure(), 403, 'HTTPS required');
+        abort_unless(is_string($token) && $token !== '' && strlen($token) <= 255, 401, '未收到有效的登录凭据。');
+        // An already absent token is an idempotent logout.
+        $session = PersonalAccessToken::findToken($token);
+        if ($session !== null) {
+            abort_unless($session->delete(), 500, '服务端未确认会话撤销。');
         }
         return $this->success(true)->header('Cache-Control', 'no-store');
     }

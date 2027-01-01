@@ -45,7 +45,7 @@ final class TrafficLedger
                 abort_unless(VasmaXDevice::query()->where('id', $event['device_id'])->where('user_id', $user->id)->exists(), 422, 'Unknown device attribution');
             }
             $rate = $server->getCurrentRate($event['collected_at']);
-            abort_unless(is_finite($rate) && $rate >= 0 && $rate <= 1000, 422, 'Invalid node traffic rate');
+            abort_unless(is_finite($rate) && $rate >= 0 && $rate <= Server::MAX_TRAFFIC_RATE, 422, 'Invalid node traffic rate');
             $upload = (int) floor($event['upload_bytes'] * $rate);
             $download = (int) floor($event['download_bytes'] * $rate);
             abort_if($upload < 0 || $download < 0 || $upload > 9000000000000000 || $download > 9000000000000000, 422, 'Invalid charged bytes');

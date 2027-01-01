@@ -443,6 +443,7 @@ export function UserDetail({
                             if (device.status !== "enabled") {
                                 throw new Error("此前登记的设备已停用或撤销，本次没有新建设备。请核对列表。");
                             }
+                            if (device.node_sync_failed) throw new Error("设备已登记，有节点报告应用失败。请检查节点配置。");
                             onMessage(device.node_sync_confirmed ? "设备已登记，节点已确认。" : "设备已登记，等待节点同步。");
                         });
                     }}
@@ -489,8 +490,11 @@ export function UserDetail({
                                 </td>
                                 <td>{d.status === "enabled" ? "已启用" : "已停用"}</td>
                                 <td>
-                                    {d.status !== "enabled" && !d.node_sync_confirmed && "撤销待确认 · "}
-                                    {rateStatus(d.node_sync_status)}
+                                    {d.node_sync_failed
+                                        ? (d.status === "enabled" ? "有节点应用失败" : "有节点撤销失败，旧凭证可能仍有效")
+                                        : d.status !== "enabled" && !d.node_sync_confirmed
+                                            ? "撤销待确认"
+                                            : rateStatus(d.node_sync_status)}
                                 </td>
                                 {(
                                     [

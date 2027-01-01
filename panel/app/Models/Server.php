@@ -92,6 +92,8 @@ class Server extends Model
         'hysteria2' => self::TYPE_HYSTERIA,
     ];
 
+    public const MAX_TRAFFIC_RATE = 1000;
+
     public const VALID_TYPES = [
         self::TYPE_HYSTERIA,
         self::TYPE_VLESS,

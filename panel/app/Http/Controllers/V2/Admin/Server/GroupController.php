@@ -7,8 +7,10 @@ use App\Models\Plan;
 use App\Models\Server;
 use App\Models\ServerGroup;
 use App\Models\User;
-use Illuminate\Http\Request;
+use App\Services\Auth\WebCredentials;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class GroupController extends Controller
 {
@@ -31,27 +33,33 @@ class GroupController extends Controller
     {
         $data = $request->validate(['id' => 'nullable|integer|min:1', 'name' => 'required|string|max:255']);
         $id = $data['id'] ?? null;
-        $serverGroup = $id === null ? new ServerGroup() : ServerGroup::findOrFail($id);
-        $serverGroup->name = $data['name'];
-        abort_unless($serverGroup->saveOrFail(), 500, '权限组保存失败。');
-        return $this->success(true);
+        return DB::transaction(function () use ($request, $id, $data) {
+            $serverGroup = $id === null ? new ServerGroup() : ServerGroup::lockForUpdate()->findOrFail($id);
+            WebCredentials::lockSessionUser($request->user());
+            $serverGroup->name = $data['name'];
+            abort_unless($serverGroup->saveOrFail(), 500, '权限组保存失败。');
+            return $this->success(true);
+        }, 3);
     }
 
     public function drop(Request $request)
     {
         $data = $request->validate(['id' => 'required|integer|min:1']);
-        $groupId = $data['id'];
-        $serverGroup = ServerGroup::findOrFail($groupId);
-        if (Server::inGroup((int) $serverGroup->id)->exists()) {
-            return $this->fail([400, '该组已被节点所使用，无法删除']);
-        }
+        return DB::transaction(function () use ($request, $data) {
+            $serverGroup = ServerGroup::lockForUpdate()->findOrFail($data['id']);
+            WebCredentials::lockSessionUser($request->user());
+            if (Server::inGroup((int) $serverGroup->id)->exists()) {
+                return $this->fail([400, '该组已被节点所使用，无法删除']);
+            }
 
-        if (Plan::where('group_id', $groupId)->whereNull('archived_at')->exists()) {
-            return $this->fail([400, '该组已被订阅所使用，无法删除']);
-        }
-        if (User::where('group_id', $groupId)->exists()) {
-            return $this->fail([400, '该组已被用户所使用，无法删除']);
-        }
-        return $this->success($serverGroup->delete());
+            if (Plan::where('group_id', $serverGroup->id)->whereNull('archived_at')->exists()) {
+                return $this->fail([400, '该组已被订阅所使用，无法删除']);
+            }
+            if (User::where('group_id', $serverGroup->id)->exists()) {
+                return $this->fail([400, '该组已被用户所使用，无法删除']);
+            }
+            abort_unless($serverGroup->delete(), 500, '权限组删除失败。');
+            return $this->success(true);
+        }, 3);
     }
 }

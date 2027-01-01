@@ -213,6 +213,7 @@ final class VasmaXOperationsController extends Controller
                 && (!$desired || $receipt->credential_hash === $credentialHash);
             $status = match (true) {
                 !$node || $node->revoked_at !== null => 'unmanaged',
+                $matches && $receipt->status === 'failed' => 'failed',
                 $node->last_seen_at < $now - 180 || $node->last_seen_at > $now => 'offline',
                 !$matches => 'awaiting_node',
                 $desired && $managed && (!$leased->has($server->id) || $leased->get($server->id) !== FlowPolicy::requiredCore($server)) => 'pending',
@@ -304,7 +305,10 @@ final class VasmaXOperationsController extends Controller
         if (isset($data['aggregate_retention_days'])) {
             $settings['vasmax_aggregate_retention_days'] = (int) $data['aggregate_retention_days'];
         }
-        admin_setting($settings);
+        DB::transaction(function () use ($request, $settings): void {
+            WebCredentials::lockSessionUser($request->user());
+            admin_setting($settings);
+        }, 3);
         return $this->settings();
     }
 
